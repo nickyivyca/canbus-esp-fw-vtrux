@@ -111,7 +111,7 @@ fitted look identical in a truck log, and the two call for different repairs.
 | Byte | Field | Meaning |
 |---|---|---|
 | B0-B3 | intp_modified | frames rewritten toward the charger, u32 |
-| B4-B5 | intp_synth | repeats of the VCU's standing page-00 command sent toward the charger (spec 4.1), u16 (saturates); 20 per state change |
+| B4-B5 | intp_synth | repeats of the VCU's standing page-00 command sent toward the charger (spec 4.1), u16 (saturates); 60 per state change (20 until 2026-12-28, user) |
 | B6 | intp_rx_overflow | RX queue overflows on either port since boot, u8 (saturates) |
 | B7 | intp_tx_fail_expected | **charger not acknowledging while expected** (spec 2.2): failed transmissions **toward the charger** while the VCU's flow bit is 1, since boot, u8 (saturates). Counts `txDropped` + `txFailed` + `txAged` on the charger port only, each failure once. It reads 0 while driving however many frames bounce off an absent charger, so any non-zero value is a problem **during a session**. A board that boots mid-session counts nothing until the VCU's next page 00 tells it the flow bit. Vehicle-side and diagnostic transmit failures are **not** in this byte; they are on the serial `LOSS` line. Redefined at schema 3 -- fw 1-3 counted every failure on both ports |
 

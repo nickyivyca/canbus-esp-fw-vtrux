@@ -95,14 +95,14 @@ runner alone uses -- never the bench settings' one, where the chain
 runner's bench-suite runs leave their folders, nor one holding run folders
 kept by hand (the charge-interposer reviewer, 2026-11-02).
 
-Both workroots are in the tester's scratch folder on madhouse, not /tmp:
-~/scratch-tester/charge-interposer-harness/accept for acceptance and
-.../runner for the bench settings, which give each as a full path (the
-charge-interposer reviewer, 2026-11-02). That folder already holds the tester's PlatformIO core
-(PLATFORMIO_CORE_DIR). madhouse has no interposer worktree whose scratch/
-AGENTS.md "Files and folders" could mean, and the anchor is nobody's
-working tree. The runner makes the parent folders when it needs them and
-removes only what it makes there (A14).
+Both workroots are in the tester worktree's scratch/ on madhouse, not /tmp
+and not the home folder (AGENTS.md, "Files and folders": nothing made for a
+run goes in the home folder, user 2026-12-17): scratch/accept-workroot/ for
+acceptance and scratch/runner-workroot/ for the bench settings, which give
+each as a full path. Until 2026-12-17 they were in a folder in the home
+folder (the charge-interposer reviewer, 2026-11-02), from before madhouse
+had an interposer worktree. The runner makes the parent folders when it needs
+them and removes only what it makes there (A14).
 
   TARGETS            "idf-build" (option variant): the product's own
                      charge-interposer/vtrux_tools.py build <variant>, in the

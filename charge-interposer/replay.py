@@ -18,10 +18,12 @@ Bus selection is by CONTENT, never by channel number -- channel numbers vary
 per capture with dongle insertion order. The powertrain bus is identified by its
 anchor IDs (0x051, the BMS 0x4xx cluster and the J1939 charger family).
 
-Large captures: run charge_cmd_filter.sh (in
-projects/vtrux/notes/artifacts/) over the raw log first. It strips a multi-GB
-capture down to the charge-control IDs in seconds, and the result replays here
-unchanged.
+Large captures: run capture_filter.py (`capture_filter.py OUT IN [IN ...]`,
+beside this file) over the raw log first. It strips a multi-GB capture down to
+the charge-control IDs in seconds, and the result replays here unchanged. It
+is the harness's copy of reverse-it's notes/artifacts/charge_cmd_filter.sh,
+with byte-identical output; it reads each capture once, hashes that read, and
+refuses a read error or a short read (2026-12-18).
 """
 
 import hashlib

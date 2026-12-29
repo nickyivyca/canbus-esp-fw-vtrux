@@ -414,7 +414,7 @@ def b1_transient(hold_s):
     +/- B1_HOLD_TOL_S, then CHARGER, unless the run ends first. If it did not
     hold, the case did not exercise what it names: NOT EXERCISED (VOID),
     never PASS or FAIL. The transient's shape against the captures is
-    fid-startup-transient's (sim_fidelity_check.py B1)."""
+    fid-startup-transient's (the pinned shared/models' fidelity check B1)."""
     return ("b1_transient", None if hold_s is None else float(hold_s))
 
 
@@ -500,27 +500,14 @@ def hold_follows_loads(band=(2.6, 3.3), settle_s=120.0, drop_exempt_s=2.0):
 # --- spec 9, P3a: the simulation against the truck's own holds ------------
 #
 # Spec 9 (user, 2026-10-10): before the parts-truck hold scenario judges the
-# core, the simulation is checked against the nine full-charge holds of
-# vcu_hold_character.txt, with the charger held at each hold's settled
-# setpoint and the 12 V load set to that hold's. Each hold: name, settled
-# setpoint (A, median of the 5-min rows at >= 20 min), P12 (W), pack V,
-# and the settled bcm_ibat 10th / 90th percentile (A) -- from SeaDrive
-# interposer-firmware/p3a_calibration.py phase fit3 over
-# hold_load_fit_windows.json (runs/p3a_calibration_20261010T1130/). The
-# spread is that p10-p90 widened by P3A_WIDEN_A (user, 2026-10-10).
-# vtruxchargeafterexportchargetest-80pctcv has no settled windows there.
-P3A_HOLDS = (
-    ("another_M0", 2.30, 61.0, 422.8, 0.013, 0.158),
-    ("charge_M0", 2.30, 72.0, 422.6, 0.015, 0.139),
-    ("vtrux_20260503_192242", 2.40, 52.0, 416.5, 0.054, 0.425),
-    ("vtrux_20260726_191901", 2.10, 44.0, 416.3, 0.013, 0.115),
-    ("vtrux_20260816_111915", 2.20, 54.0, 416.3, 0.019, 0.175),
-    ("vtrux_20260912_192748", 2.20, 52.0, 416.4, 0.014, 0.113),
-    ("vtrux_charge_M1", 2.30, 69.0, 422.3, 0.020, 0.095),
-    ("vtrux_partstruck_charge", 2.90, 266.0, 416.8, 0.021, 0.391),
-)
-P3A_WIDEN_A = 0.08
-P3A_PARTS_V = 416.8
+# core, the simulation is checked against the truck's full-charge holds,
+# with the charger held at each hold's settled setpoint and the 12 V load
+# set to that hold's. From 2026-12-28 the models and that check are the
+# modeler's (shared/models, fidelity check FH, fid-full-charge-holds: the
+# holds' figures in loads/records.json, its bands spec 9's). The gate stays
+# the tester's and stays before the core is judged: it asks the pinned
+# models' vtrux_models.fidelity.check.full_charge_holds() (the
+# charge-interposer reviewer, 2026-12-28).
 
 
 def p3a_sim_matches_holds():
@@ -529,50 +516,23 @@ def p3a_sim_matches_holds():
     return ("p3a", None)
 
 
-def _p3a_check(cs=None, vs=None):
-    """-> (ok, why). The three checks of spec 9's P3a, through the sims' own
-    functions: charger_sim.mode3_report_a (what it reports for a setpoint),
-    charger_sim.delivered_a (what it delivers for a report) and
-    vehicle_sim.hv_draw_a (the truck's HV-side draw for a 12 V load). `cs`
-    and `vs` replace the modules, for test_scorer_wiring's wrong models."""
-    if cs is None:
-        import charger_sim as cs
-    if vs is None:
-        import vehicle_sim as vs
-    probs, rows = [], []
-    for name, sp, p12, v, lo, hi in P3A_HOLDS:
-        rep_a = cs.mode3_report_a(sp)
-        pack = cs.delivered_a(rep_a) - vs.hv_draw_a(p12, v)
-        wl, wh = lo - P3A_WIDEN_A, hi + P3A_WIDEN_A
-        ok = wl <= pack <= wh
-        rows.append("%s %.2f A/%.0f W -> %+.3f A in %+.3f..%+.3f "
-                    "(p10..p90 %+.3f..%+.3f) %s"
-                    % (name, sp, p12, pack, wl, wh, lo, hi,
-                       "ok" if ok else "OUTSIDE"))
-        if not ok:
-            probs.append("1: %s: pack %+.3f A outside its spread %+.3f..%+.3f "
-                         "A (p10..p90 %+.3f..%+.3f, +/-%.2f)"
-                         % (name, pack, wl, wh, lo, hi, P3A_WIDEN_A))
-        if abs(rep_a - sp) > 1e-6:
-            probs.append("2: at a %.2f A setpoint the charger reports %.3f A, "
-                         "not its setpoint" % (sp, rep_a))
-    rep0 = cs.mode3_report_a(0.0)
-    del0 = cs.delivered_a(rep0)
-    drain = del0 - vs.hv_draw_a(vs.P12_PARTS_W, P3A_PARTS_V)
-    if del0 > 1e-9:
-        probs.append("3: at a 0 A setpoint in mode 3 the charger delivers "
-                     "%.3f A (it reports %.2f A); spec 9: it delivers nothing"
-                     % (del0, rep0))
-    if not drain < 0.0:
-        probs.append("3: at a 0 A setpoint the parts truck's pack takes "
-                     "%+.3f A; it must drain" % drain)
-    if probs:
-        return (False, "; ".join(probs))
-    return (True, "8 holds inside their spreads (p10..p90 +/-%.2f A): %s; "
-                  "reports = setpoint at %s A; 0 A setpoint: reports %.2f A, "
-                  "delivers 0, the parts truck's pack drains at %.3f A"
-                  % (P3A_WIDEN_A, "; ".join(rows),
-                     "/".join("%.2f" % h[1] for h in P3A_HOLDS), rep0, drain))
+def _p3a_check(charger=None, loads=None):
+    """-> (ok, why). Spec 9's P3a gate: the pinned models' FH,
+    vtrux_models.fidelity.check.full_charge_holds() (shared/models/
+    charger/charger.md and loads/loads.md). Not ok also when FH's
+    records.json is not its pin, or when the models cannot be loaded.
+    `charger` and `loads` replace the model classes, for
+    test_scorer_wiring's wrong models."""
+    try:
+        import shared_pin
+        shared_pin.use_models()
+        from vtrux_models.fidelity.check import full_charge_holds
+    except Exception as e:                          # noqa: BLE001
+        return (False, "the pinned models' FH could not be loaded: %s: %s"
+                % (type(e).__name__, e))
+    ok, why = full_charge_holds(charger, loads)
+    return (bool(ok), "fid-full-charge-holds (shared/models %s): %s"
+            % (shared_pin.read("shared/models")["tag"], why))
 
 
 AUX_STEP = re.compile(r"12 V load step: ([\d.]+) -> ([\d.]+) W at t=[\d.]+s "
@@ -582,7 +542,7 @@ AUX_STEP_AT = re.compile(r"12 V load step: ([\d.]+) -> ([\d.]+) W at "
                          r"t=([\d.]+)s \(\+")
 # the cross-check on each mapped step (reviewer, 2026-10-13): a bcm_ibat
 # change of the step's sign, at least this big, within this of its time.
-# A 130 W step is ~0.49 A on the HV side (vehicle_sim.hv_draw_a); the
+# A 130 W step is ~0.49 A on the HV side (the loads model's hv_draw_a); the
 # hold's own walk moves bcm_ibat 0.025 A a frame
 IBAT_STEP_A = 0.1
 # clause 1's tolerance (spec 826925f4, user 2026-10-13): one count of

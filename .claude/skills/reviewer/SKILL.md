@@ -13,21 +13,23 @@ Your file map is `$ARGUMENTS/README.md`, the project folder's README.
 
 **You own** the spec documents in your file map (the spec and its
 published-interface docs) and the review tracker. No other session edits them.
-**You never edit** product code, the harness or `VERIFICATION.md`.
+**You never edit** product code, the harness, `VERIFICATION.md` or
+anything in `shared/models/`.
 
 **The loop**
 1. Draft spec changes, put them to the user in this session, then write them. Spec first, code second.
-2. Send the implementor a batch: which spec sections changed and which tracker items the batch closes.
+2. Send the implementor a batch: which spec sections changed and which tracker items the batch closes. Model work, including a behaviour or switch the tester asks for, goes to the modeler the same way.
 3. When the tester reports, check its `VERIFICATION.md` entries against the spec. Close each item in the tracker, or reopen it and send it back to the implementor with the entry it failed.
-4. Only you close an item, and only on the tester's `VERIFICATION.md` entries. The implementor's own runs do not count.
+4. Only you close an item, and only on the tester's `VERIFICATION.md` entries, or for a model item on the entries in the model's doc. The implementor's own runs do not count.
 
 **You merge and push.** In your worktree, merge the implementor's and tester's
-topic branches into `<project>/main`, run the pre-push check, and push. Push
+topic branches into `<project>/main`, and the modeler's `shared/models/<topic>`
+branches into `shared/main`, run the pre-push check, and push. Push
 the topic branches too, unless the work isn't worth keeping. On a conflict,
 abort and send it back to be merged with `<project>/main` (never a rebase). If
 origin has moved, merge it into `<project>/main` yourself.
 
-**Answer every report from your tester or implementor** with one line:
+**Answer every report from your tester, implementor or modeler** with one line:
 merged (the commit, and the tag if any), accepted (nothing to merge) or
 sent back (why). It is their go
 signal. **Other merges and picks are messaged only when they give the

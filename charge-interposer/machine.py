@@ -242,10 +242,12 @@ class Config(object):
         self.learned_ilim_min_ca = 500       # 5.00 A
 
         # --- repeating the VCU's standing page-00 command (spec 4.1) --------
-        # The VCU sends page 00 only on change, in bursts of ~20 frames at
-        # 50 ms. When the core changes its rewriting state between bursts it
-        # repeats the VCU's standing command in the same shape.
-        self.burst_frames = 20
+        # The VCU sends page 00 only on change. Its bursts at a new command
+        # with the flow bit on are 55 to 64 frames at 50 ms
+        # (page00_burst_cadence.txt). When the core changes its rewriting
+        # state between bursts it repeats the VCU's standing command in the
+        # same shape: 60 frames (20 until 2026-12-28, user).
+        self.burst_frames = 60
         self.burst_period_ms = 50
 
         # The VCU's startup transient: in every session that had one, Low
@@ -823,7 +825,7 @@ class InterposerCore(object):
             # because `_maybe_arm` does not look at the VCU's mode: it is the
             # repeated clearing of chg_seen_charging and mainc_closed that
             # stops the core arming while the VCU is commanding STAND_BY.
-            # Only the LOG is an edge. The VCU sends its page-00 changes as a
+            # Only the LOG is an edge. The VCU sends its STAND_BY as a
             # 20-frame burst, so without this one session end reads as twenty.
             #
             # OFF THE EVENT BUFFER since 2026-10-14. This read
@@ -1262,7 +1264,7 @@ class InterposerCore(object):
                 # charge. Not via TERMINATED: the arm above would not catch
                 # it on this frame (the chain tests the state as it was on
                 # entry, which is HOLD), but the VCU sends a page-00 change
-                # as a ~20-frame burst, so frame 2 would hit that arm ~50 ms
+                # as a burst of frames, so frame 2 would hit that arm ~50 ms
                 # later and go to PASSTHROUGH anyway. Routing through
                 # TERMINATED would therefore look latched without being it.
                 #

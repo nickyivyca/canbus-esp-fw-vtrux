@@ -694,7 +694,7 @@ def _all():
                "harness": B.harness(s)}
 
 
-M_GROUPS = {"emulated": ("m-host", "m-fidelity", "m-sims"),
+M_GROUPS = {"emulated": ("m-host", "m-sims"),
             "harness": ("m-harness", "m-mutants")}
 
 
@@ -982,7 +982,13 @@ def test_suites():
     #      2026-12-08; the charge-interposer reviewer's five cases)
     # 399: b1-transient-accepted and b1-transient-overridden also on the
     #      board (the reviewer's answer 2, 2026-12-08)
-    assert len(seen) == 399, "checks across the suites: %d" % len(seen)
+    # 400: the harness suite's regress_offline_test.py can-fail (the
+    #      captures' move to CANLogs; the reviewer's batch 2026-12-17 (1))
+    # 392: group m-fidelity's five checks, sim_fidelity_test.py, its
+    #      can-fail and sim_fidelity_mutations.py gone: the models and their
+    #      checks moved to shared/models (the reviewer's batch, 2026-12-28;
+    #      test_no_fidelity_checks)
+    assert len(seen) == 392, "checks across the suites: %d" % len(seen)
     b1_board = [c.id for g in su["bench"].groups for c in g.checks
                 if c.id.startswith("board.b1-")]
     assert b1_board == ["board.b1-transient-accepted",
@@ -1015,8 +1021,8 @@ def test_suites():
                     assert c.env.get("TWAI_FAKE_DIR") == "{work}/shared/twai_port/test", \
                         "%s/%s has TWAI_FAKE_DIR %r" % (g.name, c.id, c.env.get("TWAI_FAKE_DIR"))
     # m-build is no longer a madhouse group: its checks retired at 2a;
-    # m-fidelity is one from 2026-12-08 (spec 12 "9.1" step (2))
-    assert mad == 5, "madhouse groups seen: %d" % mad
+    # m-fidelity was one from 2026-12-08 to 2026-12-28 (to shared/models)
+    assert mad == 4, "madhouse groups seen: %d" % mad
     # retired at port step 2a (Part B): listed with the reason, never run,
     # so a baseline comparison lists them and counts nothing (2a acceptance
     # (c)); the same ids as before, so the comparison can pair them
@@ -3496,47 +3502,33 @@ def test_l3_order_checks():
         scratch_dir.remove(root)
 
 
-def test_fidelity_checks():
-    """Spec 12 "9.1" step (2) (the charge-interposer reviewer's design
-    acceptance, 2026-12-08): group m-fidelity in the emulated suite, after
-    m-host and before the wall-clock m-sims, on the m lanes host, with one
-    check per behaviour, fid-startup-transient B1, fid-stale-soc B2a,
-    fid-bms-reset B2b, fid-hold-dither B3, each running
-    sim_fidelity_check.py <behaviour>, build class, script_judge; then
-    fid-reference, sim_fidelity_ref.py --check. No fid-charger-retry (the
-    user's Q3 ruling, 2026-12-08). Step (3), the models (2026-12-08): none
-    of them is a KNOWN-FAIL. Step (4): the sim mutants,
-    sim_fidelity_mutations.py, are a harness test, run by the harness
-    suite (HARNESS_MARKS keeps mutation runs out of the emulated suite)."""
+def test_no_fidelity_checks():
+    """Spec 12 "9.1"'s simulator fidelity checks moved to shared/models with
+    the models (the charge-interposer reviewer's batch, 2026-12-28): no group
+    m-fidelity, and no check in the three suites runs a removed sim_fidelity
+    file or pack.py; no KNOWN-FAIL names m-fidelity. (From 2026-12-08 to
+    2026-12-28 group m-fidelity ran the four fid- checks and fid-reference,
+    and the harness suite sim_fidelity_test.py and sim_fidelity_mutations.py.)"""
     s = _settings()
-    e = B.emulated(s)
-    names = [g.name for g in e.groups]
-    assert "m-fidelity" in names and \
-        names.index("m-host") < names.index("m-fidelity") < names.index("m-sims"), names
-    g = next(x for x in e.groups if x.name == "m-fidelity")
-    want = [("fid-startup-transient", "B1"), ("fid-stale-soc", "B2a"),
-            ("fid-bms-reset", "B2b"), ("fid-hold-dither", "B3")]
-    got = [(c.id, c.argv) for c in g.checks]
-    assert got == [(cid, ["sim_fidelity_check.py", beh]) for cid, beh in want] + \
-        [("fid-reference", ["sim_fidelity_ref.py", "--check"])], got
-    # step (4)'s sim mutants: a harness test, in the harness suite
-    hc = [(c.id, c.argv) for g in B.harness(s).groups for c in g.checks
-          if not c.skip and c.argv[:1] == ["sim_fidelity_mutations.py"]]
-    assert hc == [("sim-fidelity-mutations", ["sim_fidelity_mutations.py"])], hc
-    assert all(c.cls == "build" and c.judge is B.script_judge and not c.skip
-               and c.python for c in g.checks), [(c.id, c.cls) for c in g.checks]
-    kf = {k.id: k.ref for k in e.known_fails if k.id.startswith("m-fidelity/")}
-    assert not kf, sorted(kf)
+    suites = {"emulated": B.emulated(s), "bench": B.bench(s), "harness": B.harness(s)}
+    names = [g.name for g in suites["emulated"].groups]
+    assert "m-fidelity" not in names, names
+    gone = ("sim_fidelity", "pack.py")
+    left = [(n, c.id) for n, su in suites.items() for g in su.groups
+            for c in g.checks
+            if any(x in a for a in c.argv for x in gone)]
+    assert not left, left
+    kf = [k.id for su in suites.values() for k in su.known_fails
+          if k.id.startswith("m-fidelity/")]
+    assert not kf, kf
 
 
-def _fid_dropped(s):
-    s.groups = [g for g in s.groups if g.name != "m-fidelity"]
-
-
-def _fid_after_sims(s):
-    g = next(x for x in s.groups if x.name == "m-fidelity")
-    s.groups.remove(g)
-    s.groups.insert([x.name for x in s.groups].index("m-sims") + 1, g)
+def _fid_back(s):
+    g = next(x for x in s.groups if x.name == "m-host")
+    s.groups.insert(s.groups.index(g) + 1, B.Group(
+        "m-fidelity", host=g.host, ship=g.ship, checks=[
+            B.Check("fid-hold-dither", ["sim_fidelity_check.py", "B3"],
+                    python=True)]))
 
 
 def test_busoff_checks():
@@ -3656,7 +3648,7 @@ TESTS = [test_script_judge, test_recorded_judge, test_scenario_judge,
          test_supply_plan, test_x2_test_images_identify, test_slcan_spi_identity,
          test_x2_test_image_flash_first, test_can_fail_timeouts,
          test_mcp_reset_build, test_wjam_checks, test_busoff_checks,
-         test_l3_order_checks, test_fidelity_checks,
+         test_l3_order_checks, test_no_fidelity_checks,
          test_mutants_restorable]
 
 
@@ -5255,26 +5247,16 @@ MUTANTS["test_l3_order_checks"] = [
     ("bench", _wrap_suite("bench", _prerule_after_truck), "b-prerule after b-truck")]
 
 
-# spec 12 "9.1" (group m-fidelity)
-for _n in ("FID_CHECKS", "EMULATED_KNOWN_FAILS", "HARNESS_PY_TESTS"):
+# spec 12 "9.1": the fidelity checks moved to shared/models (2026-12-28)
+for _n in ("EMULATED_KNOWN_FAILS", "HARNESS_PY_TESTS"):
     _ORIG.setdefault(_n, getattr(B, _n))
-MUTANTS["test_fidelity_checks"] = [
-    ("FID_CHECKS", [x for x in B.FID_CHECKS if x[1] != "B3"], "no fid-hold-dither"),
-    ("FID_CHECKS", [(c, "B1") for c, _b in B.FID_CHECKS],
-     "every fid- check runs B1"),
+MUTANTS["test_no_fidelity_checks"] = [
+    ("emulated", _wrap_suite("emulated", _fid_back), "an m-fidelity group back"),
+    ("HARNESS_PY_TESTS", B.HARNESS_PY_TESTS + ["sim_fidelity_test.py"],
+     "sim_fidelity_test.py back in the harness suite"),
     ("EMULATED_KNOWN_FAILS",
      [B.KnownFail("m-fidelity/fid-stale-soc", "spec 12 9.1 step (3)")],
-     "fid-stale-soc a known fail"),
-    ("EMULATED_KNOWN_FAILS",
-     [B.KnownFail("m-fidelity/" + c, "spec 12 9.1 step (3) question")
-      for c, _b in B.FID_CHECKS], "all four fid- checks known fails"),
-    ("FID_CHECKS", B.FID_CHECKS + [("fid-charger-retry", "B4")],
-     "fid-charger-retry back"),
-    ("emulated", _wrap_suite("emulated", _fid_dropped), "no m-fidelity group"),
-    ("HARNESS_PY_TESTS",
-     [t for t in B.HARNESS_PY_TESTS if t != "sim_fidelity_mutations.py"],
-     "no sim mutants in the harness suite"),
-    ("emulated", _wrap_suite("emulated", _fid_after_sims), "m-fidelity after m-sims")]
+     "an m-fidelity known fail back")]
 
 
 # spec 9 "Vehicle-side bus-off" (group b-busoff)

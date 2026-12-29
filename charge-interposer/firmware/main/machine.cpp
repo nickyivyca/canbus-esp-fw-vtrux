@@ -108,7 +108,7 @@ void configDefaults(Config& c) {
   c.ilim_floor_ca = 610;        // 6.10 A, the lowest the main truck held
   c.ilim_floor_soc_half = 196;  // 98.0 %
   c.learned_ilim_min_ca = 500;  // 5.00 A
-  c.burst_frames = 20;
+  c.burst_frames = BURST_FRAMES;
   c.burst_period_ms = 50;
 
   c.arm_delay_ms = 75000;
@@ -552,7 +552,7 @@ void InterposerCore::sessionBoundary(uint32_t t_ms, uint8_t ev, int32_t a,
     // maybeArm() does not look at the VCU's mode: it is the repeated
     // clearing of chg_seen_charging_ and mainc_closed_ that stops the core
     // arming while the VCU is commanding STAND_BY. Only the LOG is an edge.
-    // The VCU sends its page-00 changes as a 20-frame burst, so without this
+    // The VCU sends its STAND_BY as a 20-frame burst, so without this
     // one session end reads as twenty -- which is exactly what the board
     // printed until 2026-10-14, because the test used to read the event
     // buffer that reportEvents() empties every pass. It is a member now; see
@@ -759,7 +759,7 @@ void InterposerCore::onCommand(const uint8_t* d, uint32_t t_ms, EmitList& out) {
       // arming still waiting for an observed charge. Not via TERMINATED:
       // the arm above would not catch it on this frame (the chain tests the
       // state as it was on entry, which is HOLD), but the VCU sends a
-      // page-00 change as a ~20-frame burst, so frame 2 would hit that arm
+      // page-00 change as a burst of frames, so frame 2 would hit that arm
       // ~50 ms later and reach PASSTHROUGH anyway. Routing through
       // TERMINATED would look latched without being it.
       //

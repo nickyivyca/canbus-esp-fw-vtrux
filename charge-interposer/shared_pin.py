@@ -30,7 +30,11 @@ compiles on it; idf-match holds it to the other two's tag), and
 "shared/x2_test_images" (since 2026-12-07: the WiCAN jammer's bench
 script, which bench_suite.py's group w-jammer runs, and the two
 components it takes by path; the suite takes all three, and shared/bench,
-from one checkout, so they are pinned at shared/bench's tag). A pin moves only on
+from one checkout, so they are pinned at shared/bench's tag), and
+"shared/models" (from 2026-12-28: the modeler's models of the pack, the
+BMS, the VCU, the VCM and the charger, which vehicle_sim.py and
+charger_sim.py run, and the P3a gate's full_charge_holds();
+use_models() puts its python/ folder on sys.path). A pin moves only on
 a batch from the reviewer, since moving it is also the decision to re-test
 (goal 12). "shared/diag" (diag schema 5, spec 8.2, user 2026-11-23) is the
 implementor's entry, the status frames' packer the firmware takes as
@@ -123,7 +127,11 @@ OURS = ("shared/bench", "shared/twai_port", "shared/can_port", "shared/diag",
         # wican_test_images SPEC W13; the charge-interposer reviewer,
         # 2026-12-07): one checkout, at shared/bench's tag
         "shared/wican_test_images", "shared/test_image_tools",
-        "shared/x2_test_images")
+        "shared/x2_test_images",
+        # the models the simulators run (shared/models, from tag
+        # 2026.12.28.3; the charge-interposer reviewer, 2026-12-28)
+        "shared/models")
+MODELS_PY = "python"    # the folder of shared/models that goes on sys.path
 # the pins idf-match compares, and each one's dependency in IDF_YML: one tag
 # for all three (each port is taken with can_port at the same shared/main
 # tag); shared/mcp2515_port since the charger port's adoption (port stage
@@ -547,6 +555,24 @@ def use_bench(path=None, start=None):
         if not _same(where, d):
             raise SharedPinError("vtrux_bench is already imported from %s, not "
                                  "from the pinned %s" % (where, d))
+    if not any(_same(p, d) for p in sys.path if p):
+        sys.path.insert(0, d)
+    return d
+
+
+def use_models(path=None, start=None):
+    """Put the checked shared/models' python/ folder on sys.path, first, for
+    `import vtrux_models` (shared/models/MODELS.md, "Using a model"). Returns
+    that folder. A vtrux_models imported earlier from any other folder is
+    refused, and so is a failing pin, before sys.path changes."""
+    d = os.path.join(folder("shared/models", path, start), MODELS_PY)
+    mod = sys.modules.get("vtrux_models")
+    if mod is not None:
+        f = getattr(mod, "__file__", None)
+        where = os.path.dirname(os.path.dirname(os.path.abspath(f))) if f else None
+        if where is None or not _same(where, d):
+            raise SharedPinError("vtrux_models is already imported from %s, not "
+                                 "from the pinned %s" % (where or "no file", d))
     if not any(_same(p, d) for p in sys.path if p):
         sys.path.insert(0, d)
     return d

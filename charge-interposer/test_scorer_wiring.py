@@ -648,16 +648,19 @@ def keep_trace_cases():
 
 
 def p3a_cases():
-    """Spec 9, P3a (user, 2026-10-10): each of the three checks run against
-    a wrong simulation must fail on its own number, and the sims as built
-    must pass. The wrong ones replace charger_sim / vehicle_sim's three
-    functions only."""
-    from types import SimpleNamespace as NS
-    import charger_sim as CS
-    import vehicle_sim as VS
+    """Spec 9, P3a (user, 2026-10-10): the scenario's gate, before the core
+    is judged. From 2026-12-28 the gate asks the pinned models' FH,
+    full_charge_holds() (the charge-interposer reviewer's batch): the
+    models as pinned pass, and each wrong model, passed as the gate's
+    charger= or loads=, stops it."""
+    import shared_pin
+    shared_pin.use_models()
+    from vtrux_models.charger import Charger
+    from vtrux_models.loads import Loads
     ok, why = R._p3a_check()
-    check(ok and "8 holds inside" in why and "delivers 0" in why,
-          "P3a passes the sims as built -> %s" % why[:160])
+    check(ok and "fid-full-charge-holds (shared/models " in why
+          and "delivers 0.000 A" in why,
+          "P3a passes the pinned models -> %s" % why[:160])
     names = [s.name for s in R.SCENARIOS
              if "p3a" in [k for k, _v in s.expect]]
     check(names == ["evap-override-imbalanced-hold"]
@@ -666,35 +669,32 @@ def p3a_cases():
           "exactly the P3 scenario asks for P3a and the hold checks (%s)"
           % names)
 
-    def run(cs=CS, vs=VS):
-        return R._p3a_check(cs, vs)
-    today_cs = NS(mode3_report_a=CS.mode3_report_a,
-                  delivered_a=lambda r: r)
-    today_vs = NS(hv_draw_a=lambda p12, v: 2.4, P12_PARTS_W=VS.P12_PARTS_W)
-    ok, why = run(today_cs, today_vs)
-    check(not ok and "1:" in why and "3:" in why,
-          "today's model (delivered = reported, a flat 2.4 A draw) fails "
-          "checks 1 and 3 -> %s" % why[:200])
-    ok, why = run(NS(mode3_report_a=lambda sp: CS.delivered_a(
-        CS.mode3_report_a(sp)), delivered_a=CS.delivered_a))
-    check(not ok and "2:" in why,
-          "a charger that reports what it delivers fails check 2 -> %s"
-          % why[:160])
-    ok, why = run(vs=NS(hv_draw_a=lambda p12, v: VS.hv_draw_a(p12, v) + 0.2,
-                        P12_PARTS_W=VS.P12_PARTS_W))
-    check(not ok and "1:" in why and "2:" not in why,
-          "a fixed HV draw 0.2 A too high fails check 1 alone -> %s"
-          % why[:160])
-    ok, why = run(NS(mode3_report_a=CS.mode3_report_a,
-                     delivered_a=lambda r: max(CS.delivered_a(r), 0.3)))
-    check(not ok and "3: at a 0 A setpoint in mode 3 the charger delivers"
-          in why, "a charger delivering 0.3 A at a 0 A setpoint fails check "
-          "3 -> %s" % why[:200])
-    ok, why = run(vs=NS(hv_draw_a=lambda p12, v: 0.0,
-                        P12_PARTS_W=VS.P12_PARTS_W))
-    check(not ok and "must drain" in why,
-          "a truck with no HV draw (the pack would not drain) fails check 3 "
-          "-> %s" % why[-160:])
+    class DeliversReported(Charger):
+        @property
+        def delivered_current_a(self):
+            return self.current
+
+    class DeliversAtZero(Charger):
+        @property
+        def delivered_current_a(self):
+            return max(Charger.delivered_current_a.fget(self), 0.3)
+
+    class DrawHigh(Loads):
+        def _on_step(self, t, dt):
+            Loads._on_step(self, t, dt)
+            self.load_current_a += 0.2
+
+    class NoDraw(Loads):
+        def _on_step(self, t, dt):
+            Loads._on_step(self, t, dt)
+            self.load_current_a = 0.0
+    for what, kw in (
+            ("a charger that delivers what it reports", dict(charger=DeliversReported)),
+            ("a charger delivering 0.3 A at a 0 A setpoint", dict(charger=DeliversAtZero)),
+            ("loads drawing 0.2 A too much", dict(loads=DrawHigh)),
+            ("loads that draw nothing (the pack would not drain)", dict(loads=NoDraw))):
+        ok, why = R._p3a_check(**kw)
+        check(not ok, "the gate stops %s -> %s" % (what, why[:200]))
 
 
 def bypass_diag_cases():
