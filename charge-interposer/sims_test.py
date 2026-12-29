@@ -1,7 +1,19 @@
 """Tests the simulators against spec 9's behaviour (tester, 2026-10-08).
 
 Driven directly -- no bus, no processes -- so each behaviour is checked in
-isolation and against the spec's MEASURED RANGE, not the sim's own constant:
+isolation and against the spec's MEASURED RANGE, not the sim's own constant.
+
+From 2026-12-28 the models are the modeler's, from the pinned shared/models
+(the charge-interposer reviewer's batch: vehicle_sim.py and charger_sim.py
+keep only the processes, their bus I/O and command lines). The behaviour
+checks below drive the pinned models through their interface (MODELS.md)
+and change nothing in them; their can-fails set a model's module constant
+or subclass a model in this process only. The BMS's permission curve and the
+loads' steps are no longer tested here: the modeler's fid-charge-permission
+and test_model_load_steps hold them. The process parts are tested here: the
+command line reaching the models (make_truck, make_charger), the
+--stale-wake-soc-s refusal, --aux-step's parse and the AUX_STEP match with
+the loads' log lines, SilenceStop and the repeat's wall stamp.
 
 vehicle_sim (the VCU's reaction to the charger leaving state 12, by
 shutdownSource; user, 2026-10-07 / 2026-10-08):
@@ -34,8 +46,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import protocol as P               # noqa: E402
-import vehicle_sim as VS           # noqa: E402
+import vehicle_sim as VS           # noqa: E402  (puts the pinned models on sys.path)
 import charger_sim as CS           # noqa: E402
+
+from vtrux_models import Clock                          # noqa: E402
+from vtrux_models.charger import Charger                # noqa: E402
+from vtrux_models.loads import loads as LOADSM          # noqa: E402
+from vtrux_models.pack import Pack                      # noqa: E402
+from vtrux_models.vcu import VCU                        # noqa: E402
+from vtrux_models.vcu import vcu as VCUM                # noqa: E402
 
 logging.disable(logging.CRITICAL)
 failures = 0
@@ -55,7 +74,7 @@ def check(cond, what):
 def vcu_reaction(src, veh_conn, unplug_after=None, horizon=120.0):
     """A VCU in its mode-3 hold sees the charger leave 12 at t=10 s with
     `src`; -> (flow-drop delay or None, STAND_BY gap or None)."""
-    v = VS.VCU()
+    v = VCU(Clock())
     v.start(0.0)
     v.on_charger(0.5, P.CHG_STATE_CHARGING, 0, 1)
     v._complete(1.0)                        # into the hold
@@ -77,12 +96,12 @@ def vcu_reaction(src, veh_conn, unplug_after=None, horizon=120.0):
 
 
 def vcu_problems(table=None, plug_in_s=None):
-    saved = (dict(VS.REACT_BY_SOURCE), VS.SOURCE11_PLUG_IN_S)
+    saved = (dict(VCUM.REACT_BY_SOURCE), VCUM.SOURCE11_PLUG_IN_S)
     if table is not None:
-        VS.REACT_BY_SOURCE.clear()
-        VS.REACT_BY_SOURCE.update(table)
+        VCUM.REACT_BY_SOURCE.clear()
+        VCUM.REACT_BY_SOURCE.update(table)
     if plug_in_s is not None:
-        VS.SOURCE11_PLUG_IN_S = plug_in_s
+        VCUM.SOURCE11_PLUG_IN_S = plug_in_s
     probs = []
     try:
         tol = STEP * 1.5
@@ -112,9 +131,9 @@ def vcu_problems(table=None, plug_in_s=None):
                              "rides 0 and 1 through and treats any other "
                              "source as a simulator error" % (src, drop))
     finally:
-        VS.REACT_BY_SOURCE.clear()
-        VS.REACT_BY_SOURCE.update(saved[0])
-        VS.SOURCE11_PLUG_IN_S = saved[1]
+        VCUM.REACT_BY_SOURCE.clear()
+        VCUM.REACT_BY_SOURCE.update(saved[0])
+        VCUM.SOURCE11_PLUG_IN_S = saved[1]
     return probs
 
 
@@ -127,7 +146,7 @@ def pilot_min(c):
 
 def charger_run(standby_at=None, replug_at=None, until=130.0, delay=None):
     """30 min into a session, the handle pulled at 100 s -> [(t, minutes)]."""
-    c = CS.Charger()
+    c = Charger(Clock())
     if delay is not None:
         c.pilot_reset_after_standby_s = delay
     c.on_command(P.enc_master(1, P.MODE_LOW_POWER), 0.0)
@@ -178,9 +197,9 @@ def charger_problems(delay=None):
 
 
 def stop11_problems():
-    c = CS.Charger()
+    c = Charger(Clock())
     c.on_command(P.enc_master(1, P.MODE_CHARGER), 0.0)
-    c.pack_v = 400.0
+    c.set_input("pack_v", 400.0)
     t = 0.0
     while t < 5.0:
         c.update(STEP, t)
@@ -207,7 +226,7 @@ def cadence_problems(n=12):
     """0x18FFD4C0 goes out one page per 100 ms frame, rotating mux 0-3, so
     each page every 0.4 s with mux 3 just before mux 0 (measured on the Bel,
     charger_fault_flag_timing.txt); none of it in the slow frames."""
-    c = CS.Charger()
+    c = Charger(Clock())
     seq = []
     for _ in range(n):
         d = c.frames().get(0x18FFD4C0)
@@ -223,10 +242,10 @@ def cadence_problems(n=12):
 
 def fault_timing(lead):
     """-> (t flag raised, t state left 12) for a fault injected at 10 s."""
-    c = CS.Charger()
+    c = Charger(Clock())
     c.fault_flag_lead_s = lead
     c.on_command(P.enc_master(1, P.MODE_CHARGER), 0.0)
-    c.pack_v = 400.0
+    c.set_input("pack_v", 400.0)
     t = 0.0
     t_flag = t_edge = None
     injected = False
@@ -252,10 +271,10 @@ def fault_source_holds(repeat_low_power=True):
     which then overwrote the fault's source 3 for good -- the VCU never
     reacted and fault-during-override ran to its limit (item 6, 2026-10-14).
     """
-    c = CS.Charger()
+    c = Charger(Clock())
     c.fault_flag_lead_s = 0.3
     c.on_command(P.enc_master(1, P.MODE_CHARGER), 0.0)
-    c.pack_v = 400.0
+    c.set_input("pack_v", 400.0)
     t, injected, repeated, edge, out = 0.0, False, False, False, []
     while t < 14.0:
         if not injected and t >= 10.0:
@@ -374,7 +393,7 @@ def anchor_precision_problems(soc_fmt=None, sched=None):
     import vehicle_sim as VS
     import run_scenario as RS
     fmt = soc_fmt or VS.SOC100_FMT
-    cls = sched or VS.AuxSchedule
+    cls = sched or LOADSM.AuxSchedule      # the loads model logs the step line
     probs = []
     m = RS.SOC100.search(fmt % 650.1234)
     if not m or abs(float(m.group(1)) - 650.123) > 0.0006:
@@ -447,117 +466,243 @@ def silence_problems(cls=None, scenarios=None):
     return probs
 
 
-def aux_problems(sched=None):
-    """vehicle_sim.AuxSchedule (2026-10-09, spec 9's injected load steps):
-    the 12 V load (W, since P3a 2026-10-10) is the base until chg_max
-    first reaches 0 A, each step applies
-    at its delay after THAT moment (not after the start, not after any
-    later 0 A), once, in delay order, and each is logged. `sched` replaces
-    the class, for the can-fail."""
-    import vehicle_sim as VS
-    cls = sched or VS.AuxSchedule
-    probs = []
-    s = cls(266.0, [(120.0, 60.0), (60.0, 136.0)])
-    a, lines = s.update(0.0, 300.0)
-    if a != 266.0 or lines:
-        probs.append("before chg_max 0: %.1f W, %r" % (a, lines))
-    a, _l = s.update(500.0, 50.0)
-    if a != 266.0:
-        probs.append("a step applied before chg_max reached 0 A (%.1f)" % a)
-    a, lines = s.update(1000.0, 0.0)
-    if a != 266.0 or not any("reached 0 A at t=1000.0" in x for x in lines):
-        probs.append("at chg_max 0: %.1f W, %r" % (a, lines))
-    a, _l = s.update(1059.9, 0.0)
-    if a != 266.0:
-        probs.append("the 60 s step applied early (%.1f at +59.9 s)" % a)
-    a, lines = s.update(1060.0, 0.25)       # chg_max moving off 0 is ignored
-    if a != 136.0 or not any("266.0 -> 136.0 W" in x for x in lines):
-        probs.append("the 60 s step not applied at +60 s: %.1f %r"
-                     % (a, lines))
-    a, _l = s.update(1100.0, 0.0)           # a later 0 A is not a new anchor
-    if a != 136.0:
-        probs.append("a second chg_max 0 moved the schedule (%.1f)" % a)
-    a, lines = s.update(1120.0, 0.0)
-    if a != 60.0 or not any("136.0 -> 60.0 W" in x for x in lines):
-        probs.append("the 120 s step not applied at +120 s: %.1f %r"
-                     % (a, lines))
-    a, lines = s.update(5000.0, 0.0)
-    if a != 60.0 or lines:
-        probs.append("a step applied twice, or something logged late: %.1f "
-                     "%r" % (a, lines))
+class _Lines(logging.Handler):
+    def __init__(self):
+        logging.Handler.__init__(self)
+        self.lines = []
+
+    def emit(self, record):
+        self.lines.append(record.getMessage())
+
+
+def loads_lines(steps=((10.0, 136.0),), until=30.0):
+    """The log lines of the pinned loads model, run on virtual time with
+    chg_max at 0 A from t=5 s -> [line]. This is what vehicle_sim's log
+    holds, and what run_scenario reads."""
+    clock = Clock()
+    ld = LOADSM.Loads(clock, p12_w=266.0, steps=list(steps))
+    ld.set_input("pack_v", 416.8)
+    h = _Lines()
+    lg = logging.getLogger("vtrux_models.loads")
+    lg.addHandler(h)
+    was, level = logging.root.manager.disable, lg.level
+    logging.disable(logging.NOTSET)
+    lg.setLevel(logging.INFO)
     try:
-        VS.parse_aux_step("10:-1")
-        probs.append("parse_aux_step accepted a negative load")
-    except ValueError:
-        pass
-    if VS.parse_aux_step("90:136") != (90.0, 136.0):
+        while clock.now() < until:
+            clock.advance(0.1)
+            ld.set_input("chg_max", 0.0 if clock.now() >= 5.0 else 50.0)
+            ld.step()
+    finally:
+        logging.disable(was)
+        lg.setLevel(level)
+        lg.removeHandler(h)
+    return h.lines
+
+
+def aux_step_problems(rx=None, parse=None):
+    """vehicle_sim --aux-step (spec 9's injected load steps): parse_aux_step
+    takes DELAY:WATTS, both >= 0. And run_scenario.AUX_STEP and AUX_STEP_AT
+    read the step line the pinned loads model logs, and the lines loads.md
+    states, with the right values. `rx` (for AUX_STEP) and `parse` replace
+    the harness's, for the can-fail."""
+    import run_scenario as RS
+    rx = rx or RS.AUX_STEP
+    parse = parse or VS.parse_aux_step
+    probs = []
+    for bad in ("10:-1", "-1:10"):
+        try:
+            parse(bad)
+            probs.append("parse_aux_step accepted %r" % bad)
+        except ValueError:
+            pass
+    if parse("90:136") != (90.0, 136.0):
         probs.append("parse_aux_step('90:136') != (90.0, 136.0)")
-    # the HV-side draw the load causes (spec 9, P3a): 0.559 + 1.512 P12/V
-    d = VS.hv_draw_a(266.0, 416.8)
-    if abs(d - (0.559 + 1.512 * 266.0 / 416.8)) > 1e-9:
-        probs.append("hv_draw_a(266 W, 416.8 V) = %.4f A" % d)
-    if not VS.hv_draw_a(136.0, 416.8) < d:
-        probs.append("a lower 12 V load does not lower the HV draw")
-    if AuxCheckLine.search(lines_of(cls)) is None:
-        probs.append("the step line does not match run_scenario.AUX_STEP")
+    lines = loads_lines()
+    steps = [ln for ln in lines if ln.startswith("12 V load step:")]
+    if len(steps) != 1:
+        probs.append("the loads model logged %d step lines, not 1: %r"
+                     % (len(steps), lines))
+    else:
+        m = rx.search(steps[0])
+        if m is None or m.groups() != ("266.0", "136.0", "10.0"):
+            probs.append("AUX_STEP reads %r from the loads model's line %r"
+                         % (m and m.groups(), steps[0]))
+        at = RS.AUX_STEP_AT.findall(steps[0])
+        zero = [float(ln.rsplit("t=", 1)[1].rstrip("s")) for ln in lines
+                if ln.startswith("BMS: chg_max reached 0 A at t=")]
+        if (len(at) != 1 or len(zero) != 1
+                or abs(float(at[0][2]) - (zero[0] + 10.0)) > 0.11):
+            probs.append("AUX_STEP_AT reads %r from %r, with chg_max at 0 A "
+                         "from %r (the step 10 s after it)" % (at, steps[0], zero))
+    if not any(ln.startswith("BMS: chg_max reached 0 A at t=") for ln in lines):
+        probs.append("the loads model logged no 'chg_max reached 0 A' line: %r"
+                     % lines)
+    doc = os.path.join(os.path.dirname(LOADSM.__file__), "loads.md")
+    with open(doc, encoding="utf-8") as f:
+        stated = [ln.strip() for ln in f if ln.strip().startswith("12 V load step:")]
+    if not stated:
+        probs.append("loads.md states no step line")
+    for ln in stated:
+        if rx.search(ln) is None:
+            probs.append("AUX_STEP does not read loads.md's line %r" % ln)
     return probs
 
 
-def lines_of(cls):
-    s = cls(266.0, [(10.0, 136.0)])
-    s.update(0.0, 0.0)
-    _a, lines = s.update(10.0, 0.0)
-    return "\n".join(lines)
+def cli_problems(help_text=None):
+    """Each model's switch is on vehicle_sim's command line, and B4's
+    switch is not on charger_sim's (it went with its check, the user's Q3
+    ruling). Moved here from sim_fidelity_test.test_model_cli (the
+    charge-interposer reviewer, 2026-12-28). `help_text` {script: text}
+    replaces the real --help, for the can-fail."""
+    import subprocess
+    probs = []
+    for script, flags, gone in (
+            ("vehicle_sim.py", ("--startup-transient", "--transient-hold-s",
+                                "--stale-wake-soc", "--no-stale-wake-soc",
+                                "--stale-wake-soc-s",
+                                "--bms-reset-on-pull", "--no-bms-reset-on-pull",
+                                "--hold-dither", "--no-hold-dither",
+                                "--restart-on-replug", "--aux-step"), ()),
+            ("charger_sim.py", ("--pilot-duty", "--evse-a", "--silent-at",
+                                "--fault-after-repeat-s"), ("--fault-retry",))):
+        text = (help_text or {}).get(script)
+        if text is None:
+            p = subprocess.run([sys.executable, "-B", os.path.join(HERE, script),
+                                "--help"], capture_output=True, text=True,
+                               timeout=60)
+            if p.returncode != 0:
+                probs.append("%s --help exited %d" % (script, p.returncode))
+            text = p.stdout
+        missing = [f for f in flags if f not in text]
+        if missing:
+            probs.append("%s --help lacks %s" % (script, missing))
+        still = [f for f in gone if f in text]
+        if still:
+            probs.append("%s --help still has %s" % (script, still))
+    return probs
+
+
+def refusal_problems(parse=None):
+    """vehicle_sim refuses --stale-wake-soc-s with --no-stale-wake-soc, or at
+    0 (exit 2, the reason named), and takes it with the stale SoC on. Moved
+    here from sim_fidelity_test.test_model_b2a_extended (the
+    charge-interposer reviewer, 2026-12-28). `parse` replaces
+    vehicle_sim.parse_args, for the can-fail."""
+    import contextlib
+    import io
+    parse = parse or VS.parse_args
+    probs = []
+    for argv in (["--no-stale-wake-soc", "--stale-wake-soc-s", "60"],
+                 ["--stale-wake-soc-s", "0"],
+                 ["--stale-wake-soc", "--stale-wake-soc-s", "0"]):
+        err = io.StringIO()
+        code = None
+        with contextlib.redirect_stderr(err):
+            try:
+                parse(argv)
+            except SystemExit as e:
+                code = e.code
+        if code != 2 or "--stale-wake-soc-s needs" not in err.getvalue():
+            probs.append("%s: exit %r, %r" % (" ".join(argv), code,
+                                              err.getvalue()[-120:]))
+    try:
+        a = parse(["--stale-wake-soc-s", "60"])
+        if a.stale_wake_soc_s != 60.0:
+            probs.append("--stale-wake-soc-s 60 read as %r" % a.stale_wake_soc_s)
+    except SystemExit as e:
+        probs.append("--stale-wake-soc-s 60 with the stale SoC on refused (%r)"
+                     % e.code)
+    return probs
+
+
+def wiring_problems(make_truck=None, make_charger=None):
+    """The command line reaches the pinned models: vehicle_sim.make_truck
+    and charger_sim.make_charger. The defaults are the rulings' (B1 off;
+    B2a, B2b, B3 on); each switch sets its model; with no --evse-a the
+    charger takes its limit from --pilot-duty (Charger(evse_a=None), from
+    the move). The functions are replaced for the can-fail."""
+    make_truck = make_truck or VS.make_truck
+    make_charger = make_charger or CS.make_charger
+    probs = []
+
+    def truck(*argv):
+        return make_truck(VS.parse_args(list(argv)), Clock())
+    t = truck()
+    got = (t.vcu.startup_transient, t.bms.stale_wake, t.bms.reset_on_pull,
+           t.vcu.hold_dither, t.vcu.evap, t.vcu.no_standby,
+           t.vcu.restart_on_replug)
+    if got != (False, True, True, True, False, False, False):
+        probs.append("defaults (B1, B2a, B2b, B3, evap, no_standby, "
+                     "restart_on_replug) are %r" % (got,))
+    t = truck("--startup-transient", "--transient-hold-s", "71.6",
+              "--no-stale-wake-soc", "--no-bms-reset-on-pull",
+              "--no-hold-dither", "--evap", "--soc", "83",
+              "--no-standby-on-unplug", "--restart-on-replug",
+              "--hvil-before-flow-drop", "--bms-stuck-chg-max", "12.5",
+              "--p12-w", "266", "--aux-step", "60:136", "--aux-step", "120:60",
+              "--outlier-cell", "7", "--outlier-pct", "-2.5")
+    want = dict(startup_transient=True, transient_hold_s=71.6, stale_wake=False,
+                reset_on_pull=False, hold_dither=False, evap=True,
+                above_ceiling_start=True, no_standby=True,
+                restart_on_replug=True, hvil_early=True, stuck_chg_max=12.5,
+                p12_w=266.0, steps=[(60.0, 136.0), (120.0, 60.0)],
+                vcm_evap=True, soc=83.0)
+    got = dict(startup_transient=t.vcu.startup_transient,
+               transient_hold_s=t.vcu.transient_hold_s,
+               stale_wake=t.bms.stale_wake, reset_on_pull=t.bms.reset_on_pull,
+               hold_dither=t.vcu.hold_dither, evap=t.vcu.evap,
+               above_ceiling_start=t.vcu.above_ceiling_start,
+               no_standby=t.vcu.no_standby,
+               restart_on_replug=t.vcu.restart_on_replug,
+               hvil_early=t.bms.hvil_early, stuck_chg_max=t.bms.stuck_chg_max,
+               p12_w=t.loads.p12_w, steps=list(t.loads.schedule.steps),
+               vcm_evap=t.vcm.evap, soc=round(t.pack.soc_pct, 1))
+    for k in want:
+        if got[k] != want[k]:
+            probs.append("make_truck: %s is %r, the command line says %r"
+                         % (k, got[k], want[k]))
+    t = truck("--stale-wake-soc-s", "60", "--bms-fault-at", "30",
+              "--bms-fault-kind", "epo")
+    if (t.bms.wake_soc_s, t.bms.fault_at, t.bms.fault_kind) != (60.0, 30.0, "epo"):
+        probs.append("make_truck: the BMS's wake_soc_s/fault_at/fault_kind are "
+                     "%r" % ((t.bms.wake_soc_s, t.bms.fault_at, t.bms.fault_kind),))
+    ap = CS.build_parser()
+    for argv, evse in (([], 16.0), (["--pilot-duty", "26"], 8.0),
+                       (["--pilot-duty", "26", "--evse-a", "6.5"], 6.5)):
+        c = make_charger(ap.parse_args(argv), Clock())
+        if abs(c.evse_a - evse) > 1e-9:
+            probs.append("make_charger %s: evse_a %r, want %r" % (argv, c.evse_a, evse))
+    c = make_charger(ap.parse_args(["--hold-a", "5", "--pilot-start-min", "3",
+                                    "--pilot-reset-after-standby-s", "1.1",
+                                    "--fault-flag-lead-s", "-0.2"]), Clock())
+    got = (c.hold_a, c.pilot_start_min, c.pilot_reset_after_standby_s,
+           c.fault_flag_lead_s)
+    if got != (5.0, 3, 1.1, -0.2):
+        probs.append("make_charger: hold_a, pilot_start_min, "
+                     "pilot_reset_after_standby_s, fault_flag_lead_s are %r" % (got,))
+    return probs
+
+
+def repeat_wall_problems(cls=None):
+    """charger_sim.RepeatWall: the 4.1 stimuli count WALL seconds from the
+    first pass that sees the model's repeat stamp (Charger.repeat_seen_t,
+    on the model's clock from the move), and a later stamp does not move
+    it. `cls` replaces it, for the can-fail."""
+    w = (cls or CS.RepeatWall)()
+    probs = []
+    if w.seen(None, 10.0) is not None or w.since(11.0) is not None:
+        probs.append("stamped before the model saw the repeat")
+    if w.seen(3.25, 12.0) != 12.0:
+        probs.append("not stamped at the first pass with the model's stamp")
+    w.seen(3.25, 13.0)
+    w.seen(9.0, 14.0)
+    if w.since(15.5) != 3.5:
+        probs.append("since() is %r 3.5 s after the first stamp" % w.since(15.5))
+    return probs
 
 
 import run_scenario as _RS                                  # noqa: E402
-AuxCheckLine = _RS.AUX_STEP
-
-
-def bms_problems(rule=None, bms_cls=None):
-    """bcm_chg_max follows the BMS's SoC (P3, user via the reviewer,
-    2026-10-10), checked against the landmarks of the four genuine tops of
-    charge, not against pack.py's own constants: about 30 A per % (the
-    captures' 27-30), a step to 10-11 A at SoC 98.2-98.4 %, 3.0 A reached at
-    99.46-99.64 %, 0 A at 99.95-100.00 %. And the BMS sim broadcasts that
-    rule of its pack's reported SoC, whatever the leader cell is doing."""
-    import pack as PK
-    rule = rule or PK.bms_chg_max_soc
-    bms_cls = bms_cls or VS.BMS
-    probs = []
-    socs = [s / 100.0 for s in range(9000, 10001)]      # 90.00 .. 100.00
-    vals = [rule(s) for s in socs]
-    slope = (rule(92.0) - rule(97.0)) / 5.0
-    if not 27.0 <= slope <= 33.0:
-        probs.append("ramp %.1f A/%% between SoC 92 and 97, not 27-33" % slope)
-    drops = [(vals[i] - vals[i + 1], i) for i in range(len(vals) - 1)]
-    big, i = max(drops)
-    if big < 20.0:
-        probs.append("no step: the largest drop per 0.01 %% SoC is %.1f A"
-                     % big)
-    elif not (98.15 <= socs[i + 1] <= 98.4 and 10.0 <= vals[i + 1] <= 11.0):
-        probs.append("the step lands at %.2f A at SoC %.2f, not 10-11 A at "
-                     "98.2-98.4" % (vals[i + 1], socs[i + 1]))
-    at3 = next((s for s, v in zip(socs, vals) if v <= 3.0), None)
-    if at3 is None or not 99.46 <= at3 <= 99.64:
-        probs.append("3.0 A first reached at SoC %s, not 99.46-99.64" % at3)
-    at0 = next((s for s, v in zip(socs, vals) if v <= 0.0), None)
-    if at0 is None or not 99.95 <= at0 <= 100.0:
-        probs.append("0 A first reached at SoC %s, not 99.95-100.00" % at0)
-    if rule(100.0) != 0.0:
-        probs.append("not 0 A at SoC 100 (%.2f)" % rule(100.0))
-    # the BMS sim: the same rule of the pack's SoC, the leader irrelevant.
-    # The imbalanced packs put the leader well up the knee at SoC 99.5.
-    for soc in (95.0, 99.0, 99.5):
-        pk = PK.Pack(soc_pct=soc, imbalance_pct=1.0, outlier_cell=7,
-                     outlier_pct=2.5)
-        got = bms_cls(pk).chg_max
-        want = rule(pk.soc_pct)
-        if abs(got - want) > 1e-9:
-            probs.append("BMS sim at SoC %.2f (leader %.3f V) broadcasts "
-                         "%.2f A, the rule says %.2f" % (pk.soc_pct, pk.vmax,
-                                                         got, want))
-    return probs
 
 
 def high_cell_problems(fmt=None, outlier_pct=-5.0):
@@ -565,10 +710,9 @@ def high_cell_problems(fmt=None, outlier_pct=-5.0):
     makes that cell the pack's leader, and vehicle_sim's bus-SoC-100 line is
     the one run_scenario.SOC100 reads. The line is logged when bcm_soc on the
     bus first reads 100, which is from a pack mean of 99.75 % (0.5 % LSB)."""
-    import pack as PK
     probs = []
-    pk = PK.Pack(soc_pct=95.0, imbalance_pct=0.4, outlier_cell=7,
-                 outlier_pct=outlier_pct)
+    pk = Pack(Clock(), soc_pct=95.0, imbalance_pct=0.4, outlier_cell=7,
+              outlier_pct=outlier_pct)
     v = pk.cell_voltages()
     if max(range(len(v)), key=lambda i: v[i]) != 7:
         probs.append("--outlier-pct %.1f: cell 7 is not the leader (%.3f V "
@@ -660,25 +804,26 @@ def repeat_seen_problems(charger_cls=None):
     2026-10-16): the override's repeat is the first page 00 commanding
     CHARGER with flow 1 after one commanding LOW_POWER. Not the session's
     opening CHARGER, not a flow-0 CHARGER, and only the first."""
-    cls = charger_cls or CS.Charger
+    cls = charger_cls or Charger
     probs = []
-    c = cls()
+    c = cls(Clock())
     c.on_command(P.enc_master(1, P.MODE_CHARGER), 0.0)
-    if c.repeat_seen_wall is not None:
+    if c.repeat_seen_t is not None:
         probs.append("the session's opening CHARGER was taken for the repeat")
     c.on_command(P.enc_master(1, P.MODE_LOW_POWER), 1.0)
     c.on_command(P.enc_master(0, P.MODE_CHARGER), 1.1)
-    if c.repeat_seen_wall is not None:
+    if c.repeat_seen_t is not None:
         probs.append("a flow-0 CHARGER after LOW_POWER was taken for the "
                      "repeat")
     c.on_command(P.enc_master(1, P.MODE_LOW_POWER), 1.2)
     c.on_command(P.enc_master(1, P.MODE_CHARGER), 2.0)
-    first = c.repeat_seen_wall
-    if first is None:
-        probs.append("CHARGER with flow 1 after LOW_POWER was not seen")
+    first = c.repeat_seen_t
+    if first != 2.0:
+        probs.append("CHARGER with flow 1 after LOW_POWER at 2.0 s stamped %r"
+                     % first)
     c.on_command(P.enc_master(1, P.MODE_LOW_POWER), 3.0)
     c.on_command(P.enc_master(1, P.MODE_CHARGER), 4.0)
-    if c.repeat_seen_wall != first:
+    if c.repeat_seen_t != first:
         probs.append("a later CHARGER after LOW_POWER moved the stamp")
     return probs
 
@@ -687,9 +832,9 @@ def recommand_problems(vcu_cls=None):
     """vehicle_sim's spec 6 stimulus: recommand_charger() sends one 20-frame
     CHARGER burst with flow 1, and the VCU then does not cut off again, so
     the scenario ends from the charger side."""
-    cls = vcu_cls or VS.VCU
+    cls = vcu_cls or VCU
     probs = []
-    v = cls(evap=True, start_soc=79.8)
+    v = cls(Clock(), evap=True, start_soc=79.8)
     v.start(0.0)
     v.on_charger(0.5, P.CHG_STATE_CHARGING, 0, 1)
     t = 1.0
@@ -701,9 +846,9 @@ def recommand_problems(vcu_cls=None):
     v.pending = []
     v.recommand_charger(t)
     want = P.enc_master(1, P.MODE_CHARGER)
-    if v.pending != [want] * VS.BURST_FRAMES:
+    if v.pending != [want] * VCUM.BURST_FRAMES:
         probs.append("the re-command is not one %d-frame CHARGER flow-1 "
-                     "burst (%d frames)" % (VS.BURST_FRAMES, len(v.pending)))
+                     "burst (%d frames)" % (VCUM.BURST_FRAMES, len(v.pending)))
     for _ in range(int(30.0 / STEP)):
         t += STEP
         v.update(t, STEP, 80.2, 300.0)
@@ -904,31 +1049,6 @@ def main():
         check(False, p)
     check(not hp, "every sim's --help exits 0 (its argument parser builds)")
 
-    for p in bms_problems():
-        check(False, "vehicle_sim BMS: " + p)
-    check(not bms_problems(), "vehicle_sim's bcm_chg_max follows the BMS's "
-          "SoC: ~30 A/%, a step to 10-11 A at 98.2-98.4 %, 3.0 A at "
-          "99.46-99.64 %, 0 A at 99.95-100 % (the four tops of charge)")
-    import pack as _PK
-
-    class LeaderBMS(VS.BMS):
-        @property
-        def chg_max(self):
-            return _PK.bms_chg_max(self.pack.vmax)
-    check(bool(bms_problems(bms_cls=LeaderBMS)),
-          "can fail: the leader-voltage chg_max of before 2026-10-10 is "
-          "caught")
-    check(bool(bms_problems(rule=lambda s: max(0.0, min(300.0, 6.0 * (100.0 - s)))
-                            )),
-          "can fail: a rule with no ramp and no step (6 x (100 - SoC) "
-          "throughout) is caught")
-    check(bool(bms_problems(rule=lambda s: (
-        0.0 if s >= 99.5 else _PK.bms_chg_max_soc(s)))),
-          "can fail: a rule that reaches 0 A at SoC 99.5 is caught")
-    check(bool(bms_problems(rule=lambda s: (
-        _PK.bms_chg_max_soc(s) if s < 98.2 else 8.0 * (100.0 - s)))),
-          "can fail: a tail of 8 x (100 - SoC) (3.0 A at 99.63, but the step "
-          "lands at 14 A) is caught")
     for p in high_cell_problems():
         check(False, "vehicle_sim: " + p)
     check(not high_cell_problems(), "vehicle_sim: a negative --outlier-pct "
@@ -944,40 +1064,83 @@ def main():
           "line and the 12 V load step at %.3f, read back to the ms by "
           "run_scenario; old one-decimal logs still parse")
 
-    class OneDecimalSteps(VS.AuxSchedule):
+    class OneDecimalSteps(LOADSM.AuxSchedule):
         def update(self, t, chg_max):
-            return VS.AuxSchedule.update(self, round(t, 1), chg_max)
+            return LOADSM.AuxSchedule.update(self, round(t, 1), chg_max)
     check(bool(anchor_precision_problems(
         soc_fmt="BMS: bcm_soc reads 100 %% on the bus at t=%.1fs")),
           "can fail: the SOC100 line at %.1f (before 2026-10-23) is caught")
     check(bool(anchor_precision_problems(sched=OneDecimalSteps)),
           "can fail: a load step logged to 0.1 s is caught")
-    for p in aux_problems():
-        check(False, "vehicle_sim: " + p)
-    check(not aux_problems(), "vehicle_sim --aux-step: 12 V load steps "
-          "timed from the first chg_max 0 A, each once, in order, logged in "
-          "the form run_scenario reads; hv_draw_a is the P3a line")
+    for p in aux_step_problems():
+        check(False, "vehicle_sim --aux-step: " + p)
+    check(not aux_step_problems(), "vehicle_sim --aux-step: DELAY:WATTS "
+          "parsed, both >= 0; run_scenario's AUX_STEP and AUX_STEP_AT read "
+          "the pinned loads model's step line and the lines loads.md states")
+    check(bool(aux_step_problems(rx=re.compile(
+        r"12 V load step: ([\d.]+) -> ([\d.]+) W at t=[\d.]+s "
+        r"\(([\d.]+)s after chg_max reached 0 A\)"))),
+          "can fail: an AUX_STEP that misses the '+' before the delay is "
+          "caught")
+
+    def lax_parse(s):
+        d, a = s.split(":")
+        return float(d), float(a)
+    check(bool(aux_step_problems(parse=lax_parse)),
+          "can fail: a parse that takes a negative delay or load is caught")
+
+    for p in cli_problems():
+        check(False, "command lines: " + p)
+    check(not cli_problems(), "vehicle_sim --help names each model switch; "
+          "charger_sim --help has no --fault-retry")
+    check(bool(cli_problems(help_text={"vehicle_sim.py": "--startup-transient",
+                                       "charger_sim.py": "--fault-retry"})),
+          "can fail: a help without the switches, or with --fault-retry, is "
+          "caught")
+    for p in refusal_problems():
+        check(False, "vehicle_sim --stale-wake-soc-s: " + p)
+    check(not refusal_problems(), "vehicle_sim refuses --stale-wake-soc-s "
+          "with --no-stale-wake-soc or at 0, and takes it with the stale SoC on")
+    check(bool(refusal_problems(
+        parse=lambda argv: VS.build_parser().parse_args(argv))),
+          "can fail: a parser without the refusal is caught")
+    for p in wiring_problems():
+        check(False, "command line to models: " + p)
+    check(not wiring_problems(), "the sims' command lines reach the pinned "
+          "models (B1 off, B2a, B2b, B3 on by default; each switch; the "
+          "charger's limit from --pilot-duty with no --evse-a)")
+
+    def truck_no_b2a(args, clock):
+        args.stale_wake_soc = None
+        return VS.make_truck(args, clock)
+
+    def truck_no_steps(args, clock):
+        args.aux_step = None
+        return VS.make_truck(args, clock)
+
+    def charger_fixed(args, clock):
+        args.evse_a = 16.0 if args.evse_a is None else args.evse_a
+        return CS.make_charger(args, clock)
+    check(bool(wiring_problems(make_truck=truck_no_b2a)),
+          "can fail: --no-stale-wake-soc not passed to the BMS is caught")
+    check(bool(wiring_problems(make_truck=truck_no_steps)),
+          "can fail: --aux-step not passed to the loads is caught")
+    check(bool(wiring_problems(make_charger=charger_fixed)),
+          "can fail: a charger limit that ignores --pilot-duty is caught")
+    for p in repeat_wall_problems():
+        check(False, "charger_sim RepeatWall: " + p)
+    check(not repeat_wall_problems(), "charger_sim stamps the repeat's wall "
+          "time at the first pass that sees the model's stamp, once")
+
+    class Restamps(CS.RepeatWall):
+        def seen(self, repeat_seen_t, now):
+            if repeat_seen_t is not None:
+                self.wall = now
+            return self.wall
+    check(bool(repeat_wall_problems(Restamps)),
+          "can fail: a stamp that moves every pass is caught")
 
     import vehicle_sim as _VS
-
-    class FromStart(_VS.AuxSchedule):
-        def update(self, t, chg_max):
-            if self.t_chg0 is None:
-                self.t_chg0 = 0.0           # anchored at the start instead
-            return _VS.AuxSchedule.update(self, t, chg_max)
-
-    class ReAnchors(_VS.AuxSchedule):
-        def update(self, t, chg_max):
-            if chg_max is not None and chg_max <= 0.0 and \
-                    self.t_chg0 is not None and t - self.t_chg0 > 50:
-                self.t_chg0 = t             # every 0 A restarts the clock
-            return _VS.AuxSchedule.update(self, t, chg_max)
-    check(bool(aux_problems(FromStart)),
-          "can fail: a schedule timed from the start, not from chg_max 0 A, "
-          "is caught")
-    check(bool(aux_problems(ReAnchors)),
-          "can fail: a schedule that re-anchors on a later chg_max 0 A is "
-          "caught")
 
     for p in silence_problems():
         check(False, "vehicle_sim --stop-after-charger-silence-s: " + p)
@@ -1109,12 +1272,12 @@ def main():
           "repeat at the first CHARGER flow-1 page 00 after LOW_POWER, and "
           "only there")
 
-    class AnyCharger(CS.Charger):
+    class AnyCharger(Charger):
         def on_command(self, data, t=0.0):
-            if (P.page_key(data) == P.PAGE_MASTER and self.repeat_seen_wall
+            if (P.page_key(data) == P.PAGE_MASTER and self.repeat_seen_t
                     is None and P.dec_master(data)[1] == P.MODE_CHARGER):
-                self.repeat_seen_wall = t + 1e6
-            CS.Charger.on_command(self, data, t)
+                self.repeat_seen_t = t + 1e6
+            Charger.on_command(self, data, t)
     check(bool(repeat_seen_problems(charger_cls=AnyCharger)),
           "can fail: a trigger on any CHARGER page 00 is caught")
     for p in recommand_problems():
@@ -1122,9 +1285,9 @@ def main():
     check(not recommand_problems(), "vehicle_sim's recommand_charger sends "
           "one CHARGER flow-1 burst and the VCU does not cut off again")
 
-    class ReCutVCU(VS.VCU):
+    class ReCutVCU(VCU):
         def recommand_charger(self, t):
-            VS.VCU.recommand_charger(self, t)
+            VCU.recommand_charger(self, t)
             self.recommanded = False
     check(bool(recommand_problems(vcu_cls=ReCutVCU)),
           "can fail: a VCU that cuts off again after the re-command is "

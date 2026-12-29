@@ -28,17 +28,17 @@ The script, for reference:
 so the output is the first file's '***' header lines among its first 20
 lines, then each file's matching lines in order. With order_by_header the
 files are put in START DATE header order first (vtrux_charge_M1's chunk
-numbers wrap; sim_fidelity_ref sorts every capture this way); the header is
+numbers wrap); the header is
 read from the same single read, and each file's lines then go to a part
 file in a scratch_dir run folder until the order is known.
 
     python3.13 -B capture_filter.py OUT IN [IN ...]   # as the script
     python3.13 -B capture_filter.py --vs-script       # every pinned capture
 
---vs-script runs the script and this filter on each regress case and each
-sim_fidelity_ref capture with its pins, files in the filter's order, and
-compares the two outputs' sha256 (build.slice: it reads every pinned
-capture twice, about 10 GB each time).
+--vs-script runs the script and this filter on each regress case with its
+pins, files in the filter's order, and compares the two outputs' sha256
+(build.slice: it reads every pinned capture twice). Until 2026-12-28 it
+also ran each sim_fidelity_ref capture; those are shared/models' now.
 """
 
 import hashlib
@@ -106,8 +106,9 @@ def _head_done(head):
 
 def header_key(head):
     """The START DATE of a BUSMASTER capture from its first bytes, as a
-    sortable tuple; (9999,) when it has none. As regress.py's and
-    sim_fidelity_ref.py's key read it from the file before 2026-12-18."""
+    sortable tuple; (9999,) when it has none. As regress.py's key (and
+    sim_fidelity_ref.py's, removed 2026-12-28) read it from the file before
+    2026-12-18."""
     for line in head.decode("utf-8", "replace").splitlines():
         if line.startswith("***START DATE"):
             m = re.search(r"TIME (\d+):(\d+):(\d+) (\d+):(\d+):(\d+)", line)
@@ -286,11 +287,11 @@ def sha256_file(path):
 
 def units():
     """[(what, [(name under logs/, path)], [pin], order_by_header)]: every
-    regress case with pins and every sim_fidelity_ref capture."""
+    regress case with pins. Until 2026-12-28 also every sim_fidelity_ref
+    capture; those are shared/models' now, whose own copy of this filter
+    its test_capture_filter.py compares with the script."""
     import capture_pins
-    import paths
     import regress
-    import sim_fidelity_ref as REF
     out = []
     for case in regress.CASES:
         pin = capture_pins.REGRESS_PINS.get(case.name)
@@ -303,12 +304,6 @@ def units():
                     [(rel, str(p)) for rel, p, _pl in found],
                     [pin["sources"][rel] for rel, _p, _pl in found],
                     case.order_by_header))
-    raw = capture_pins.FIDELITY_PINS["raw"]
-    for name in sorted(REF.CAPTURES):
-        rels = REF.CAPTURES[name][0]
-        out.append(("fidelity " + name,
-                    [(rel, paths.locate_log(rel)[0]) for rel in rels],
-                    [raw[rel] for rel in rels], True))
     return out
 
 
