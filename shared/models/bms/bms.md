@@ -87,7 +87,7 @@ assumptions on 2026-12-28. The times are measured. Nobody has traced the wires.
 | | Assumption | Where |
 |---|---|---|
 | B | The VCM switches the BMS's charge wake, and that line powers the BMS. When it falls, the BMS loses power and goes silent. | here |
-| C | A stop with the plug left in: the charger's wake output keeps the VCM awake. The VCM goes silent 2.30 s after its last command, and the BMS's charge wake falls 0.49 s after that. | `../vcu/vcu.md` |
+| C | A stop with the plug left in: the charger's wake output keeps the VCM awake. The VCM goes silent 2.30 s after its last command, and the BMS's charge wake falls 0.49 s after that. | `../vcm/vcm.md` |
 | D | A handle pull: the charger's wake output falls 0.1 to 0.2 s after the VCM's stop. With the control pilot still there, it comes back about 0.75 s after the stop and falls for good about 2.7 s after it. The BMS starts again in between. With the pilot gone it stays low, and the BMS does not start again. | `../charger/charger.md` |
 | E | The BMS sends for about 0.4 s after its charge wake falls. It sends again 0.36 to 0.85 s after the line is back. The model uses 0.80 s. | here |
 

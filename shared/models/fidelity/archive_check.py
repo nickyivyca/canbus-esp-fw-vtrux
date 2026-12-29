@@ -42,6 +42,8 @@ from vtrux_models.fidelity import measures as SF            # noqa: E402
 
 BASE = "1138ae51"
 MINE = ("vcu", "bms", "charger")
+# where these pins are now, if not in the folder they were in at BASE
+NOW = {"vcu": os.path.join("vcm", "charge_pins.json")}
 IDS = {False: frozenset(SF.IDS | SF.ALSO_IDS | C.PT_ANCHORS),
        True: frozenset(set(GC.IDS) | C.PT_ANCHORS | SP.OBD_ANCHORS
                        | SP.VEHICLE_ONLY | {SP.ECM_ID})}
@@ -190,7 +192,8 @@ def main():
                                    problem or said), flush=True)
     pins = 0
     for m in MINE:
-        with open(os.path.join(HERE, "..", m, "pins.json"), encoding="utf-8") as f:
+        with open(os.path.join(
+                HERE, "..", NOW.get(m, os.path.join(m, "pins.json"))), encoding="utf-8") as f:
             for name, cap in json.load(f)["captures"].items():
                 if "frames" not in cap:
                     continue

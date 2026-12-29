@@ -19,7 +19,7 @@ against the same files.
     python3.13 -B check.py CP      # fid-charge-permission
     python3.13 -B check.py HV      # fid-hvil-timing
     python3.13 -B check.py WK      # fid-wake-line
-    python3.13 -B check.py PG      # fid-vcu-pages
+    python3.13 -B check.py PG      # fid-vcm-pages
 
     python3.13 -B check.py B1 --models none   # no model
 
@@ -67,18 +67,18 @@ band line says where it comes from:
   AC  a start at 83 % with the evap flag up, as vtrux_partstruck_chargeagain3
       (spec 9, evap-override-above-ceiling; the charge-interposer reviewer's
       ruling, 2026-12-28): the Low Power's delay from the CHARGER, the
-      capture's +/- FRAME_S, one slot of the VCU's 50 ms frames; every
+      capture's +/- FRAME_S, one slot of the VCM's 50 ms frames; every
       setpoint from the start to the hold's end the capture's value, 0.0 A;
       the hold goes to STAND_BY, never back to CHARGER, over the capture's
       time to its handle pull. There is one capture, so the delay's band is
-      not a spread. It is the VCU's behaviour at every such start, not a
+      not a spread. It is the VCM's behaviour at every such start, not a
       switch.
   FH  the eight settled full-charge holds (spec 9, P3a). The charger is held
       in Low Power at each hold's settled setpoint, and the loads at its
       12 V load and pack voltage. The pack current is inside the hold's own
       10th-90th percentile, +/- FH_WIDEN_A; the charger reports its setpoint;
       at a 0 A setpoint it delivers nothing, so the parts truck's pack
-      drains. The VCU's own hold is not in it: B3 is.
+      drains. The VCM's own hold is not in it: B3 is.
   CP  bcm_chg_max against the SoC, for the four charges that reached 100 %:
       the ramp's slope, the step's SoC and the current it lands on, and the
       SoC where 3.0 A and 0 A are first reached, each in the captures'
@@ -101,13 +101,13 @@ band line says where it comes from:
       the output comes back only if the pilot is there, as in all 13 pulls. Each
       band is the endings' min..max, +/- TOL_S. The plug's own time in the
       captures is the charger's page, up to WK_PAGE_S late.
-  PG  the VCU's pages (the charge-interposer reviewer's ruling, 2026-12-28),
+  PG  the VCM's pages (the charge-interposer reviewer's ruling, 2026-12-28),
       in three sessions: a handle pull and a charger's stop in CHARGER mode, and
       a handle pull out of the hold. Every burst of page 00 at a new command,
       in frames: the captures' min..max over the bursts in which the charger
       came back to state 12 once. After each: one page 03.00, and the rotation
       from page 01, in the captures' time. Every page from the flow drop to the
-      VCU's last frame, as in the captures of the same kind of stop, each
+      VCM's last frame, as in the captures of the same kind of stop, each
       page's frames in their min..max; Low Power sent again before a pull out of
       the hold; the STAND_BY's time from the drop, +/- FRAME_S. A flow drop
       out of the hold with the plug in is not judged: in the one capture of it
@@ -136,7 +136,7 @@ EVENT_S = 90.0            # B2b: the pull, after B1's transient
 LP_WAIT_S = 3600.0        # B3: the evap cutoff must come by then
 SPEC_B1_DELAY = (3.09, 3.15)  # spec 3 (S:339-349; the user's Q4 ruling)
 SPEC_B1_HOLD = (63.0, 72.0)   # spec 3
-FRAME_S = 0.05            # AC: the VCU's frame slot
+FRAME_S = 0.05            # AC: the VCM's frame slot
 AC_SOC = 83.0             # AC: the capture's SoC
 AC_PULL_S = 48.7          # AC: the capture's handle pull, from the CHARGER
 FH_WIDEN_A = 0.08         # FH: spec 9's widening of each hold's spread (the user)
@@ -729,7 +729,7 @@ def _ending(src):
     truck = Truck(clock, bms=dict(fault_at=HV_STOP_S, fault_kind="epo") if led
                   else None)
     truck.pack.set_input("charger_current_a", 0.0)
-    truck.vcu.set_input("evse_wake", 1)
+    truck.vcm.set_input("evse_wake", 1)
     status_t, started, drop_t = 0.0, False, None
     was, first = {}, {}
 
@@ -742,7 +742,7 @@ def _ending(src):
         t = clock.advance(0.01)
         if not started and t >= 1.0:
             started = True
-            truck.vcu.start()
+            truck.vcm.charge_control.start()
         if t >= status_t:               # the Bel's mux-0 page, every 0.4 s
             status_t += 0.4
             # in a battery-led ending the charger follows the flow drop
@@ -810,8 +810,8 @@ def _wake(event, out_after_s=None):
     while lp.t < WK_AT_S + WK_AFTER_S:
         lp.step()
         if (out_after_s is not None and out_t is None
-                and lp.vcu.flow_off_t is not None
-                and lp.t >= lp.vcu.flow_off_t + out_after_s):
+                and lp.charge_control.flow_off_t is not None
+                and lp.t >= lp.charge_control.flow_off_t + out_after_s):
             out_t = lp.t
             lp.charger.unplug(out_t, 0.0)
     flow, bms, pages = None, [], []
@@ -932,17 +932,17 @@ def scenario(beh, models=None):
                 "and quick, %s" % (EVENT_S, on))
     elif beh == "B3":
         lp = L.Loop(soc=79.9, evap=True, models=models)
-        while lp.vcu.complete_t is None and lp.t < LP_WAIT_S:
+        while lp.charge_control.complete_t is None and lp.t < LP_WAIT_S:
             lp.step()
-        end = (lp.vcu.complete_t or lp.t) + HOLD_RUN_S
+        end = (lp.charge_control.complete_t or lp.t) + HOLD_RUN_S
         fr = lp.run(end)
         what = ("an evap session from 79.9 %% SoC, the cutoff's Low Power at "
                 "%s, run to %.0f s, %s"
-                % ("%.1f s" % lp.vcu.complete_t if lp.vcu.complete_t
+                % ("%.1f s" % lp.charge_control.complete_t if lp.charge_control.complete_t
                    else "never", end, on))
     elif beh == "AC":
         lp = L.Loop(soc=AC_SOC, evap=True, models=models)
-        pull = lp.vcu_start_s + AC_PULL_S
+        pull = lp.vcm_start_s + AC_PULL_S
         lp.at(pull, lambda x: x.charger.unplug(x.t))
         fr = lp.run(pull + 5.0)
         what = ("an evap session from %.0f %% SoC, the handle pulled %.1f s "
@@ -959,9 +959,9 @@ def scenario(beh, models=None):
         lp.at(EVENT_S, lambda x: x.charger.unplug(x.t, PILOT_LOST_QUICK_S))
         quick = SF.measure_all(lp.run(EVENT_S + 20.0))[key]
         rows = [dict(rows[0], quick=quick[0])] + rows[1:]
-    if beh == "B3" and lp.vcu.complete_t is not None:
+    if beh == "B3" and lp.charge_control.complete_t is not None:
         # the cutoff's hold, not B1's start-up transient (also a Low Power)
-        rows = [r for r in rows if r["lp_t"] >= lp.vcu.complete_t - 0.1]
+        rows = [r for r in rows if r["lp_t"] >= lp.charge_control.complete_t - 0.1]
     return rows, what
 
 
@@ -972,7 +972,7 @@ NAMES = {"B1": "fid-startup-transient", "B2a": "fid-stale-soc",
          "B2b": "fid-bms-reset", "B3": "fid-hold-dither",
          "AC": "fid-above-ceiling-start", "FH": "fid-full-charge-holds",
          "CP": "fid-charge-permission", "HV": "fid-hvil-timing",
-         "WK": "fid-wake-line", "PG": "fid-vcu-pages"}
+         "WK": "fid-wake-line", "PG": "fid-vcm-pages"}
 SPEC = {"FH": "spec 9 P3a", "CP": "P3, 2026-10-10", "HV": "spec 6", "WK": "spec 6, 7",
         "PG": "spec 7"}    # the rest: spec 12 9.1
 KIND = {"B1": "spec 3 bands", "FH": "spec 9 bands"}

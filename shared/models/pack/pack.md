@@ -86,8 +86,8 @@ files are in reverse-it (see `../fidelity/README.md`, "Results").
 |---|---|---|
 | `fid-fit-captures` | **PASS**, at `4e554064`. The four captures above and the knee's extract are their pins. Its can-fail catches 7 of 7 changes. | `fid-fit-captures.txt`, `fits-tests-can-fail.txt` |
 
-The pack also runs inside every fidelity check of the VCU and the BMS
-(`../vcu/vcu.md`, `../bms/bms.md`). Those checks do not judge its voltages.
+The pack also runs inside every fidelity check of the VCM and the BMS
+(`../vcm/vcm.md`, `../bms/bms.md`). Those checks do not judge its voltages.
 
 ## The move into shared/models/
 

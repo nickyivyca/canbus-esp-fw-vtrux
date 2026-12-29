@@ -44,7 +44,7 @@ CHECKS = {
     "fid-charge-permission": [F + "check.py", "CP"],
     "fid-hvil-timing": [F + "check.py", "HV"],
     "fid-wake-line": [F + "check.py", "WK"],
-    "fid-vcu-pages": [F + "check.py", "PG"],
+    "fid-vcm-pages": [F + "check.py", "PG"],
     "fid-records": [F + "records.py", "--check"],
     "fid-mutations": [F + "mutations.py"],
     "fid-fit-captures": [F + "fits.py", "--check"],

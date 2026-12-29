@@ -1,4 +1,4 @@
-"""The Via VCU's charge control: what it commands the charger, when it calls
+"""The VCM's charge control: what it commands the charger, when it calls
 the cutoff, and how it reacts when the charger stops.
 
 Moved from the charge-interposer's vehicle_sim.py (charge-interposer/main
@@ -19,16 +19,16 @@ The cutoff reproduces both observed behaviours:
 
 ...and what happens AFTER that cutoff. Commanding mode 3 does not end the
 session: the charger stays in state 12 at ~2.4 A while the pack balances. The
-VCU never ends the session on its own (spec 7, charge-termination-behaviour.md
+VCM never ends the session on its own (spec 7, charge-termination-behaviour.md
 4b): every captured hold ended at a handle pull and every direct stop was a
-charger fault. What the VCU does is REACT to the charger leaving state 12 --
+charger fault. What the VCM does is REACT to the charger leaving state 12 --
 flow bit 0 after a delay set by the reason, STAND_BY after a gap (REACT_*,
 STANDBY_GAP_*).
 
 The start-up transient (B1) is off by default, and the hold's ramp and dither
 (B3) is on (the user's Q4 ruling and the charge-interposer reviewer,
-2026-12-08). Their figures are the pinned captures' (reference.json here, made
-by vtrux_models.fidelity.reference).
+2026-12-08). Their figures are the pinned captures' (charge_reference.json here,
+made by vtrux_models.fidelity.reference).
 """
 
 import json
@@ -37,14 +37,14 @@ import os
 import random
 
 from vtrux_models import wire as P
-from vtrux_models.interface import Cadence, Model, Signal
+from vtrux_models.interface import Cadence
 
-log = logging.getLogger("vtrux_models.vcu")
+log = logging.getLogger("vtrux_models.vcm")
 
 ROTATION_PERIOD = 0.050          # 20 Hz aggregate -> each of 6 pages at 3.3 Hz
 # A new command with the flow bit on: page 00 in every slot, then page 03.00
 # once, and the rotation starts again at page 01. In the pinned captures
-# (reference.json, PG) the burst was 61 or 62 frames at each session's start
+# (charge_reference.json, PG) the burst was 61 or 62 frames at each session's start
 # and 55 to 64 at the later commands. Two others were 33 and 103. The truck's
 # burst ended 1.2 to 2.0 s after the charger was back in state 12; the model's
 # is a count.
@@ -60,23 +60,23 @@ STANDBY_FRAMES = {P.MODE_CHARGER: 1, P.MODE_LOW_POWER: 5}
 # where it read 1 x3-5, 3 x10, 1 x5-7
 END_PULL = ((1, 20),)
 END_PLUG_IN = ((1, 4), (3, 10), (1, 6))
-# At a handle pull out of the hold the VCU sends the standing Low Power again
+# At a handle pull out of the hold the VCM sends the standing Low Power again
 # until it drops the flow: 14 or 18 frames, the longer from the slot after the
 # charger's page. 0.9 s is 18 slots.
 HOLD_RESEND_S = 0.9
 
-I_CC_CMD = 19.0                  # the VCU's own CC current command (observed 18-19.5 A)
+I_CC_CMD = 19.0                  # the VCM's own CC current command (observed 18-19.5 A)
 I_FLOOR = 2.4                    # it never commands below this (observed hold 2.2-2.9 A)
 MAX_CATCHUP = 8                  # bound on frames sent per pass
 # Termination, per notes/charge-termination-behaviour.md section 4b (raw
-# captures, 0.1 ms): the VCU never initiates one. Mode 3 CHARGER_LOW_POWER is a
+# captures, 0.1 ms): the VCM never initiates one. Mode 3 CHARGER_LOW_POWER is a
 # HOLD with no exit of its own -- every captured hold ended when the handle was
-# pulled. What the VCU does is REACT to the charger leaving state 12, with these
+# pulled. What the VCM does is REACT to the charger leaving state 12, with these
 # measured delays (artifacts/interposer-firmware/termination_ordering_raw.txt):
 REACT_HOLD_S = 1.0        # charger out of 12 -> flow 0, from a mode-3 hold (1.02-1.13 s)
 REACT_DIRECT_S = 0.5      # same, in CHARGER mode (charger faults: 0.23-0.58 s)
 # Spec 9 (user, 2026-10-07): the reaction depends on the charger's
-# shutdownSource, from section 6's handle-pull table -- not on the VCU's
+# shutdownSource, from section 6's handle-pull table -- not on the VCM's
 # mode, which is what REACT_HOLD_S / REACT_DIRECT_S keyed on until
 # 2026-10-08 (they are kept only for the comments that cite them). Each
 # delay is a point inside the measured range:
@@ -114,20 +114,20 @@ BMS_WAKE_OFF_S = 0.49       # its last 0x592 -> bcm_on_plug (0.39-0.76 s, 26)
 # HVIL open up to 20 ms BEFORE the VCM's flow drop was on the bus.
 HVIL_BEFORE_FLOW_DROP = 0.02
 # Spec 9 (user, 2026-10-08): source 11 with the plug still IN
-# (vehicleConnected 1) -- the original Bel unit -- the VCU keeps flow on, as
+# (vehicleConnected 1) -- the original Bel unit -- the VCM keeps flow on, as
 # it did for 84 s in `chargingafterturningaroundandnotusingextension`, then
 # ends the session itself with flow 0 and STAND_BY.
 SOURCE11_PLUG_IN_S = 84.0
-# Spec 9 (A5): how long after the handle goes back in the VCU starts the
+# Spec 9 (A5): how long after the handle goes back in the VCM starts the
 # NEXT session. This is a BENCH NUMBER, not a measurement -- no capture in
 # the corpus contains two sessions on one recording, which is precisely
 # why the restart had to be built rather than replayed. It only has to be
-# long enough that the charger is announcing itself before the VCU asks
+# long enough that the charger is announcing itself before the VCM asks
 # for current; the behaviour under test is the core's, not this delay's.
 RESTART_AFTER_REPLUG = 2.0
 STANDBY_GAP_HOLD = 0.25   # flow 0 -> STAND_BY out of the hold (0.248-0.261 s)
 STANDBY_GAP_DIRECT = 0.65 # flow 0 -> STAND_BY in CHARGER mode (0.65-0.70 s)
-# B1, the VCU's start-up transient (spec 3): Low Power 3.09-3.15 s after the
+# B1, the VCM's start-up transient (spec 3): Low Power 3.09-3.15 s after the
 # first CHARGER in the 8 captures, held 63.20-63.65 s (6) or 71.59-71.71 s
 # (2), then CHARGER again. The page-00 burst goes out on the next 50 ms
 # frame slot, so 3.08 s lands on the 3.10 s slot.
@@ -161,10 +161,10 @@ CEILING_SOC_PCT = 80
 ABOVE_CEILING_LP_DELAY_S = 3.13
 ABOVE_CEILING_SETPOINT_A = 0.0
 REFERENCE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                         "reference.json")
+                         "charge_reference.json")
 # B3 is on by default (the charge-interposer reviewer, 2026-12-08: it rests
 # on no spec reading, and the captures show the dither in every measured
-# hold); VCU(hold_dither=False) turns it off, and the hold then walks
+# hold); ChargeControl(hold_dither=False) turns it off, and the hold then walks
 # to I_FLOOR after cutoff_ilim_delay. B1 is off by
 # default (the user's Q4 ruling, 2026-12-08).
 HOLD_DITHER_DEFAULT = True
@@ -185,8 +185,9 @@ def load_dwells(path=REFERENCE):
     return out
 
 
-class VCU(Model):
-    """The Via VCU's charge-control half.
+class ChargeControl(object):
+    """The VCM's charge control, a part of VCM (vcm.py), which gives it the
+    frames on the bus and the wires, and sends its frames.
 
     Two things it does on its own: command the charge, and call the cutoff
     (the evap 80 % ceiling, or the BMS's permission collapsing). Ending the
@@ -198,32 +199,18 @@ class VCU(Model):
     It sends nothing until start() begins its first session.
     """
 
-    NAME = "vcu"
-    PORTS = ("pt",)
-    INPUTS = {
-        "evse_wake": Signal("level", "the charger's wake output: 1 high, 0 low"),
-        "spread_mv": Signal("mV", "the cell spread, for the log only", None),
-        "vmin": Signal("V", "the lowest cell, for the log only", None),
-    }
-    OUTPUTS = {
-        "hvil_line": Signal("level", "the HVIL line it drives to the pack: 1 "
-                            "high (closed), 0 low (open)"),
-        "bms_wake": Signal("level", "the charge wake it drives to the BMS: 1 "
-                           "high, 0 low"),
-    }
-
-    def __init__(self, clock, evap=False, cutoff_ilim_delay=155.0, seed=7,
+    def __init__(self, cutoff_ilim_delay=155.0, seed=7,
                  hold_max_s=0.0, start_soc=50.0, startup_transient=False,
                  transient_hold_s=None, hold_dither=None,
                  dwells=None, hvil_early=False):
-        super().__init__(clock)
+        self.clock = None                # begin() gives it the VCM's
+        self.evap = False                # ... and the VCM's evap flag
         # what the BMS's frames say; start_soc until the first 0x410
         self.bms_soc = start_soc
         self.bms_chg_max = float("inf")
         self.hvil_early = hvil_early     # see HVIL_BEFORE_FLOW_DROP
         self.bms_wake = 1                # the charge wake it drives
         self.sent_t = None               # when it sent its last command
-        self.evap = evap
         # Spec 12 "9.1" models (see TRANSIENT_DELAY_S and
         # HOLD_RAMP_START_S). B1 (off by default): a Low Power transient at
         # every session start. B3 (None: HOLD_DITHER_DEFAULT, on): the ramp
@@ -245,8 +232,8 @@ class VCU(Model):
         self.flow_off_src = None     # ... and the one the flow drop was for
         self.cutoff_ilim_delay = cutoff_ilim_delay
         # This session started above the ceiling with evap pending (see
-        # ABOVE_CEILING_LP_DELAY_S). A restart decides it again.
-        self.above_ceiling_start = self._above_ceiling(start_soc)
+        # ABOVE_CEILING_LP_DELAY_S). begin() decides it, and a restart again.
+        self.above_ceiling_start = False
         self.rng = random.Random(seed)
         self.mode = P.MODE_EXPORT
         self.flow = 0
@@ -254,7 +241,7 @@ class VCU(Model):
         self.hold_max_s = hold_max_s
         self.no_standby = False      # spec 9 bench variant, see _standby
         # Spec 9 (A5) bench variant: start a NEW session when the handle goes
-        # back in. Off by default -- the modelled VCU otherwise ends exactly
+        # back in. Off by default -- the modelled VCM otherwise ends exactly
         # once, which is what every single-session capture shows.
         self.restart_on_replug = False
         self.chg_veh_conn = None     # last vehicleConnected the charger showed
@@ -269,8 +256,7 @@ class VCU(Model):
         self.closeout_due = None     # sim time the flow drop is due
         self.closeout_why = None
         self.aux_complete = False
-        self.ilim = (ABOVE_CEILING_SETPOINT_A if self.above_ceiling_start
-                     else I_CC_CMD)
+        self.ilim = I_CC_CMD
         self._rot = 0
         self._soc = start_soc        # the last SoC seen
         self._soc_80_since = None
@@ -280,15 +266,21 @@ class VCU(Model):
         self._end_plug = 1           # the plug at the flow drop
         self.ended = False           # the session's last frame is out
         self.last_view = ""          # pack summary for the close-out log line
-        # Spec 6's "VCU commanded CHARGE during the override" row, as a test
+        # Spec 6's "VCM commanded CHARGE during the override" row, as a test
         # stimulus (recommand_charger(); tester, 2026-10-16). No
-        # truck has shown it. Once it fires the VCU does not cut off again:
+        # truck has shown it. Once it fires the VCM does not cut off again:
         # the scenario ends the session from the charger side.
         self.recommanded = False
         self._slots = Cadence(ROTATION_PERIOD, MAX_CATCHUP, start=None)
 
-    # ---- the interface -----------------------------------------------------
-    def on_frame(self, port, frame):
+    # ---- the VCM's side ----------------------------------------------------
+    def begin(self, clock, evap):
+        """The VCM takes it: its clock, and its evap flag."""
+        self.clock = clock
+        self.evap = evap
+        self._decide_ceiling(self._soc)
+
+    def hear(self, frame):
         """The charger's status page (0x18FFD4C0 mux 0), which the VCM reacts
         to (spec 5.3, 7), and the BMS's SoC, permission and EPO."""
         if frame.arb_id == 0x410 and len(frame.data) >= 8:
@@ -310,19 +302,22 @@ class VCU(Model):
                                 None if src is None else int(src),
                                 None if conn is None else int(conn))
 
-    def _on_step(self, t, dt):
-        i = self.inputs
-        self.drive_bms_wake(t, int(bool(i.evse_wake)))
-        self.update(t, dt, self.bms_soc, self.bms_chg_max, i.spread_mv, i.vmin)
+    def step(self, t, dt, evse_wake, spread_mv=None, vmin=None):
+        """Move on to t, with the charger's wake output as it is now."""
+        self.drive_bms_wake(t, int(bool(evse_wake)))
+        self.update(t, dt, self.bms_soc, self.bms_chg_max, spread_mv, vmin)
 
-    def _on_emit(self, t):
+    def due(self, t):
+        """The 0x18EFC000 frames to send at t."""
         for _slot in self._slots.due(t):
             data = self.next_frame(self.bms_soc)
             if data is not None:
                 self.sent_t = t
-                self.send("pt", P.CMD_ID, data, ext=True)
+                yield data
 
-    def next_due(self):
+    @property
+    def next_t(self):
+        """The time of the next slot, or None before start()."""
         return self._slots.next_t
 
     @property
@@ -353,9 +348,16 @@ class VCU(Model):
             log.info("VCM: the BMS's charge wake %s at t=%.2fs",
                      "high" if level else "low", t)
 
-    # ---- the VCU -----------------------------------------------------------
+    # ---- the charge --------------------------------------------------------
     def _above_ceiling(self, soc_pct):
         return bool(self.evap and int(soc_pct) >= CEILING_SOC_PCT)
+
+    def _decide_ceiling(self, soc_pct):
+        """Whether the session that starts now starts above the ceiling, and
+        the setpoint it starts with."""
+        self.above_ceiling_start = self._above_ceiling(soc_pct)
+        self.ilim = (ABOVE_CEILING_SETPOINT_A if self.above_ceiling_start
+                     else I_CC_CMD)
 
     def start(self, t=None):
         """Begin a session at t (the clock's time): CHARGER with flow 1. The
@@ -393,25 +395,25 @@ class VCU(Model):
             self.transient_lp_t = t
             self.mode = P.MODE_LOW_POWER
             self._burst(P.enc_master(self.flow, P.MODE_LOW_POWER))
-            log.info("VCU: start-up transient, CHARGER_LOW_POWER at t=%.2fs "
+            log.info("VCM: start-up transient, CHARGER_LOW_POWER at t=%.2fs "
                      "for %.1f s", t, hold_s)
         elif self.transient == "held" and t - self.transient_lp_t >= hold_s:
             self.transient = "done"
             self.mode = P.MODE_CHARGER
             self._burst(P.enc_master(self.flow, P.MODE_CHARGER))
-            log.info("VCU: start-up transient over, CHARGER at t=%.2fs", t)
+            log.info("VCM: start-up transient over, CHARGER at t=%.2fs", t)
 
     def in_transient(self):
         return self.transient == "held"
 
     def _plug(self):
-        """The plug, as the VCU last saw it (1 until the charger says)."""
+        """The plug, as the VCM last saw it (1 until the charger says)."""
         return 0 if self.chg_veh_conn == 0 else 1
 
     def _burst(self, payload):
         """A new command with the flow bit on."""
         # A new master-page announcement REPLACES whatever burst is still
-        # going out: the VCU announces its current state, and an obsolete one
+        # going out: the VCM announces its current state, and an obsolete one
         # must not delay it. Queuing them (the earlier behaviour) put the
         # STAND_BY burst a full second behind the flow-0 burst, so the BMS's
         # EPO reached the bus before STAND_BY -- the opposite of the measured
@@ -434,7 +436,7 @@ class VCU(Model):
                  "%.2f s", t, REACT_EPO_S)
 
     def on_charger(self, t, state, shutdown_src=None, veh_conn=None):
-        """What the VCU sees of the charger: its status frames, forwarded by
+        """What the VCM sees of the charger: its status frames, forwarded by
         whatever sits in between. A departure from state 12 during a charge
         starts the reaction clock; a return to 12 before it elapses (the
         charger's own single-frame blips, or a fault retry) cancels it.
@@ -449,7 +451,7 @@ class VCU(Model):
                     and self.standby_t is not None
                     and self.restart_due is None):
                 self.restart_due = t + RESTART_AFTER_REPLUG
-                log.info("VCU: handle back in at t=%.1fs, starting a new "
+                log.info("VCM: handle back in at t=%.1fs, starting a new "
                          "session in %.1f s", t, RESTART_AFTER_REPLUG)
 
         if self.closeout_src == SOURCE_BATTERY:
@@ -457,14 +459,14 @@ class VCU(Model):
         if state == P.CHG_STATE_CHARGING:
             self.chg_seen_12 = True
             if self.chg_out_since is not None and self.flow_off_t is None:
-                log.info("VCU: charger back in state 12 after %.2f s; "
+                log.info("VCM: charger back in state 12 after %.2f s; "
                          "reaction cancelled", t - self.chg_out_since)
                 self.closeout_due = None
             self.chg_out_since = None
             return
         if not self.chg_seen_12 or self.flow != 1 or self.flow_off_t is not None:
             return
-        # The real VCU does NOT end a session on the charger's own benign
+        # The real VCM does NOT end a session on the charger's own benign
         # dips, and it cannot be modelled by the reaction delay alone.
         #
         # Every session in the corpus has a start-up dip ~0.4 s after the
@@ -482,7 +484,7 @@ class VCU(Model):
         # on_epo). Raised with the
         # review session; the spec 9 text says "reacts to the charger leaving
         # state 12 exactly as measured", and these two measurements can only
-        # both hold if the VCU discriminates.
+        # both hold if the VCM discriminates.
         if shutdown_src in (0, 1):
             return
         if shutdown_src not in REACT_BY_SOURCE:
@@ -490,14 +492,14 @@ class VCU(Model):
             # case". Said loudly, once per departure, and not reacted to.
             if self.chg_out_since is None:
                 self.chg_out_since = t
-                log.error("VCU: SIMULATOR ERROR -- charger left state 12 "
+                log.error("VCM: SIMULATOR ERROR -- charger left state 12 "
                           "(now %d) with shutdownSource %r, which no spec 9 "
                           "reaction covers; not reacting", state, shutdown_src)
             return
         if shutdown_src == 11 and self.chg_veh_conn == 1:
             due = t + SOURCE11_PLUG_IN_S
             why = ("charger stopped with source 11 and the plug still in; "
-                   "VCU ending the session itself")
+                   "VCM ending the session itself")
         else:
             due = t + REACT_BY_SOURCE[shutdown_src]
             why = ("charger left state 12, now %d, shutdownSource %d"
@@ -507,7 +509,7 @@ class VCU(Model):
             self.closeout_due = due
             self.closeout_why = why
             self.closeout_src = shutdown_src
-            log.info("VCU: charger left state 12 (now %d, shutdownSource %d) "
+            log.info("VCM: charger left state 12 (now %d, shutdownSource %d) "
                      "at t=%.1fs; dropping energy flow in %.2f s",
                      state, shutdown_src, t, due - t)
         elif self.closeout_due is not None and due < self.closeout_due:
@@ -516,7 +518,7 @@ class VCU(Model):
             self.closeout_due = due
             self.closeout_why = why
             self.closeout_src = shutdown_src
-            log.info("VCU: %s at t=%.1fs; dropping energy flow in %.2f s",
+            log.info("VCM: %s at t=%.1fs; dropping energy flow in %.2f s",
                      why, t, due - t)
 
     def update(self, t, dt, soc_pct, chg_max, spread_mv=None, vmin=None):
@@ -581,7 +583,7 @@ class VCU(Model):
                 and self.flow_off_t is None and self.closeout_due is None
                 and self.complete_t is not None
                 and t - self.complete_t >= self.hold_max_s):
-            log.info("VCU: hold cap (--hold-max-s %.0f) reached -- bench "
+            log.info("VCM: hold cap (--hold-max-s %.0f) reached -- bench "
                      "bound, not the truck", self.hold_max_s)
             self.closeout_due = t
             self.closeout_why = "hold cap"
@@ -622,13 +624,13 @@ class VCU(Model):
         """CHARGER with the flow bit on, as a new page-00 burst, while the
         interposer is overriding. A test stimulus for spec 6's row (and, sent
         inside the override's first second, spec 4.1's "a page-00 frame from
-        the VCU during a repeat ends the repeat"); never observed on a
+        the VCM during a repeat ends the repeat"); never observed on a
         truck."""
         self.recommanded = True
         self.mode = P.MODE_CHARGER
         self.flow = 1
         self._burst(P.enc_master(1, P.MODE_CHARGER))
-        log.info("VCU: commanding CHARGER during the override "
+        log.info("VCM: commanding CHARGER during the override "
                  "(--vcu-charger-after-override-s: a test stimulus, never "
                  "seen on the truck)")
 
@@ -639,10 +641,10 @@ class VCU(Model):
         self.mode = P.MODE_LOW_POWER
         self.complete_t = t
         self._burst(P.enc_master(self.flow, P.MODE_LOW_POWER))
-        log.info("VCU: commanding CHARGER_LOW_POWER (%s)", why)
+        log.info("VCM: commanding CHARGER_LOW_POWER (%s)", why)
 
     def _drop_flow(self, t, mode, why):
-        """chgcmd_enable -> 0 with the mode left as it was. Always the VCU's
+        """chgcmd_enable -> 0 with the mode left as it was. Always the VCM's
         first stop action, always a reaction (termination note 4b). The pack
         view is logged here because this is the instant that fixes the
         termination point for the scenario checks."""
@@ -657,7 +659,7 @@ class VCU(Model):
                         + [P.enc_03(5, plug), P.enc_03_06(2 if plug else 0),
                            P.enc_03_07_stop()])
         self._after_burst = False
-        log.info("VCU: dropping energy flow, mode left at %s (%s) %s",
+        log.info("VCM: dropping energy flow, mode left at %s (%s) %s",
                  P.MODE_NAMES.get(mode, mode), why, self.last_view)
 
     def _restart(self, t):
@@ -683,11 +685,9 @@ class VCU(Model):
         self.aux_complete = False
         self._soc_80_since = None
         self._chgmax_low_since = None
-        self.above_ceiling_start = self._above_ceiling(self._soc)
-        self.ilim = (ABOVE_CEILING_SETPOINT_A if self.above_ceiling_start
-                     else I_CC_CMD)
+        self._decide_ceiling(self._soc)
         self.restarts += 1
-        log.warning("VCU: NEW SESSION at t=%.0fs (handle back in)", t)
+        log.warning("VCM: NEW SESSION at t=%.0fs (handle back in)", t)
         self.start(t)
 
     def _standby(self, t):
@@ -704,7 +704,7 @@ class VCU(Model):
             # new session cleanly on the pilot timer alone. Suppressing it
             # here is the only way to exercise that boundary in isolation.
             self.standby_t = t
-            log.info("VCU: STAND_BY suppressed (--no-standby-on-unplug)")
+            log.info("VCM: STAND_BY suppressed (--no-standby-on-unplug)")
             return
         self.standby_t = t
         self.flow = 0
@@ -715,7 +715,7 @@ class VCU(Model):
         for b2, n in END_PLUG_IN if self._end_plug else END_PULL:
             self.pending += [P.enc_03(1, b2)] * n
         self.ended = True
-        log.info("VCU: commanding STAND_BY (session over)")
+        log.info("VCM: commanding STAND_BY (session over)")
 
     def _draw_pages(self, val):
         """A dither dwell for val, in setpoint pages: round(d / 0.3) for a
@@ -739,7 +739,7 @@ class VCU(Model):
                 # this page is the first of the value's HOLD_RAMP_PAGES
                 h.update(phase="ramp", i=0, val=HOLD_RAMP_A[0],
                          left=HOLD_RAMP_PAGES - 1)
-                log.info("VCU: hold ramp starts at t=%.2fs", self._t)
+                log.info("VCM: hold ramp starts at t=%.2fs", self._t)
             return h["val"]
         if h["left"] <= 0:
             if h["phase"] == "ramp":

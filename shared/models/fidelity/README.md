@@ -7,7 +7,7 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | File | What |
 |---|---|
 | `run_checks.py` | runs every check from one clean commit and keeps the outputs in a folder |
-| `check.py` | the fidelity checks `fid-startup-transient` (B1), `fid-stale-soc` (B2a), `fid-bms-reset` (B2b), `fid-hold-dither` (B3) and `fid-above-ceiling-start` (AC): one closed-loop session each, and two for B2b (a slow and a quick handle pull), judged against bands from the captures. Also `fid-full-charge-holds` (FH) and `fid-charge-permission` (CP): the charger with the loads, and the BMS, each alone, against the truck's figures at the top of a charge. `fid-hvil-timing` (HV): HVIL, EPO and the contactors at the end of a session, for each `shutdownSource`. `fid-wake-line` (WK): the charger's wake output, its control pilot and the BMS's silence at four kinds of ending, in closed loop. `fid-vcu-pages` (PG): the VCM's pages at each new command and at a session's end, in three closed-loop sessions. `full_charge_holds()` gives a harness FH's answer |
+| `check.py` | the fidelity checks `fid-startup-transient` (B1), `fid-stale-soc` (B2a), `fid-bms-reset` (B2b), `fid-hold-dither` (B3) and `fid-above-ceiling-start` (AC): one closed-loop session each, and two for B2b (a slow and a quick handle pull), judged against bands from the captures. Also `fid-full-charge-holds` (FH) and `fid-charge-permission` (CP): the charger with the loads, and the BMS, each alone, against the truck's figures at the top of a charge. `fid-hvil-timing` (HV): HVIL, EPO and the contactors at the end of a session, for each `shutdownSource`. `fid-wake-line` (WK): the charger's wake output, its control pilot and the BMS's silence at four kinds of ending, in closed loop. `fid-vcm-pages` (PG): the VCM's pages at each new command and at a session's end, in three closed-loop sessions. `full_charge_holds()` gives a harness FH's answer |
 | `mutations.py` | their can-fail: 74 changes to the models, each of which must fail its check |
 | `reference.py` | measures the pinned captures. `--check` (`fid-reference`) compares them with each model's `reference.json`; `--write` writes those files, and `--write --only NAME` writes one capture's part |
 | `records.py` | makes FH's, CP's, HV's and WK's figures from pinned extracts of the truck's logged data in reverse-it. `--check` (`fid-records`) compares them with each model's `records.json`; `--write` writes those files |
@@ -30,7 +30,8 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 
 Each model holds its own data: `<model>/pins.json` pins its captures, and
 `<model>/reference.json` by its sha256. `<model>/reference.json` holds the
-figures measured in the captures. `<model>/records.json` holds figures from
+figures measured in the captures. The VCM's charge control has its own two:
+`vcm/charge_pins.json` and `vcm/charge_reference.json`. `<model>/records.json` holds figures from
 logged data that is not a raw capture. `pins.json` pins it and its sources too.
 `<model>/fits.json` names what the model was fitted on. Those captures have their
 pins in `fit_captures.json`, because models share them.
@@ -170,7 +171,7 @@ ran, 18 of 18, and each exits 0.
 are in reverse-it, in
 `projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_61b2f94e/`.
 At `a66b7c0d`, the merge with shared/main `1138ae51`, the same checks ran again.
-17 of 17 exit 0: `fid-vcu-pages` is new there, and the two move checks are gone.
+17 of 17 exit 0: `fid-vcu-pages` (now `fid-vcm-pages`) is new there, and the two move checks are gone.
 The run files are in `runs/shared_models_a66b7c0d/`, beside the first.
 Later commits of the branch changed only `.md` files.
 

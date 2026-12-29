@@ -1,7 +1,7 @@
 # The charger
 
 `charger.py`, class `Charger`: the Bel Fuse charger/inverter while it charges.
-It obeys the VCU's command frame, delivers current and reports its state.
+It obeys the VCM's command frame, delivers current and reports its state.
 
 "Spec" is the charge-interposer spec. Artifacts are in reverse-it, under
 `projects/vtrux/notes/artifacts/`.
@@ -26,7 +26,7 @@ It obeys the VCU's command frame, delivers current and reports its state.
 - **The endings:** a handle pull (`shutdownSource` 11), an internal fault
   (3, then 14), and a stop with source 11 while the plug is still in.
 - **The pilot timer**, in minutes. After a handle pull it goes to 0 only
-  0.6 s after the VCU's STAND_BY. On the truck its first 0 came 0.2 to 1.3 s
+  0.6 s after the VCM's STAND_BY. On the truck its first 0 came 0.2 to 1.3 s
   after STAND_BY in 29 of the 30 pulls where the corpus shows the reset, and
   15.7 s after it in the other (user, 2026-10-08). It never came before
   STAND_BY. In 12 more pulls no reset is seen within 120 s.
@@ -84,7 +84,7 @@ It obeys the VCU's command frame, delivers current and reports its state.
 | `delivered_current_a` | A | the current it delivers, + into the HV bus |
 | `current` | A | the current it reports, + into the HV bus |
 | `state` | | `BELINV_state` |
-| `evse_wake` | level | its wake output: 1 high, 0 low. Connect it to the VCM (`../vcu/`). `wakeOutput` in `0x18FFD4C0` shows it |
+| `evse_wake` | level | its wake output: 1 high, 0 low. Connect it to the VCM (`../vcm/`). `wakeOutput` in `0x18FFD4C0` shows it |
 
 Connect `delivered_current_a` to the pack, never `current`.
 
@@ -181,5 +181,5 @@ Commit `555c0da5`, 2026-12-28. The run files are in reverse-it (see
 - **Not checked against real data by a committed check:** the current in
   CHARGER mode, the dips, the endings but for the wake output, the pilot timer and
   the other frames.
-  The charger also runs inside every fidelity check of the VCU and the BMS.
+  The charger also runs inside every fidelity check of the VCM and the BMS.
   Those checks do not judge its current or its frames.

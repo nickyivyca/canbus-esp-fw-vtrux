@@ -4599,5 +4599,5 @@
    ]
   }
  },
- "what": "the vcu model's reference figures (vtrux_models.fidelity.reference)"
+ "what": "the vcm/charge model's reference figures (vtrux_models.fidelity.reference)"
 }

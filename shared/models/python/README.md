@@ -10,5 +10,5 @@ is a module of it (`vtrux_models.pack` is `shared/models/pack/`).
 | `vtrux_models/interface.py` | the common interface: `Clock`, `HostClock`, `Frame`, `CanPort`, `Signal`, `Model`, `connect`, `Cadence`. Described in `../MODELS.md` |
 | `vtrux_models/wire.py` | the powertrain-bus messages: the `0x18EFC000` page codec, and `encode` / `decode` through the public repo's DBCs |
 | `vtrux_models/table.py` | the lookup of a fitted curve |
-| `vtrux_models/truck.py` | `Truck`: the pack, loads, BMS, VCU and VCM wired together |
+| `vtrux_models/truck.py` | `Truck`: the pack, loads, BMS and VCM wired together |
 | `test_interface.py` | the interface's own tests, with `--can-fail` |
