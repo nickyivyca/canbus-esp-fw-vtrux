@@ -266,9 +266,9 @@ Two earlier fits gave 0.276 and 0.185 kg m2. Neither stands:
 
 ## Checks against real data
 
-`../fidelity/engine_check.py`, at commit `050587fb`, 2026-12-29: every check passes,
+`../fidelity/engine_check.py`, at commit `f77615f8`, 2026-12-29: every check passes,
 and its can-fail caught 20 of 20. The run file is `engine.txt` in reverse-it, in
-`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_050587fb/`.
+`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_f77615f8/`.
 
 The limits of E2 to E8 are gen-inhibit's, approved by the user on 2026-12-28 (Q135, Q136; E8's a
 first limit, Q149). They are in reverse-it's
@@ -339,8 +339,8 @@ current selection (user, 2026-12-29, Q162). Torques are means over
 
 ### The generator set: the engine with the VCM and the inverter
 
-`../fidelity/genset_check.py`, at commit `050587fb`, 2026-12-29 (run file `genset.txt` in
-reverse-it, in `projects/vtrux/notes/artifacts/engine-model/runs/shared_models_050587fb/`). Its
+`../fidelity/genset_check.py`, at commit `f77615f8`, 2026-12-29 (run file `genset.txt` in
+reverse-it, in `projects/vtrux/notes/artifacts/engine-model/runs/shared_models_f77615f8/`). Its
 can-fail caught 16 of 16. G1, G2 and G4 are the VCM's own
 (`../vcm/vcm.md`).
 

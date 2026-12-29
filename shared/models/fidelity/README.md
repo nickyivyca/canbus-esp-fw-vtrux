@@ -108,6 +108,13 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
 
 ## Results
 
+**Commit `f77615f8`, 2026-12-29, on madhouse-debian:** the engine's input `half_cylinders` is now
+`four_cylinders`, and E9's two marks are named as proposed values. Every check of
+`run_checks.py` ran, 32 of 32, and each exits 0. Every figure of `engine_check.py` and
+`genset_check.py` is that of `050587fb`. The run files are in reverse-it, in
+`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_f77615f8/`.
+Later commits of the branch changed only `.md` files.
+
 **Commit `050587fb`, 2026-12-29, on madhouse-debian:** in `engine/` the torque falls slowly as
 the throttle shuts, and the governor rests in the run-down after it. `engine_check.py` has a new
 check, E9, for both. Every check of `run_checks.py` ran, 32 of 32, and each exits 0. The results of
