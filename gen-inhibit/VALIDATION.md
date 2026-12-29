@@ -856,6 +856,11 @@ waiting, with no special rule.
   at every failed start and at a stall the VCM restarts after. It resets to
   0 only across a `0x5A0` silence. The highest value outside 2026-12-13 is
   6; the longest run of natural failed starts is 5 (the overheat test).
+- **An isolation trip counts too** (added 2026-12-28, user, Q134): on the
+  parts truck, 7 of 7 times that an isolation fault (P0AA6 and P1A21) shut
+  the truck down as the generator took load, B5 went up by 1 (2026-04-21,
+  04-22 and 05-03; `shared/models` `vcm/vcm.md`, "The fault flag", tag
+  `2026.12.28.6`). The limit of 90 does not change.
 - **In total, not in a row** (same notes, "Test A on the truck",
   2026-12-15): 8 blocked starts, then a start, then 93 more blocked starts;
   the give-up came at B5 101. The start did not lower B5; in the logs, 54
@@ -956,6 +961,13 @@ would have latched trip 5. At 1.0 s the worst case is ~0.57 s.
     all, the known U0120 "generator inverter not communicating" days. The
     requirement stands: the inverter can still come 0.13-0.43 s after the
     first close, and on those days not at all.
+- **Condition 6's raw value:** reworded 2026-12-28 (user, Q129). It read
+  "reads its engine-off null (< 0)", which holds only with a zero of raw
+  `0x8000`. The zero is raw `0x7FFF`: of 1004 values that the VCM held for
+  0.3 s or more, 84.3 % are multiples of 100 rpm from `0x7FFF`, and at most
+  0.4 % from any other zero (`shared/models` `vcm/vcm.md`, check C7, tag
+  `2026.12.28.5`). The behaviour does not change: the raw value that the
+  gate accepts is the same.
 - **Condition 2's SoC test:** added 2026-12-08 (user, F7); see 6.2, "The
   gate tests the latest reading".
 - **Condition 10, the boot's flash writes:** added 2026-12-08 (user, Q43);
