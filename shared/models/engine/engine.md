@@ -14,6 +14,8 @@ model. The ECM is in it because the truck's data shows the two only together.
 - **Fuel on, throttle closed:** up to a reading of 2.4 %, the ECM idles. Its
   governor aims at `idle_rpm`, and the torque takes the value that holds it. The
   torque never goes below a floor. See "The runaway" for its shape.
+- **The throttle closing:** the torque falls slowly, and the governor rests until the
+  engine is back near idle. See "As the throttle closes".
 - **Fuel off:** a drag that rises from 43 Nm at 1300 rpm to 52 at 2500 and 69 at
   3800. Below 1000 rpm it is 38 Nm.
 - **On half of its cylinders** the ECM keeps the valves of the others shut. See
@@ -80,6 +82,39 @@ step: what the truck does while it changes is not modeled.
   doc gave a drag of 0.57 Nm for each count of the throttle body. With the mode known,
   nothing of it is left (0.01 Nm).
 
+## As the throttle closes
+
+After a change of the throttle wire, the torque waits 0.05 s and then follows with one
+lag. There are two lags:
+
+| When | Lag |
+|---|---|
+| the throttle opens, or closes to a reading of 44 counts (17.3 %) or more | 0.07 s |
+| it closes to a reading under 44 counts, for 1 s after the reading last fell | 0.28 s |
+
+- **Measured on the fit half alone.** After the reading has come to rest at 0 to 6 counts,
+  the rest of the way is one exponential with 0.26 s (5 to 95 %: 0.24 to 0.28; 262 closings).
+  No figure of the model is in that. A fit of the whole move, with the model's own static torque, gives
+  0.28 to 0.32 s and the 44 counts. 0.28 s is in both ranges.
+- **Why the long lag is not used as the throttle opens.** The same fit on the openings of the fit
+  half gives 0.03 to 0.04 s after a delay of 0.03 s, where both readings are 25 counts or more (118
+  moves). From readings under 25 counts (57 moves), the torque goes up together with the reading. On a
+  closing to under 25 counts, half of the torque is gone 0.24 s after half of the reading.
+- **Why not for every closing.** Where both readings are 25 counts or more, the torque of a closing
+  follows with 0.06 s (202 moves).
+- **It does not get shorter with speed.** The time is 0.16 s at 1000 to 1500 rpm, 0.26 s to 1900 rpm
+  and 0.32 s above. If the cylinders alone emptied the manifold, it would go the other way.
+- **The air is quicker than the torque:** the fuel flow per turn falls with 0.18 s and the
+  manifold pressure with 0.20 s. What takes the torque longer is not known.
+- **At a closed throttle with no closing before,** the lag stays 0.07 s. The floor and the governor
+  were fitted with it. With 0.28 s there too, the old script's cycles took 2.82 s against the
+  truck's 3.39.
+- **The governor's slow part rests in the run-down.** On the truck, the torque does not learn downward as the
+  engine comes down to idle. So in the model it rests from the closing until the speed
+  is within 100 rpm of `idle_rpm`, or falls by less than 100 rpm in a second. On the fit half,
+  every figure from 25 to 100 rpm gives the same error within 0.2 Nm. A governor that learns
+  all the way is 3 Nm worse.
+
 ## The runaway: a fixed torque that holds no speed
 
 The floor on all cylinders, with the fuel on and the throttle closed:
@@ -124,8 +159,9 @@ target also changes while the engine runs. What sets it is not known.
 | On the truck the torque falls 0.31 s (median; 0.21 to 0.43 s) before the cut-off bit is set. | A replay with the bit alone cuts the fuel too late. |
 | In one of the smog pass's 24 segments (its first), the engine made about 52 Nm less than the map, at a reading of 76 counts and 1500 rpm. The ECM's own reading showed it too. It ran on all cylinders. The cause is not known. | The model is too strong there. |
 | Above a reading of 128 counts the data is thin. | About a quarter of those windows are more than 25 Nm off. |
-| Readings from 7 to 24 counts are nearly always a throttle on its way: 21 minutes moving in the 383 logs, and half a minute steady. The model draws a line from the floor to the map. | The model is too weak: by 23 Nm moving and 17 Nm steady (medians). |
-| With the generator above -20 Nm at a closed throttle, the governor follows slowly. | The torque is about 5 Nm too high (median). |
+| **Light throttle, readings from 7 to 24 counts, as the throttle opens.** The truck's torque there goes with the generator's load: 48 to 99 Nm at the same reading and speed. The ECM opens the throttle body further by itself. The model draws a line from the floor to the map. How the ECM does it is not known, and nor is whether the load or the fuel moves first. A test would show it: a steady reading of 10 to 20 counts while the generator's load steps. | The model is too weak: by 18 Nm (median) as the reading rises, and by 22 Nm steady. |
+| As the throttle shuts and in the run-down after it, the torque of a single closing differs from the model's (E9). | 90 % are within 25 Nm as it shuts. The median is 1 Nm too low as it shuts and 5 Nm too low in the run-down. |
+| With the generator above -20 Nm at a closed throttle, the governor follows slowly. | The torque is about 4 Nm too high (median). |
 | In the first 0.1 s after a step of the generator's torque, the truck's shaft moves about 15 rpm more than one stiff inertia gives. The cause is not known. | The model is that much too slow at first. |
 | At a start, the truck's shaft rocks back to about -135 rpm in the dip. The model stops at 0. | The second crank peak starts from rest. |
 | No temperature, no emissions and no speed limiter. | The truck reached 4945 rpm. What happens above that is not known. |
@@ -170,9 +206,9 @@ Two earlier fits gave 0.276 and 0.185 kg m2. Neither stands:
 
 ## Checks against real data
 
-`../fidelity/engine_check.py`, at commit `4836ebaf`, 2026-12-28: every check passes,
-and its can-fail caught 17 of 17. The run file is `engine.txt` in reverse-it, in
-`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_4836ebaf/`.
+`../fidelity/engine_check.py`, at commit `COMMIT`, 2026-12-29: every check passes,
+and its can-fail caught 20 of 20. The run file is `engine.txt` in reverse-it, in
+`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_COMMIT/`.
 
 The limits are gen-inhibit's, approved by the user on 2026-12-28 (Q135, Q136; E8's a
 first limit, Q149). They are in reverse-it's
@@ -188,6 +224,8 @@ first limit, Q149). They are in reverse-it's
 | E4, on half of the cylinders | the same | 100 % of 94 | |
 | **E5** speed after 0.5 s, backdriven, fuel on | 90 % within 250 rpm | 98.5 % of 65 | 98.5 % |
 | **E5** speed after 0.5 s, backdriven, fuel off | 90 % within 100 rpm | 100 % of 161 | 100 % |
+| **E9** torque, 0.3 s before the throttle shuts to 0.7 s after | none ruled; the check's own mark is 85 % within 25 Nm | 90.2 % of 1680 | 89 % |
+| **E9** torque, 0.7 to 3 s after it shut | none ruled; the check's own mark is 80 % within 25 Nm | 83.0 % of 3696 | 87 % |
 
 - **E1, the inertia:** 0.259 kg m2 (95 %: 0.246 to 0.265) from 679 windows of the
   smog pass with the fuel off, on all cylinders. The model has 0.26.
@@ -229,14 +267,17 @@ first limit, Q149). They are in reverse-it's
   torque cap. So a cap must not be taken from the model at a shift of 0. With
   `ecm_shift_nm` at +24 Nm the model goes 578 to 3436 rpm over the truck in all eight
   (`worst_case_pushes.txt`, beside the fits; not a committed check).
-- **Not checked:** how the torque follows a change of the throttle. Its figures come from
+- **E9** takes each closing from 25 counts or more to idle, over 1000 rpm, in normal drives. Without the
+  closing's lag, 58 % are within 25 Nm as the throttle shuts, and the median is 18 Nm too low. With a governor
+  that learns all the way down, 75 % are in the run-down. The marks were set after the model was measured.
+- **Not checked:** how the torque follows a throttle that opens. Its figures come from
   average traces of the same logs. Starts are G3's, below. How the engine itself stalls is not
   checked: G4 checks what the VCM does then.
 
 ### The generator set: the engine with the VCM and the inverter
 
-`../fidelity/genset_check.py`, at commit `844eb75e`, 2026-12-29 (run file `genset.txt` in
-reverse-it, in `projects/vtrux/notes/artifacts/engine-model/runs/shared_models_844eb75e/`). Its
+`../fidelity/genset_check.py`, at commit `COMMIT`, 2026-12-29 (run file `genset.txt` in
+reverse-it, in `projects/vtrux/notes/artifacts/engine-model/runs/shared_models_COMMIT/`). Its
 can-fail caught 16 of 16. G1, G2 and G4 are the VCM's own
 (`../vcm/vcm.md`).
 
@@ -260,9 +301,9 @@ can-fail caught 16 of 16. G1, G2 and G4 are the VCM's own
 - **How G5 can fool:** the end speed comes almost alone from the VCM's idle line and the edge. The cycle
   time tests the engine and the inverter. One by one, the cycles run from 0.77 to 1.39 of the
   truck's. The limit is judged on their mean. The first push of a segment is no cycle and is not
-  judged: eight of nine take 0.84 to 1.16 of the truck's time, and T22's takes 2.78 s against 4.72.
-- **The runaway of T25 in G5,** with the script and the VCM closing the loop, ends at 4936 rpm against
-  4946, after 7.22 s against 7.08.
+  judged: eight of nine take 0.79 to 1.16 of the truck's time, and T22's takes 2.57 s against 4.72.
+- **The runaway of T25 in G5,** with the script and the VCM closing the loop, ends at 4937 rpm against
+  4946, after 7.03 s against 7.08.
 - **G5's cycle time is not independent:** the inverter's answer near zero and the engine's drag are
   fitted on the same drive.
 - **G6:** the inverter gets the truck's own torque as its limit while it fell short. With no limit the
@@ -279,5 +320,5 @@ can-fail caught 16 of 16. G1, G2 and G4 are the VCM's own
   over 900 rpm from 0.45 s on, and the range starts at 1.18 s. The truck's range is that of all its
   starts together, at every idle speed.
 
-The tests of the model, `../fidelity/test_engine.py`: 15 pass, and the can-fail
-caught 23 of 23 (`engine-tests-can-fail.txt`, the same run).
+The tests of the model, `../fidelity/test_engine.py`: 17 pass, and the can-fail
+caught 29 of 29 (`engine-tests-can-fail.txt`, the same run).

@@ -10,11 +10,12 @@
                variation (SHIFT)
   E7 switch    how fast the torque goes from one of E6's ends to the other
   E8 runaway   the push that ran away to 4946 rpm, from 1800 rpm on
+  E9 closing   the torque as the throttle shuts, and in the run-down to idle after it
 
     python3.13 -B shared/models/fidelity/engine_check.py [--can-fail]
     python3.13 -B shared/models/fidelity/engine_check.py --pin NAMES.json
 
-The model itself runs in E2 to E8. The truck's torque on the shaft is
+The model itself runs in E2 to E9. The truck's torque on the shaft is
 J dw/dt less the generator's torque (0x471); the speed is 0x054, the throttle
 reading 0x0C9 B4 and the fuel cut-off a bit of 0x3D1. 0x0C9 B5 says whether the
 engine runs on half of its cylinders, and the model is told. All torques are means
@@ -28,7 +29,9 @@ steady idle any governor makes what the generator takes, so only the changes tel
 one from another. The speed's error is printed beside it. E5 holds the shaft for
 1 s and lets go. E8 does so as the push passes 1800 rpm, and the model then runs by
 itself on the logged torque, reading and cut-off bit for the rest of the push. The
-truck's torque falls before the bit is set, so E8 cuts the fuel LEAD_S early.
+truck's torque falls before the bit is set, so E8 cuts the fuel LEAD_S early. E9 holds
+the shaft at the truck's speed, from 1 s before the reading comes to 0 to 6 counts. It takes
+the idle speed and what the governor has learned from the end of the idle that follows.
 
 THE HALVES. engine/pins.json gives each log a half. The model was fitted on "fit"
 and is judged on "check". The sessions take turns in order of time. The smog pass
@@ -40,7 +43,8 @@ LIMITS are gen-inhibit's, approved by the user on 2026-12-28 (Q135, Q136). E6 mu
 hold in each speed band too (its reviewer, 2026-12-28), and here E2, E4 and E6
 must hold on all cylinders and on half of them, each by itself. E3 does not: at idle
 on half of them the truck's torque swings by itself, faster than a mean can follow. E8's is
-a first limit (user, 2026-12-28, Q149). E1 is a finding: it HOLDS when the model's inertia lies in the measured 95 % range or
+a first limit (user, 2026-12-28, Q149). E9's is this check's own mark, set after the model was
+measured, and nobody has ruled on it. E1 is a finding: it HOLDS when the model's inertia lies in the measured 95 % range or
 within 2 % of it.
 
 --can-fail changes one figure of the model at a time and runs the check that it
@@ -88,6 +92,8 @@ LIMITS = {
     "E5 on": ("speed after 0.5 s, fuel on", "rpm", 250, 90),
     "E5 off": ("speed after 0.5 s, fuel off", "rpm", 100, 90),
     "E6": ("torque inside the range", "", 0, 99),
+    "E9 closing": ("torque, 0.3 s before the throttle shuts to 0.7 s after", "Nm", 25, 85),
+    "E9 run-down": ("torque, 0.7 to 3 s after it shut", "Nm", 25, 80),
 }
 UNDER_RPM, ABOVE_RPM = 150, 300                # E8: of the truck's highest speed. A model
                                                # that brakes too much is the unsafe one
@@ -231,6 +237,26 @@ def idle_errors(z):
     return out
 
 
+def closing_errors(z):
+    """E9: ([model less truck as the throttle shuts], [in the run-down after it]),
+    each with the cylinder mode and the speed"""
+    out = [], []
+    for i in np.flatnonzero((z[1:, APP] <= IDLE) & (z[:-1, APP] > IDLE)) + 1:
+        b = i + int(np.argmax(np.r_[z[i:, APP] > IDLE, True]))
+        if i < 150 or b - i < 300 or z[i - 100:i, APP].max() < 25 or z[i - 150:i + 320, CUT].any() or z[i - 100:b, Q].max() > 10 or z[i, N] < 1000:
+            continue
+        b = min(b, i + 6000)
+        half = (i + b) // 2
+        e, m = new(z[i - 100, N], float(np.median(z[half:b, N]))), np.zeros(430)
+        e.governor_nm, e.air_nm = -z[half:b, Q].mean(), truck(z, i - 100, i - 90)
+        for k in range(min(430, len(z) - i + 100)):
+            feed(e, z[i - 100 + k], z[i - 100 + k, N])
+            m[k] = e.torque_nm
+        for k in range(i - 30, min(b, i + 300) - 20, 20):
+            out[int(k >= i + 70)].append((m[k - i + 100:k - i + 120].mean() - truck(z, k, k + 20), z[k, HALF], z[k, N]))
+    return out
+
+
 def speed_errors(z, rows=50):
     """E5: {fuel cut off or not: model less truck}"""
     out = {0: [], 1: []}
@@ -329,13 +355,14 @@ def model_switch(to, rpm, shift=SHIFT):
     return [(t[d:] - t[:-d]).max() for d in (10, 20, 30)]
 
 
-WHAT = ("E1", "E2", "E3", "E5", "E6", "E7", "E8")
+WHAT = ("E1", "E2", "E3", "E5", "E6", "E7", "E8", "E9")
 
 
 def measure(data, caps, names, what=WHAT):
     """{check: its figures, per half} of these logs"""
     def one(i):
-        name, r = names[i], {k: [] for k in ("E1", "E2", "E3", "E4", "E5 on", "E5 off", "E6", "E7 on", "E7 off", "E8", "E8 T25")}
+        name, r = names[i], {k: [] for k in ("E1", "E2", "E3", "E4", "E5 on", "E5 off", "E6", "E7 on", "E7 off", "E8", "E8 T25",
+                                          "E9 closing", "E9 run-down")}
         smog = name.startswith(SMOG)
         for y in data[name]:
             for z in whole(y):
@@ -344,6 +371,10 @@ def measure(data, caps, names, what=WHAT):
                     r["E2" if not smog else "E4"] += a if not smog else b
                 if "E3" in what and not smog:
                     r["E3"] += idle_errors(z)
+                if "E9" in what and not smog:
+                    v = closing_errors(z)
+                    r["E9 closing"] += v[0]
+                    r["E9 run-down"] += v[1]
                 if not smog:
                     continue
                 if "E1" in what:
@@ -445,7 +476,7 @@ def runaway_holds(v):
 def verdicts(m, what=WHAT):
     """{check: does it pass}, on the half that the model was not fitted on. E1,
     E6 and E7 take both halves: the smog pass is one drive. E8 is one push."""
-    out = {k: (each_mode if k in ("E2", "E4") else share)(k, m["check"][k]) for k in ("E2", "E3", "E4", "E5 on", "E5 off")
+    out = {k: (each_mode if k in ("E2", "E4") else share)(k, m["check"][k]) for k in ("E2", "E3", "E4", "E5 on", "E5 off", "E9 closing", "E9 run-down")
            if k.split()[0] in what or k == "E4" and "E2" in what}
     out = {k: v if isinstance(v, bool) else v[1] for k, v in out.items()}
     if "E1" in what:
@@ -506,6 +537,14 @@ def report(m):
         for t, n, t4, n4, e in m[h][k]:
             print("    %-26s highest: truck %.0f, model %.0f rpm; largest error %+.0f rpm%s" % (
                 what, t, n, e, "" if np.isnan(t4) else "; %d rpm after %.2f s, model %.2f s" % (PASS_RPM, t4, n4)))
+    print("\nE9 as the throttle shuts, from a reading of 25 counts or more")
+    for k in ("E9 closing", "E9 run-down"):
+        what, unit, limit, least = LIMITS[k]
+        print("   %s: %d %% within %g %s (this check's own mark): %s" % (what, least, limit, unit, ok(k)))
+        for h, name in (("check", "the check half"), ("fit", "the half it was fitted on")):
+            line(name, m[h][k], k)
+            if len(m[h][k]):
+                print("      rms %.1f Nm" % np.sqrt((m[h][k][:, 0] ** 2).mean()))
     return v
 
 
@@ -531,6 +570,9 @@ MUTANTS = [         # what, the figures changed, the check that must fail
     ("fueling that takes 0.3 s", {"FUEL_LAG_S": 0.3}, "E7"),
     ("a floor that runs on in a straight line above 2500 rpm",
      {"FLOOR_NM": EN.FLOOR_NM[:5] + tuple(5.1 - 0.01176 * n for n in EN.FLOOR_RPM[5:])}, "E8"),
+    ("a manifold that empties as fast as it fills", {"SHUT_LAG_S": 0.07}, "E9 closing"),
+    ("a manifold that takes 0.8 s to empty", {"SHUT_LAG_S": 0.8, "CLOSING_S": 3.0}, "E9 closing"),
+    ("a governor that learns all the way down to idle", {"LEARN_RPM": 1e9}, "E9 run-down"),
     ("a floor 5 Nm lower above 2500 rpm", {"FLOOR_NM": EN.FLOOR_NM[:5] + tuple(v - 5 for v in EN.FLOOR_NM[5:])}, "E8"),
 ]
 
@@ -540,7 +582,7 @@ def can_fail(data, caps):
     of the check half's others."""
     smog = [n for n in caps if n.startswith(SMOG)]
     rest = [n for n in caps if caps[n]["half"] == "check" and n not in smog][::4]
-    need = {"E2": rest, "E3": rest}
+    need = {"E2": rest, "E3": rest, "E9 closing": rest, "E9 run-down": rest}
     caught = 0
 
     def run(check):

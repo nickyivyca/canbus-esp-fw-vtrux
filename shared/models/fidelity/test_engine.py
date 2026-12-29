@@ -190,6 +190,52 @@ def t_throttle_lag():
     return end - q0 > 60 and 0.045 < first < 0.055 and 0.110 < most < 0.130
 
 
+def follow(e, rpm, seconds=1.5):
+    """The torque each 2 ms, the shaft held at a speed; s until 63 % of the way"""
+    r = []
+    for _ in range(int(seconds / 0.002)):
+        e.rpm = rpm
+        e.clock.advance(0.002)
+        e.step()
+        r.append(e.torque_nm)
+    return next((i for i, q in enumerate(r) if abs(q - r[0]) > 0.632 * abs(r[-1] - r[0])), 0) * 0.002
+
+
+def t_closing_lag():
+    """As the throttle shuts, the torque falls with 0.28 s. It falls with 0.07 s as the
+    throttle closes to a reading that is still over 17 %, and at a shut throttle
+    with no closing before."""
+    def closing(to):
+        e = running(1700.0, gen=-120.0)
+        e.governor_nm = -100.0
+        e.set_input("throttle_pct", 35.0)
+        follow(e, 1700.0, 0.8)
+        e.set_input("throttle_pct", to)
+        return follow(e, 1700.0)
+    e = running(1300.0, gen=40.0)
+    e.governor_nm = -100.0
+    follow(e, 1300.0)
+    return 0.32 < closing(0.0) < 0.34 and 0.11 < closing(20.0) < 0.13 and 0.06 < follow(e, 2100.0) < 0.08
+
+
+def t_run_down():
+    """After a closing the governor keeps what it has learned until the speed is
+    within 100 rpm of idle. If the speed stays further up, it learns again."""
+    def shut(gen):
+        e = running(1700.0, gen=-110.0)
+        for _ in range(100):
+            go(e, 0.01, throttle_pct=20.0)
+            e.rpm = 1700.0
+        go(e, 0.01, gen, throttle_pct=0.0)
+        return e
+    a, b = shut(-36.0), shut(-5.0)
+    kept = a.governor_nm
+    while a.rpm > 870:
+        go(a, 0.01)
+    same = a.governor_nm == kept
+    return same and abs(go(a, 10.0)[-1][1] - 750) < 25 and abs(go(b, 25.0)[-1][1] - 750) < 25
+
+
 def t_stall():
     """Pulled under 240 rpm it stops for good; let go above that, it comes back."""
     a, b = running(), running()
@@ -258,6 +304,15 @@ def _one_step(self, t, dt, _was=Engine._on_step):
         EN.STEP_S = was
 
 
+def _always_closing(self, t, h, gen, fueling, shift, run, _was=Engine._shaft):
+    self._closing_s = 1.0
+    _was(self, t, h, gen, fueling, shift, run)
+
+
+def _rests_for_good(self, h, slowing, _was=Engine._learn):
+    _was(self, h, True)
+
+
 CAN_FAIL = [         # what, (where, name, value), the test that must fail
     ("a default for the shaft's torque", (Engine, "INPUTS", dict(Engine.INPUTS, gen_torque_nm=EN.Signal("Nm", "", 0.0))), "t_undriven"),
     ("another inertia", _set("INERTIA", 0.185), "t_newton"),
@@ -278,6 +333,12 @@ CAN_FAIL = [         # what, (where, name, value), the test that must fail
     ("no shift", (Engine, "_shaft", _no_shift), "t_shift"),
     ("no throttle delay", _set("THROTTLE_DELAY_S", 0.0), "t_throttle_lag"),
     ("a slow manifold", _set("AIR_LAG_S", 0.2), "t_throttle_lag"),
+    ("a throttle that shuts as fast as it opens", _set("SHUT_LAG_S", 0.07), "t_closing_lag"),
+    ("the closing's lag at every reading", _set("SHUT_PCT", 100.0), "t_closing_lag"),
+    ("the closing's lag with no closing", (Engine, "_shaft", _always_closing), "t_closing_lag"),
+    ("a governor that learns in the run-down", _set("LEARN_RPM", 1e9), "t_run_down"),
+    ("one that waits for the last rpm", _set("SLOWING_NM", 0.0), "t_run_down"),
+    ("one that rests as long as the speed is up", (Engine, "_learn", _rests_for_good), "t_run_down"),
     ("an engine that never stalls", _set("STALL_RPM", 0.0), "t_stall"),
     ("one that stalls early", _set("STALL_RPM", 400.0), "t_stall"),
     ("run not looked at", (Engine, "_ignite", _fires_anyway), "t_run_input"),

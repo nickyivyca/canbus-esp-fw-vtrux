@@ -30,6 +30,8 @@ FLOOR_RPM = (500, 1300, 1700, 2100, 2500, 3000, 4000, 4300, 4800)
 FLOOR_NM = (-1, -4, -15, -26, -28, -14, -13, -17, -27)
 GOV_P, GOV_I = 0.070, 0.050      # Nm per rpm, and per rpm and second
 GOV_NM, GOV_MAX = 33.0, 80.0     # at the start: about what the VCM's idle load takes
+LEARN_RPM = 100.0                # after a closing it learns downward from this near on,
+SLOWING_NM = -3.0                # or once the shaft slows with less than this: 100 rpm/s
 
 # Fuel on, a throttle reading above IDLE_PCT: torque by speed and reading (%)
 IDLE_PCT = 2.4                   # up to here (6 counts) the ECM idles
@@ -54,6 +56,9 @@ HALF_CUT_NM, HALF_FLOOR_NM, HALF_MAP_NM = 11.5, 8.0, -19.0
 # How fast the torque follows
 THROTTLE_DELAY_S = 0.05          # from the throttle wire to the first change
 AIR_LAG_S = 0.07
+# As the throttle closes to a reading under SHUT_PCT (44 counts), the torque falls
+# with this lag instead, for CLOSING_S after the reading last fell
+SHUT_PCT, SHUT_LAG_S, CLOSING_S = 17.3, 0.28, 1.0
 FUEL_LAG_S = 0.01                # from the fueling input to the torque
 
 # Running
@@ -131,6 +136,9 @@ class Engine(Model):
         self.governor_nm = GOV_NM        # what the governor has learned
         self.fuel = 1.0                  # the fueling, as far as it acts
         self._wire = [(clock.now() - 1.0, 0.0)]     # the throttle wire's changes
+        self._pct = 0.0                  # the reading that acted in the last step
+        self._closing_s = 0.0
+        self._run_down = False           # the throttle shut, and idle is not reached yet
         self._above_s = 0.0
         self._flare_s = 0.0
         self.half = False                # half_cylinders, in this step
@@ -166,10 +174,16 @@ class Engine(Model):
         self._ignite(h, run)
         self.fuel += (fueling - self.fuel) * min(1.0, h / FUEL_LAG_S)
         pct = self._throttle(t)
+        self._closing_s = CLOSING_S if IDLE_PCT < self._pct > pct else max(0.0, self._closing_s - h)
+        self._run_down = pct <= IDLE_PCT and (self._run_down or self._pct > IDLE_PCT)
+        self._pct = pct
         if self.running:
-            self.air_nm += (self._demand(pct) - self.air_nm) * min(1.0, h / AIR_LAG_S)
+            aim = self._demand(pct)
+            closing = self._closing_s > 0 and pct < SHUT_PCT and aim < self.air_nm
+            lag = SHUT_LAG_S if closing else AIR_LAG_S
+            self.air_nm += (aim - self.air_nm) * min(1.0, h / lag)
             if pct <= IDLE_PCT and self.fuel > 0.5:
-                self._learn(h)
+                self._learn(h, self.torque_nm + gen < SLOWING_NM)
             fired = self.air_nm + shift + (FLARE_NM if self._flare_s > 0 else 0.0)
             self._flare_s = max(0.0, self._flare_s - h)
             self.torque_nm = self.fuel * fired + (1 - self.fuel) * (cut_torque(self.rpm, self.half) + min(0.0, shift))
@@ -180,12 +194,15 @@ class Engine(Model):
                 return
         self.rpm = max(0.0, self.rpm + (self.torque_nm + gen) / INERTIA * h / RPM)
 
-    def _learn(self, h):
+    def _learn(self, h, slowing):
         """The governor's slow part. It rests while the floor or GOV_MAX holds
-        the torque."""
+        the torque, and while the engine runs down after a closing: until the
+        speed is near idle or hardly falls."""
         off = self.idle_rpm - self.rpm
+        if off > -LEARN_RPM or self._closing_s <= 0 and not slowing:
+            self._run_down = False
         want = self.governor_nm + GOV_P * off
-        if (off < 0 and want > floor_torque(self.rpm, self.half)) or (off > 0 and want < GOV_MAX):
+        if (off < 0 and want > floor_torque(self.rpm, self.half) and not self._run_down) or (off > 0 and want < GOV_MAX):
             self.governor_nm += GOV_I * off * h
 
     def _ignite(self, h, run):
