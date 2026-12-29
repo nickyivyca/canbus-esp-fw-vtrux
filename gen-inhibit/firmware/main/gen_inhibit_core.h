@@ -763,7 +763,7 @@ typedef struct
     /*
      * --- latched disable (section 6) ---
      * Survives arm cycles and does not survive a reboot. Since spec 7.1 it is
-     * also cleared by a key-off -> key-on transition (inhibit_key_on()), which is
+     * also cleared by a key-off -> key-on transition (gi_inh_key_on()), which is
      * the only thing besides a power cycle that clears it -- SoC recovering or
      * M mode being deselected does not.
      */
@@ -777,7 +777,7 @@ typedef struct
      * while set, 0x5A0 B5 at 90 or more does not latch the 6.6 release, and
      * gate condition 11 does not refuse on it. Off at boot (gi_init() zeroes
      * the struct), set and cleared only by gi_set_hold(), on a request, and
-     * cleared at every key-off -> key-on (inhibit_key_on()). Nothing sets it
+     * cleared at every key-off -> key-on (gi_inh_key_on()). Nothing sets it
      * automatically. An arm or a re-arm leaves it alone. It clears no latch:
      * a 6.6 latch already set stays. No trip reads it.
      */
@@ -787,7 +787,7 @@ typedef struct
      * Spec 6.5, force-inhibit, in the forceinh test build only: while set,
      * shift_lever_pos 4 does not latch the 6.1 release. Off at boot (gi_init()
      * zeroes the struct), set and cleared only by gi_set_force_inhibit(), and
-     * cleared at every key-off -> key-on (inhibit_key_on()). An arm or a re-arm
+     * cleared at every key-off -> key-on (gi_inh_key_on()). An arm or a re-arm
      * leaves it alone. Only disable_monitor()'s M-mode test reads it: no trip
      * does, so a miss still stands down (spec 6.5, user, 2026-12-13; trip 4,
      * the engine turning, ends a forced inhibit and latches). Not in any
@@ -873,7 +873,7 @@ typedef struct
     /*
      * 0x471 heard since the later of the last arm and the last key-on (spec 7
      * trip 3; user 2026-12-08, Q39). Reset by gi_reset_stats() and at every
-     * key-off -> key-on in inhibit_key_on(), latched or not.
+     * key-off -> key-on in gi_inh_key_on(), latched or not.
      */
     bool    fb_ever;
     /*
