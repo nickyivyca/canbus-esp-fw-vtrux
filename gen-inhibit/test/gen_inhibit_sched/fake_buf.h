@@ -1,9 +1,10 @@
 /*
  * fake_buf -- a model of the C3's single transmit buffer and its abort, written
  * FROM THE MEASUREMENT and not from the datasheet. Spec 5.2 item 9's second
- * model requirement: "It states what it is calibrated against."
+ * model requirement: "It states what it is calibrated against." The WiCAN Pro's
+ * S3 differs in one outcome, which fb_set_race_removes() chooses.
  *
- * CALIBRATION, every number traceable to one run:
+ * CALIBRATION, every number of the C3's traceable to one run:
  *   artifacts/gen-inhibit/runs/txabort_full.json, firmware f6eb9ec, 2026-09-27,
  *   254 live trials in one session, recounted independently by the reviewing
  *   session.
@@ -76,8 +77,26 @@ void fb_refuse_next(int n);
  * This exists because the outcome is REACHABLE and I had claimed it was not. The
  * hardware does not stop for a critical section; it only becomes very unlikely to
  * interleave.
+ *
+ * That is one of two outcomes, and the default here: fb_set_race_removes()
+ * chooses the other.
  */
 void fb_race_next(int64_t lose_after_us);
+
+/*
+ * WHAT AN ABORT IN OUR FRAME'S ARBITRATION FIELD DOES once the frame loses
+ * (spec 5.2 item 9; the Pro: user, 2026-12-30, Q193). It is the chip's, so
+ * fb_reset() keeps it, and sched_test.c runs every case with each.
+ *   false  NO EFFECT: the frame stays in the buffer, AWAITING again. 7 of 8 on
+ *          the WiCAN OBD's C3, 0 of 16 on the WiCAN Pro's S3.
+ *   true   REMOVED: the buffer frees when the frame loses, never on the wire,
+ *          and outstanding() falls as it does for a frame that was sent. 1 of 8
+ *          on the C3, 16 of 16 on the S3.
+ * CALIBRATION of the S3: the bench Pro, 2026-12-29 (VALIDATION.md 5.2, "Item 9
+ * on the WiCAN Pro"). Its other outcomes are the C3's.
+ */
+void fb_set_race_removes(bool on);
+bool fb_race_removes(void);
 
 /*
  * Keep the frame TRANSMITTING for `us` instead of one air time, as an
@@ -159,6 +178,10 @@ uint32_t fb_submit_id(int i);
 /* How many abort commands the scheduler issued, and how many had no effect. */
 int fb_abort_cmds(void);
 int fb_aborts_with_no_effect(void);
+
+/* How many landed in the arbitration field and removed the frame when it lost
+ * (fb_set_race_removes()). */
+int fb_aborts_removed_in_arbitration(void);
 
 /*
  * Abort commands that LANDED while the buffer was TRANSMITTING.

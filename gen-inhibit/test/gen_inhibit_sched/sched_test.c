@@ -33,11 +33,17 @@
 static int g_fail;
 static const char *g_case;
 
+/* Which outcome of an abort in the arbitration field this pass runs with. */
+static const char *outcome(void)
+{
+    return fb_race_removes() ? "removed" : "no effect";
+}
+
 static void ck(bool ok, const char *what)
 {
     if (!ok)
     {
-        printf("  FAIL %-46s %s\n", what, g_case);
+        printf("  FAIL %-46s %s [%s]\n", what, g_case, outcome());
         g_fail++;
     }
 }
@@ -46,9 +52,18 @@ static void ck_eq(long got, long want, const char *what)
 {
     if (got != want)
     {
-        printf("  FAIL %-46s got %ld want %ld  (%s)\n", what, got, want, g_case);
+        printf("  FAIL %-46s got %ld want %ld  (%s) [%s]\n", what, got, want,
+               g_case, outcome());
         g_fail++;
     }
+}
+
+/* `n` aborts landed in the arbitration field, and each had this pass's
+ * outcome (spec 5.2 item 9). */
+static void ck_raced(int n, const char *what)
+{
+    ck_eq(fb_aborts_with_no_effect(), fb_race_removes() ? 0 : n, what);
+    ck_eq(fb_aborts_removed_in_arbitration(), fb_race_removes() ? n : 0, what);
 }
 
 /* ------------------------------------------------------------- fixtures --- */
@@ -293,6 +308,7 @@ static void case_abort_is_not_a_completion(void)
 }
 
 static long residual(const gs_t *s, gs_class_t c);
+static int wire_count_id(uint32_t id);
 static void ck_standdown_identity(const gs_t *s, const char *what);
 
 /*
@@ -840,7 +856,7 @@ static void case_abort_bound_is_reached(void)
 
     run(&s, 2000, 10);
     const gs_stats_t *st = gs_stats(&s);
-    ck(fb_aborts_with_no_effect() >= 1, "the race produced a no-effect abort");
+    ck_raced(1, "the abort landed in the arbitration field");
     ck(st->abort_bound_hit >= 1, "THE 1 MS BOUND WAS REACHED AND COUNTED");
     ck_eq(fb_wire_count(), 0, "nothing has reached the wire yet");
     ck(gs_inhibit_outstanding(&s) || s.q[GS_CLASS_INHIBIT].n > 0,
@@ -944,6 +960,10 @@ static void case_skip_window_boundary_exactly_one_second(void)
  * reviewing session pointed out the race, 2026-09-27. It is why
  * fb_abort_cmds_while_transmitting() == 0 is a property of the non-racing path
  * only, and not an invariant.
+ *
+ * ON THE WICAN PRO the same command removes the page when it loses, and reports a
+ * success (spec 5.2 item 9; user, 2026-12-30, Q193). So one command is enough, and
+ * the page, which never reached the wire, must be requeued and never booked sent.
  */
 static void case_race_between_read_and_abort(void)
 {
@@ -966,16 +986,30 @@ static void case_race_between_read_and_abort(void)
     fb_set_contended(false);
     run(&s, 3000, 10);
 
-    ck_eq(fb_aborts_with_no_effect(), 1, "one abort really had no effect");
+    ck_raced(1, "one abort landed in the arbitration field");
     ck(fb_abort_cmds_while_transmitting() >= 1,
        "and it was issued while transmitting -- via the race, not by choice");
-    ck(fb_abort_cmds() >= 2, "the LOOP issued a further command");
+    if (fb_race_removes())
+    {
+        ck_eq(fb_abort_cmds(), 1, "that one command removed the page");
+    }
+    else
+    {
+        ck(fb_abort_cmds() >= 2, "the LOOP issued a further command");
+    }
 
     const gs_stats_t *st = gs_stats(&s);
     ck_eq(st->abort_bound_hit, 0, "the 1 ms bound was not reached");
     ck(fb_wire_count() >= 1, "something reached the wire");
     ck_eq(fb_wire_id(0), ID_INHIBIT, "THE INHIBIT WAS STILL FIRST");
     ck_eq(st->skipped, 0, "and nothing was skipped");
+
+    const gs_class_stats_t *t = &st->cls[GS_CLASS_TELEMETRY];
+    ck_eq(t->aborted, 1, "the page is booked aborted, once");
+    ck_eq(t->requeued, 1, "and requeued");
+    ck_eq(wire_count_id(ID_DIAG), 1, "it reached the wire later, once");
+    ck_eq(t->sent, 1, "AND IS BOOKED SENT FOR THAT ONLY");
+    ck_eq(residual(&s, GS_CLASS_TELEMETRY), 0, "the balance closes");
 }
 
 
@@ -2975,26 +3009,38 @@ static void case_page_aborted_at_the_bound_is_requeued(void)
     until_state(GS_BUF_AWAITING);
     fb_race_next(300);
     gs_tick(&s, fb_now());
-    ck_eq(fb_aborts_with_no_effect(), 1,
-          "PRECONDITION: the first command had no effect");
+    ck_raced(1, "PRECONDITION: the first command landed at TS = 1");
     const int64_t opened = fb_now();
 
-    /* A pass on a retry before the bound: the loop waits. */
-    fb_advance(500);
-    until_state(GS_BUF_TRANSMITTING);
-    gs_tick(&s, fb_now());
+    if (fb_race_removes())
+    {
+        /* The WiCAN Pro: that command removes the page 300 us on. A pass
+         * before then waits, and a late one finds the buffer free. */
+        fb_advance(200);
+        gs_tick(&s, fb_now());
+        ck_eq(held_in(&s, GS_CLASS_TELEMETRY), 1, "the page is still held");
+        fb_advance(opened + 1000 - fb_now());
+    }
+    else
+    {
+        /* A pass on a retry before the bound: the loop waits. */
+        fb_advance(500);
+        until_state(GS_BUF_TRANSMITTING);
+        gs_tick(&s, fb_now());
 
-    /* The pass that reaches the bound lands in a gap and issues the command. */
-    fb_advance(opened + 1000 - fb_now());
-    until_state(GS_BUF_AWAITING);
-    const int cmds = fb_abort_cmds();
-    gs_tick(&s, fb_now());
-    ck_eq(fb_abort_cmds() - cmds, 1,
-          "PRECONDITION: the bound's pass issued the command");
-    ck(fb_now() - opened >= 1000, "PRECONDITION: at the bound");
+        /* The pass that reaches the bound lands in a gap and issues the
+         * command. */
+        fb_advance(opened + 1000 - fb_now());
+        until_state(GS_BUF_AWAITING);
+        const int cmds = fb_abort_cmds();
+        gs_tick(&s, fb_now());
+        ck_eq(fb_abort_cmds() - cmds, 1,
+              "PRECONDITION: the bound's pass issued the command");
+        ck(fb_now() - opened >= 1000, "PRECONDITION: at the bound");
 
-    /* The command frees the buffer; the next pass sees it. */
-    fb_advance(50);
+        /* The command frees the buffer; the next pass sees it. */
+        fb_advance(50);
+    }
     ck(fb_state_now() == GS_BUF_EMPTY, "PRECONDITION: the abort removed the page");
     gs_tick(&s, fb_now());
 
@@ -3014,9 +3060,100 @@ static void case_page_aborted_at_the_bound_is_requeued(void)
     wire_log_sane();
 }
 
-int main(void)
+/*
+ * The same race on an ANSWER the deadline gives up: its abort lands in the
+ * arbitration field. Whichever the chip does, the old answer never reaches the
+ * wire, is booked withdrawn and one skip, and is never booked sent, though the
+ * WiCAN Pro's S3 reports it as a success. The next answer goes out.
+ */
+static void case_race_at_the_withdrawal(void)
 {
-    printf("scheduler cases (spec 5.2 item 10, emulation half)\n");
+    g_case = "the race on a withdrawn answer: never sent, never booked sent";
+    fb_reset();
+    fb_set_contended(true);     /* STRESS: the answer waits AWAITING */
+    gs_t s;
+    gs_init(&s, fb_hal());
+
+    (void)gs_command_received(&s, fb_now());
+    queue_marked_inhibit(&s, 1);
+    run(&s, 50, 10);
+    ck(fb_state_now() == GS_BUF_AWAITING, "PRECONDITION: the answer is awaiting");
+
+    fb_race_next(30);
+    ck_eq((long)gs_command_received(&s, fb_now()), (long)GS_DEADLINE_SKIPPED,
+          "the deadline gives it up");
+    ck_raced(1, "PRECONDITION: its abort landed in the arbitration field");
+    queue_marked_inhibit(&s, 2);
+    run(&s, 100, 10);
+
+    const gs_class_stats_t *c = &s.st.cls[GS_CLASS_INHIBIT];
+    ck_eq(c->withdrawn, 1, "THE OLD ANSWER IS BOOKED WITHDRAWN");
+    ck_eq(c->sent, 0, "AND NOT SENT");
+    ck_eq(fb_abort_cmds(), fb_race_removes() ? 1 : 2, "the commands it took");
+    ck_eq(fb_wire_count(), 0, "it never reached the wire");
+
+    fb_set_contended(false);
+    run(&s, 2000, 10);
+    ck_eq(wire_count_id(ID_INHIBIT), 1, "one answer went out");
+    ck(fb_wire_count() == 1 && fb_wire_data(0)[0] == 2, "THE NEW ONE");
+    ck_eq(c->sent, 1, "and is booked sent");
+    ck_eq(s.st.skipped, 1, "one skip");
+    ck_eq(s.st.late_on_wire, 0, "not a late one");
+    ck_eq(residual(&s, GS_CLASS_INHIBIT), 0, "the balance closes");
+    ck_standdown_identity(&s, "withdrawn + dropped == skipped + standdown");
+}
+
+/*
+ * THE MODEL'S OWN CASE: what each outcome looks like through the HAL, with no
+ * scheduler. Both read TRANSMITTING until the frame loses, 30 us after the
+ * command. Then the C3's frame is AWAITING again and the next command removes
+ * it; the S3's is gone, with the buffer and the driver's count both free, as
+ * after a frame that was sent (spec 5.2 item 9).
+ */
+static void case_model_abort_in_arbitration(void)
+{
+    g_case = "model: an abort in the arbitration field, by chip";
+    const gs_hal_t *h = fb_hal();
+    const gi_frame_t d = mk(ID_DIAG, GI_TX_DIAG);
+
+    fb_reset();
+    fb_set_contended(true);
+    ck(h->submit(h->ctx, &d), "submitted");
+    fb_advance(10);
+    fb_race_next(30);
+    ck(h->abort_if_awaiting(h->ctx) == GS_BUF_AWAITING, "the caller read AWAITING");
+    ck_eq(fb_abort_cmds_while_transmitting(), 1, "the command landed at TS = 1");
+    fb_advance(29);
+    ck(h->buf_state(h->ctx) == GS_BUF_TRANSMITTING, "TRANSMITTING until it loses");
+    ck(h->outstanding(h->ctx), "and outstanding");
+    fb_advance(1);
+    if (fb_race_removes())
+    {
+        ck(h->buf_state(h->ctx) == GS_BUF_EMPTY, "removed when it loses");
+        ck(!h->outstanding(h->ctx), "and reported as a frame that was sent is");
+    }
+    else
+    {
+        ck(h->buf_state(h->ctx) == GS_BUF_AWAITING, "awaiting again");
+        ck(h->outstanding(h->ctx), "with nothing reported");
+        ck(h->abort_if_awaiting(h->ctx) == GS_BUF_AWAITING, "the next command");
+        fb_advance(7);
+        ck(h->buf_state(h->ctx) == GS_BUF_EMPTY, "removes it");
+    }
+    fb_advance(5000);
+    ck_eq(fb_wire_count(), 0, "never on the wire");
+
+    /* The race is one command's. The next frame's abort is an ordinary one. */
+    ck(h->submit(h->ctx, &d), "submitted again");
+    (void)h->abort_if_awaiting(h->ctx);
+    ck_eq(fb_abort_cmds_while_transmitting(), 1, "no second race");
+    fb_advance(7);
+    ck(h->buf_state(h->ctx) == GS_BUF_EMPTY, "the ordinary abort removed it");
+    ck_raced(1, "one race in all");
+}
+
+static void all_cases(void)
+{
     case_preempt_awaiting_telemetry();
     case_departure_during_abort_is_not_sent();
     case_never_aborts_while_transmitting();
@@ -3069,6 +3206,28 @@ int main(void)
     case_withdrawal_reads_at_the_call();
     case_reread_bounded_by_the_span();
     case_page_aborted_at_the_bound_is_requeued();
+    case_race_at_the_withdrawal();
+    case_model_abort_in_arbitration();
+}
+
+/*
+ * EVERY CASE RUNS TWICE, once with each outcome of an abort that lands in our
+ * frame's arbitration field (spec 5.2 item 9 and 12.3 item 5; user, 2026-12-30,
+ * Q193). The scheduler has no code of its own for either board, so the two runs
+ * cover both: the C3 mostly gives the first and once in 8 the second, and the
+ * WiCAN Pro's S3 gave only the second.
+ */
+int main(void)
+{
+    printf("scheduler cases (spec 5.2 item 10, emulation half)\n");
+    for (int removes = 0; removes <= 1; removes++)
+    {
+        const int before = g_fail;
+        fb_set_race_removes(removes != 0);
+        all_cases();
+        printf("  an abort in the arbitration field: %-9s  %s\n", outcome(),
+               g_fail == before ? "all cases passed" : "FAILED");
+    }
 
     if (g_fail == 0)
     {

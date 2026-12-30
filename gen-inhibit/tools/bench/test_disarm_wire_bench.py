@@ -134,6 +134,46 @@ def main():
           (good, other, none) == (True, False, False) and rec["errtime"][0] ==
           {"cycles_done": 15, "file": "r_errtime_015.json", "error": None}
           and "404" in rec["errtime"][1]["error"] and "no route" in rec["errtime"][2]["error"], rec)
+    # 12.4 "No error frame at an arm" (2026-12-30)
+    many = cycles(500, every=3.1)
+    row = lambda cs, errs: D.arm_row(D.analyse(cs, [], errs, 0.0, 1e6))     # noqa: E731
+    check("arm row: 500 arms, no error frame -> PASS", row(many, []) == ("PASS", "0 error frames after an arm in 500 arms from OFF"), row(many, []))
+    got = row(many, [many[7]["arm_posted"] + 0.0152])
+    check("arm row: one error frame after one arm of 500 -> FAIL, with its cycle and time", got[0] == "FAIL" and "cycle 7 15.2 ms" in got[1], got)
+    check("arm row: 499 arms, no error frame -> VOID", row(many[:499], [])[0] == "VOID", row(many[:499], []))
+    check("arm row: one error frame in 5 arms -> FAIL, not VOID", row(many[:5], [many[3]["arm_posted"] + 0.02])[0] == "FAIL")
+    lost = [dict(c) for c in cycles(501, every=3.1)]
+    lost[9]["live_after_s"] = None
+    check("arm row: 500 of 501 cycles done -> VOID", row(lost, [])[0] == "VOID", row(lost, []))
+    check("arm row: an error frame at a disarm is not this row's", row(many, [many[7]["disarm_posted"] + 0.01])[0] == "PASS")
+    a = D.analyse(many, [], [many[7]["arm_posted"] + 0.0152], 0.0, 1e6)
+    a.update(verdict="VOID", why="the witness: dead", witness_void=True)
+    check("arm row: no witness -> VOID", D.arm_row(a) == ("VOID", "the witness: dead"), D.arm_row(a))
+    check("both rows: the exit", [D.both_rows(*x) for x in (("PASS", "PASS"), ("PASS", "FAIL"), ("FAIL", "PASS"), ("VOID", "FAIL"),
+                                                          ("PASS", "VOID"), ("VOID", "PASS"))] == [0, 1, 1, 1, 2, 2])
+    d = tempfile.mkdtemp(dir=os.environ.get("TMPDIR"))
+    try:
+        def saved(name, cs, errs, verdict="PASS", why=""):
+            import gzip
+            import json
+            with gzip.open(os.path.join(d, name + "_w.json.gz"), "wt") as fh:
+                json.dump({"clock": "", "frames": [], "errs": errs}, fh)
+            p = os.path.join(d, name + ".json")
+            with open(p, "w") as fh:
+                json.dump({"when": name, "elf_sha256": "ab" * 32, "cycles": cs, "witness_file": name + "_w.json.gz", "replay_start": 0.0,
+                           "replay_end": 1e6, "analysis": {"verdict": verdict, "why": why}}, fh)
+            return p
+        got = [D.main(["--judge", saved("a", many, [])]), D.main(["--judge", saved("b", many, [many[7]["arm_posted"] + 0.0152])]),
+               D.main(["--judge", saved("c", many, [], "VOID", "the witness: dead")]), D.main(["--judge", saved("e", many[:100], [])])]
+    finally:
+        shutil.rmtree(d)
+    check("--judge a saved run: PASS 0, an error frame at an arm 1, a dead witness 2, 100 arms 2", got == [0, 1, 2, 2], got)
+    try:
+        D.run = lambda a: 99
+        got = [D.main(["--out", "x", "--arm-row", "--cycles", n]) for n in ("499", "500")]
+    finally:
+        D.run = real_run
+    check("--arm-row with fewer than 500 cycles is refused", got == [2, 99], got)
     bad = cycles(5)
     bad[3]["live_after_s"] = None
     a = D.analyse(bad, frames, [], 0.0, 100.0)
@@ -176,6 +216,14 @@ MUTANTS = [
     ("more cycles between reads than the ring holds", "    if not 0 <= a.errtime_every <= ERRTIME_RING:", "    if a.errtime_every < 0:"),
     ("another page taken as a /gi_errtime answer", " and got[\"answer\"].get(\"probe\") == \"gi_errtime\"", " or True"),
     ("FAIL read as PASS", "        out[\"verdict\"] = \"FAIL\"", "        out[\"verdict\"] = \"PASS\""),
+    ("arm row: error frames after an arm pass", "    if bad:\n        return \"FAIL\"", "    if False:\n        return \"FAIL\""),
+    ("arm row: 100 arms are enough", "ROW_ARMS = 500 ", "ROW_ARMS = 100 "),
+    ("arm row: a cycle not done is no matter", " or n < len(an[\"per_cycle\"]):", ":"),
+    ("arm row: judged with no witness", "    if an.get(\"witness_void\"):\n", "    if False:\n"),
+    ("both rows: a failed arm row does not fail the run", "return 1 if \"FAIL\" in (disarm, arm)", "return 1 if \"FAIL\" == disarm"),
+    ("both rows: a VOID row passes", "if (disarm, arm) == (\"PASS\", \"PASS\") else 2", "if \"PASS\" in (disarm, arm) else 2"),
+    ("--judge forgets that the witness was dead", "    if was[\"verdict\"] == \"VOID\" and was[\"why\"].startswith(\"the witness\"):", "    if False:"),
+    ("--arm-row takes any number of cycles", "    if a.arm_row and a.cycles < ROW_ARMS:", "    if False:"),
     ("the closed witness read with clocked()", "frames, errs, clock = wit.closed_clocked()",
      "frames, errs, clock = wit.clocked()"),
 ]
