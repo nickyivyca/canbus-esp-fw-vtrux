@@ -136,7 +136,8 @@ verification"; charge-interposer reviewer, 2026-10-31).
     direct reading (gen-inhibit tester, 2026-12-30; reverse-it
     `projects/vtrux/notes/artifacts/gen-inhibit/runs/pro_bringup_20261229/start_model/`).
     The model takes the replay's real frames bit by bit, a standby receive
-    line that is late by the filter time, and a release at one fitted time.
+    line that is late by the filter time, and a release at one fitted time:
+    40 us after the start, and 90 us with the late release.
     - With a filter under 2 us, no bit is hidden, so there is no false idle.
       The model then gives 10.4 in 1200 (seen 11) and 3.1 in 100 (seen 3).
     - It also gives the kinds of error that were seen. With a filter over
@@ -145,9 +146,14 @@ verification"; charge-interposer reviewer, 2026-10-31).
     - In the model, a frame starts while the receive line is still late. The
       release removes that delay in the middle of the frame, and the
       controller reads a wrong bit.
-    - *What does not fit:* for about 5 of the 14 events, the two times (the
-      first error and the first whole frame) come out at no setting of the
-      model. One more event comes out only as a false idle.
+    - *What does not fit:* the two times of some events, the first error and
+      the first whole frame.
+      - 5 of the 14 almost never come out: 0.16 expected events or fewer at
+        every setting tried.
+      - 2 more come out mainly at a release of 72 us or later. At 72 us the
+        model gives 27.7 bad arms in 1200, and 11 were seen. So one release
+        time does not fit both the counts and all the times.
+      - 1 more comes out only as a false idle.
     - No more tests were made, because the order does not depend on the cause.
   - **The wake times, from the datasheets:** TJA1044 (`wican_pro`) 7 us min,
     25 us typical, 47 us max; MCP2561/2 (`wican_v3`) 5, 25 and 40 us. The
