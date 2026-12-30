@@ -41,10 +41,14 @@ dependencies:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/can_port
     version: "2026.12.29.4"
+  # MEASUREMENT ONLY, NEVER MERGED: twai_port alone is at a commit of
+  # shared/twai_port/late-release-canfail, not at the tag: the tag's order with
+  # a 50 us wait before the transceiver's release (spec 12.4, "No error frame
+  # at an arm", the row's can-fail).
   vtrux/twai_port:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/twai_port
-    version: "2026.12.29.4"
+    version: "30d9a44e88bce6d7c66275fe5eae88d3487d8ee5"
   # Every software restart takes port 0 off the bus first (spec 3, port step
   # 1c): the guard sets its own link-time wrap, so depending on it is enough.
   vtrux/restart_guard:

@@ -71,7 +71,7 @@ dependencies:
     - esp32s3
     version: 0bcb0ecaaeb705a62c4b8c877a960ac303981124
   vtrux/twai_port:
-    component_hash: 98717e88075c8eea469c0f1b07f0111fa376d6a93eb045be4c5fff2551fa320d
+    component_hash: f2569393a308540a81e9e4b938ca2f152699c019f5808de2c679894d61e6a601
     dependencies:
     - name: idf
       version: '>=5.4'
@@ -82,7 +82,7 @@ dependencies:
     targets:
     - esp32c3
     - esp32s3
-    version: 0bcb0ecaaeb705a62c4b8c877a960ac303981124
+    version: 30d9a44e88bce6d7c66275fe5eae88d3487d8ee5
   vtrux/web_ota:
     component_hash: c7275a1e84e04808f631bdd6c75b7d98cd43aeb364558b66c87e91326037cbac
     dependencies:
@@ -128,6 +128,6 @@ direct_dependencies:
 - vtrux/web_ota
 - vtrux/wican
 - vtrux/wican_pro
-manifest_hash: 9238beaf8e0131b587f7e2410d7358093ebe70a6dcfa7bf3155b90470265d9df
+manifest_hash: 00730261a00b625fc7ce1190301144fc3e0ad0999a25b118ca2f5b7353434e40
 target: esp32s3
 version: 2.0.0
