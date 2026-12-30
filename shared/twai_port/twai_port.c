@@ -466,9 +466,9 @@ esp_err_t twai_port_install(void)
     }
 
     /*
-     * T4: the transceiver is awake before the start, so the controller waits
-     * for an idle bus on the real bus, and not on a line that is cut off from
-     * it (VALIDATION.md T4 has the measurement).
+     * T4: the transceiver is awake before the start, so the controller looks
+     * for an idle bus with the transceiver in normal mode (VALIDATION.md T4
+     * has the measurement).
      *
      * The transmitter is on from here to the start. The controller is in
      * reset mode until twai_start() (IDF v5.4.2 twai_driver_install_v2()),
