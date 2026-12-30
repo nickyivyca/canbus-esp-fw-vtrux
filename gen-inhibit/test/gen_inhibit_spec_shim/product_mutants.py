@@ -352,6 +352,14 @@ ARM_TESTER_MUT = {
         ("        if (can_filter_narrowed())\n        {\n            ESP_LOGE(TAG, \"cannot arm: acceptance filter",
          "        if (0)\n        {\n            ESP_LOGE(TAG, \"cannot arm: acceptance filter"),
         ("        f->acceptance_code = 0;\n        f->acceptance_mask = 0xFFFFFFFF;\n", "")]),
+    # 8.1 row 6 (2026-12-30, user, Q191): the bus released before the reply to OFF
+    "X68_released_before_the_reply": (_GI, [(
+        "        s_release_bus = true;\n    }\n    /*\n     * No wake here any more",
+        "        worker_teardown();\n        s_we_enabled_bus = false;\n    }\n    /*\n     * No wake here any more")]),
+    # ... and not in the same pass: the worker sleeps first
+    "X69_released_a_pass_later": (_GI, [(
+        "            if (s_release_bus)\n            {\n                s_release_bus = false;\n",
+        "            static bool seen;\n            if (s_release_bus && !(seen = !seen))\n            {\n                s_release_bus = false;\n")]),
 }
 BOOTSHA_TESTER_MUT = {
     # a failed read is not seen: the page carries the hash of whatever the buffer held (bs_read)

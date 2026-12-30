@@ -20,7 +20,7 @@ the VCM  <-- segment "vcm" -->  the bridge  <-- segment "gene" -->  the inverter
 | `g5_live.py` | The old script against the real logs: G5 of `shared/models`' `fidelity/genset_check.py`, in real time. `--can-fail` |
 | `test_engine_bench.py` | The tests of the bench. `--mutants` |
 | `capture_pins.json` | The can-tools commit whose `canbench` reads the logs. It is the one that `shared/models` pins, and not `../can_tools_pin.json`'s |
-| `engmon_check.py` | **The simulation of the engine monitor module (M9.1, M9.2):** each start, end and trip from its own cause, the long runs in every state of the ECM and with the four drives, the controller stuck at the cap, no cap, and the old script as the control |
+| `engmon_check.py` | **The simulation of the engine monitor module (M9.1, M9.2):** each start, end and trip from its own cause, the long runs in every state of the ECM and with the four drives, the controller stuck at the cap with each zero point of it, no cap, and the old script as the control. The results are in `../../engine-monitor/VERIFICATION.md` |
 | `engmon_sim.py` | What it runs on: the module as a library, the models on virtual time, and the rules that every answer must keep |
 | `engmon_host.c` | The C side of that library. It is compiled with `../../firmware/main/gi_engmon.c` into `scratch/engmon/` |
 | `test_engmon_sim.py` | The can-fail: one fault at a time in a copy of the module, and the line of `engmon_check.py` that must fail for it |
@@ -38,8 +38,10 @@ systemd-run --user --scope --slice=build.slice python3.13 -B gen-inhibit/tools/e
 - **The measured drive** reads the truck's logs, as `g5_live.py` does ("Running the real-time bench"). Without the
   archive its lines say NOT-RUN, and the check does not pass.
 - **The lines:** `RESULT PASS`, `NOT-AS-SPECIFIED`, `NOT-RUN`, or `REPORT` for what is shown and not
-  judged. The numbers in [brackets] in the spec are open: the lines judge against its first
-  values.
+  judged. They judge by M9.1's final numbers (user, 2026-12-30, Q189).
+- **With no cap, each run must end by a trip of the module's own** that a runaway can cause: the
+  overspeed, the band, or the generator that does not follow. A run still on when its time is over must be
+  at most 25 s old: M7 judges the band after 5 s, within any 20 s.
 - **Three figures are this check's own:** a swing of 100 rpm or more is a limit cycle, the mean speed
   must be within 10 rpm of the target, and the ECM always gives fuel under 1200 rpm.
 - **What it does not show:** one pass is 10 ms, and an answer reaches the inverter in the pass of the

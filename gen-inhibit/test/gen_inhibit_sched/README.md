@@ -20,9 +20,9 @@ python3 mutate.py         # do the cases actually notice?
 
 | File | What |
 |---|---|
-| `fake_buf.c/.h` | **The controller's single TX buffer and its abort, modelled from the measurement** — every constant traceable to `artifacts/gen-inhibit/runs/txabort_full.json` (firmware `f6eb9ec`, 254 trials). Air time 249 us, abort-to-free 7 us, the three `TS=1` outcomes, and the property that matters most: `fb_wire_count()` and `fb_outstanding()` are **different questions**, because the hardware reports an aborted frame exactly as a real transmission. Contention figures are labelled STRESS at each call site (spec 12.2: bench replays are burstier than the truck). |
-| `sched_test.c` | Ten cases. Two exist because a review found the defect they now pin (`D1` the deadline purge, `D2` the sliding skip window); one exists because the mutation harness reported its guard uncovered (`D3`). |
-| `mutate.py` | Removes one guard at a time from a **copy** and checks the cases notice. A build failure is reported as INCONCLUSIVE, never as caught, and a mutation whose anchor does not match exactly once is a SKIP; either fails the run. |
+| `fake_buf.c/.h` | **The controller's single TX buffer and its abort, modelled from the measurement** — every constant traceable to `artifacts/gen-inhibit/runs/txabort_full.json` (firmware `f6eb9ec`, 254 trials), and the WiCAN Pro's one difference to the bench Pro's measurement (`fb_set_race_removes()`, the 2026-12-30 section below). Air time 249 us, abort-to-free 7 us, the three `TS=1` outcomes, and the property that matters most: `fb_wire_count()` and `fb_outstanding()` are **different questions**, because the hardware reports an aborted frame exactly as a real transmission. Contention figures are labelled STRESS at each call site (spec 12.2: bench replays are burstier than the truck). |
+| `sched_test.c` | The cases. `main()` runs them all twice, once with each outcome of an abort in the arbitration field. Two exist because a review found the defect they now pin (`D1` the deadline purge, `D2` the sliding skip window); one exists because the mutation harness reported its guard uncovered (`D3`). |
+| `mutate.py` | Removes one guard at a time from a **copy** and checks the cases notice. The last mutants change the model, `fake_buf.c`, in place of the scheduler. A build failure is reported as INCONCLUSIVE, never as caught, and a mutation whose anchor does not match exactly once is a SKIP; either fails the run. |
 | `.gitignore` | `sched_test`, the one file `make` and `make asan` write here. `mutate.py` builds its mutants under `scratch/`. |
 
 ## Three things this suite found that reading the code did not
@@ -354,3 +354,30 @@ and on 3d6e36cf, whose scheduler is 03a90fd0's. The withdrawal came a pass late,
 `dispatch_emits()`'s tick for that pass's page, and that tick re-read. The
 unit model has no such tick, so there the re-read on 709b69ff began a pass
 later.
+
+### 2026-12-30: the WiCAN Pro's outcome of an abort in the arbitration field
+
+An abort can land just after our frame enters its arbitration field
+(`fb_race_next()`). When the frame then loses, the chips differ (spec 5.2
+item 9 and 12.3 item 5; user, 2026-12-30, Q193):
+
+| Outcome | C3 (WiCAN OBD) | S3 (WiCAN Pro) | `fb_set_race_removes()` |
+|---|---|---|---|
+| no effect: the frame stays in the buffer | 7 of 8 | 0 of 16 | `false` |
+| removed, and reported as a success | 1 of 8 | 16 of 16 | `true` |
+
+`main()` runs every case with each outcome, and a failure names the outcome.
+The scheduler has no code of its own for either board, so the two runs cover
+both boards.
+
+- `case_race_between_read_and_abort`, `case_abort_bound_is_reached` and
+  `case_page_aborted_at_the_bound_is_requeued` use the race. Their checks of
+  the wire and the counts are the same for both outcomes. Only the number of
+  commands and the steps to the free buffer differ.
+- `case_race_at_the_withdrawal` is the race on an answer that the deadline
+  gives up. The answer is booked `withdrawn`, never `sent`.
+- `case_model_abort_in_arbitration` checks the model itself, with no
+  scheduler.
+
+Six mutants belong to this. One ends the loop while a command that was issued
+has no result yet. Five change the model.

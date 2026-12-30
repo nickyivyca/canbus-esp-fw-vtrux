@@ -256,12 +256,10 @@ class _Force(dict):
 class Sim(object):
     """rpm, idle: the engine's speed at the start, and the one it idles at.
     mode: None leaves the module off. module: a Module, or None for no module at all.
-    between: in place of the module, something else on the bus (the old script).
-    ramp_s: after a run's end the harness brings the torque back to the VCM's in this time
-    (M10.2). It stands for a module that does so; this one ends suddenly."""
+    between: in place of the module, something else on the bus (the old script)."""
 
-    def __init__(self, module=None, mode=UNTIL, rpm=750.0, idle=750.0, models=True, between=None, ramp_s=0.0, zero=2100):
-        self.m, self.mode, self.other, self.ramp_s = module, mode, between, ramp_s
+    def __init__(self, module=None, mode=UNTIL, rpm=750.0, idle=750.0, models=True, between=None, zero=2100):
+        self.m, self.mode, self.other = module, mode, between
         built = module.defines if module is not None else ()
         self.block, self.every, self.force, self.road = set(), {}, _Force(self), 4500
         self.watch = Watch(zero, NO_CAP not in built, STUCK not in built)
@@ -270,7 +268,7 @@ class Sim(object):
             self.gs.engine.set_input("extra_fuel", False)
         self.clock = self.gs.clock if models else Clock()
         self.heard_rpm, self.sent_nm, self.vcm_nm = rpm, None, 0.0
-        self.k, self._ctr, self._ramp, self._last = 0, 0, None, {}
+        self.k, self._ctr, self._last = 0, 0, {}
         self.answered = 0                                   # in the last pass
         self.apart = 0.0                                    # 0x471 less the last answer, Nm
         self.log = []                                       # (s, rpm, sent Nm or nan, run on, apart) of each pass
@@ -311,24 +309,13 @@ class Sim(object):
         tx = self._hear(CMD, data)
         if tx is None:
             self.watch.none()
-            back = self._ramped(data)
-            self.sent_nm = None if back is None else nm_of(back)
-            return [data] if back is None else [data, back]
+            self.sent_nm = None
+            return [data]
         v = self.m.look()
         self.watch.answer(self.t, data, tx, self.heard_rpm, v.run_on and v.mode == UNTIL and v.trip == 0)
         self.answered += 1
-        self.sent_nm, self._ramp = nm_of(tx), (self.t, nm_of(tx))
+        self.sent_nm = nm_of(tx)
         return [data, tx]
-
-    def _ramped(self, rx):
-        if not self.ramp_s or self._ramp is None:
-            return None
-        t0, was = self._ramp
-        left = 1 - (self.t - t0) / self.ramp_s
-        if left <= 0:
-            self._ramp = None
-            return None
-        return bytes([rx[0]]) + le(32768 + round((nm_of(rx) + (was - nm_of(rx)) * left) / COUNT)) + rx[3:5] + bytes([(rx[5] + 1) & 15])
 
     def _between(self, frame, to):
         i, f = frame.arb_id, self.force

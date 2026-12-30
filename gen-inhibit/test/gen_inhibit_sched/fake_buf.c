@@ -58,6 +58,7 @@ static struct
     int64_t  noeffect_lose_after;
     int64_t  noeffect_since;
     bool     in_noeffect;
+    bool     removes_at_loss;   /* the episode ends with the frame removed */
 
     int      refuse;
 
@@ -90,6 +91,7 @@ static struct
 
     int abort_cmds;
     int aborts_no_effect;
+    int aborts_removed_in_arb;
     int abort_cmds_while_tx;
 
     /* the receive queue's count, and a frame that arrives at the next free read */
@@ -97,6 +99,12 @@ static struct
     uint32_t arrive_on_free;
     int      rx_reads;
 } g;
+
+/* The chip's, not the case's: fb_reset() keeps it. */
+static bool g_race_removes;
+
+void fb_set_race_removes(bool on) { g_race_removes = on; }
+bool fb_race_removes(void) { return g_race_removes; }
 
 void fb_reset(void)
 {
@@ -211,6 +219,15 @@ void fb_advance(int64_t us)
         if (g.in_noeffect && g.noeffect_lose_after > 0
             && g.now >= g.noeffect_since + g.noeffect_lose_after)
         {
+            if (g.removes_at_loss)
+            {
+                /* The frame lost arbitration and the abort took it out. As
+                 * above, the wire log is not touched. */
+                g.in_noeffect = false;
+                g.removes_at_loss = false;
+                fb_freed();
+                continue;
+            }
             /*
              * The frame lost arbitration. TS falls to 0 and it goes back to
              * AWAITING -- which is the window where an abort works, and the
@@ -308,7 +325,9 @@ static gs_buf_t fb_abort_if_awaiting(void *ctx)
      * THE RACE. The read said AWAITING; the controller now enters arbitration
      * before the register write takes effect, so the command lands at TS = 1 and
      * has no effect. That is the outcome the measurement found on 7 of 8
-     * contended trials, and the reason item 4 is a loop.
+     * contended trials on the C3, and the reason item 4 is a loop. On the S3 the
+     * same command removes the frame when it loses (fb_set_race_removes()).
+     * Until then both read TRANSMITTING.
      */
     g.last_cmd_at = g.now;
     if (g.race_armed)
@@ -321,7 +340,9 @@ static gs_buf_t fb_abort_if_awaiting(void *ctx)
         g.in_noeffect = true;
         g.noeffect_since = g.now;
         g.noeffect_lose_after = g.race_lose_after;
-        g.aborts_no_effect++;
+        g.removes_at_loss = g_race_removes;
+        if (g_race_removes) { g.aborts_removed_in_arb++; }
+        else                { g.aborts_no_effect++; }
         return GS_BUF_AWAITING;     /* what the caller observed */
     }
 
@@ -416,6 +437,7 @@ int fb_submit_count(void) { return g.sub_n; }
 uint32_t fb_submit_id(int i) { return g.sub[i].id; }
 int fb_abort_cmds(void) { return g.abort_cmds; }
 int fb_aborts_with_no_effect(void) { return g.aborts_no_effect; }
+int fb_aborts_removed_in_arbitration(void) { return g.aborts_removed_in_arb; }
 int fb_abort_cmds_while_transmitting(void) { return g.abort_cmds_while_tx; }
 bool fb_outstanding_now(void) { return g.occupied; }
 bool fb_counted_now(void) { return g.occupied || g.now < g.counted_until; }

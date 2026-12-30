@@ -216,7 +216,10 @@ def main(argv=None):
             raise Refused("the document is not a file: %s" % a.doc)
         with open(a.doc, "rb") as f:
             doc = f.read()
-        want = manifest(doc, ri)
+        full = os.path.abspath(a.doc)
+        root = os.path.dirname(os.path.dirname(HERE))       # the worktree: a document in it is named from there
+        want = manifest(doc, ri, os.path.relpath(full, root).replace(os.sep, "/")
+                        if full.startswith(root + os.sep) else os.path.basename(full))
     except (Refused, UnicodeDecodeError) as e:
         print("REFUSED: %s" % e)
         return 2
