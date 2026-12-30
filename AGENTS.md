@@ -584,7 +584,8 @@ Accepted: the machine names `NICKY-XPS`, `madhouse-debian` and
 defaults such as its hotspot addresses `192.168.80.1` and `192.168.80.2`;
 bare GM signal names, with no byte layout and no scale, in both projects
 (user, 2026-12-29); and, as whole paths only, `~/.espressif`,
-`~/esp/esp-idf` and `~/esp/esp-idf-v<version>`.
+`~/.espressif-<version>` (user, 2026-12-30), `~/esp/esp-idf` and
+`~/esp/esp-idf-v<version>`.
 
 **The scan script is an aid to this review, not a replacement for it.**
 Run it first:
