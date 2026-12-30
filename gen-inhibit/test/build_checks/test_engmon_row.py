@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Tests build_output.py's row "none of the engine monitor's code" (spec 1 goal 2 and 12.3
+item 3; user, 2026-12-29, Q167): an image without the module passes, and an image with any of
+its code fails.
+
+Two parts:
+
+  made-up symbols and compile records: each reading alone fails the row, ESP-IDF's own
+      em_base_reg_lut does not, and what cannot be read is no reference, never a pass
+  the real module: firmware/main/gi_engmon.c compiled by each board's own compiler, linked into
+      a small ELF with the linker dropping unused code, as the firmware's link does, and an
+      image header that carries that ELF's hash. The row is judged by check_no_engine_monitor()
+      on those files. This part needs both ESP-IDF toolchains, and fails without them
+
+    python3.13 -B test_engmon_row.py              # exit 0 = all pass
+    python3.13 -B test_engmon_row.py --mutants    # each planted fault in a copy must fail a check
+
+No whole firmware image is built here. Gen-inhibit tester, 2026-12-29.
+"""
+import hashlib
+import importlib.util
+import os
+import shutil
+import struct
+import subprocess
+import sys
+
+
+def _bench_dir():
+    """gen-inhibit/tools/bench in this file's worktree, found by walking up to its .git (a
+    copy in scratch/ finds the same one); in a copy with no git, two folders up."""
+    d = here = os.path.dirname(os.path.abspath(__file__))
+    while not os.path.exists(os.path.join(d, ".git")):
+        if os.path.dirname(d) == d:
+            return os.path.normpath(os.path.join(here, "..", "..", "tools", "bench"))
+        d = os.path.dirname(d)
+    return os.path.join(d, "gen-inhibit", "tools", "bench")
+
+
+sys.path.append(_bench_dir())
+import gi_paths  # noqa: E402  remove_tree (AGENTS.md "Removing scratch")
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROJECT = os.path.dirname(os.path.dirname(_bench_dir()))
+MAIN = os.path.join(PROJECT, "firmware", "main")
+SCRATCH = os.path.join(os.path.dirname(PROJECT), "scratch", "build-checks", "test_engmon_row", str(os.getpid()))
+ROW = "none of the engine monitor's code"
+FAILS = []
+
+# Two lines as nm -a --defined-only prints them, that every image has: a source file and ESP-IDF's
+# own em_ name.
+CLEAN = "00000000 a gen_inhibit.c\n42001000 T app_main\n3ff1f518 A em_base_reg_lut\n"
+DEPS = ["../../main/gen_inhibit.c", "../../main/gi_inhibit.c", "/x/esp-idf/components/log/log.c"]
+MADE_UP = (
+    ("a clean ELF and a clean record", CLEAN, DEPS, True),
+    ("the module's file symbol alone", CLEAN + "00000000 a gi_engmon.c\n", DEPS, False),
+    ("another file of the module", CLEAN + "00000000 a gi_engmon_page.c\n", DEPS, False),
+    ("one of its functions alone", CLEAN + "42001234 T em_frame\n", DEPS, False),
+    ("a static one", CLEAN + "42001234 t em_judge\n", DEPS, False),
+    ("its data alone", CLEAN + "3fc01234 b em_state\n", DEPS, False),
+    ("a name that starts as ESP-IDF's does", CLEAN + "42001234 T em_base_reg_lut_2\n", DEPS, False),
+    ("a name with em_ inside it", CLEAN + "42001234 T item_free\n42001240 T mem_em_x\n", DEPS, True),
+    ("compiled, and dropped by the linker", CLEAN, DEPS + ["../../main/gi_engmon.c"], False),
+    ("compiled from another folder", CLEAN, DEPS + ["/tmp/x/gi_engmon.c"], False),
+    ("only its header read", CLEAN, DEPS + ["../../main/gi_engmon.h"], True),
+    ("no ELF symbols", None, DEPS, None),
+    ("an empty symbol list", "", DEPS, None),
+    ("no compile record", CLEAN, None, None),
+    ("an empty compile record", CLEAN, [], None),
+    ("no ELF symbols, and compiled", None, DEPS + ["../../main/gi_engmon.c"], False),
+    ("no compile record, and linked", CLEAN + "42001234 T em_frame\n", None, False),
+)
+
+# A stand-in for the firmware: a source of its own, and with -DWITH_MODULE a call into the module.
+APP = """
+#include <stdint.h>
+#include <stddef.h>
+void *memset(void *p, int c, size_t n) { volatile char *q = p; while (n--) *q++ = (char)c; return p; }
+void *memcpy(void *d, const void *s, size_t n) { volatile char *q = d; const char *r = s; while (n--) *q++ = *r++; return d; }
+#ifdef WITH_MODULE
+#include "gi_engmon.h"
+static em_t s_m;
+void app_main(void) { em_init(&s_m); em_tick(&s_m, 1); }
+#else
+volatile int s_x;
+void app_main(void) { s_x = 1; }
+#endif
+"""
+BOARDS = (("the WiCAN OBD's compiler", 5, 243, "riscv32-esp-elf-nm"), ("the WiCAN Pro's compiler", 9, 94, "xtensa-esp32s3-elf-nm"))
+
+
+def check(label, ok, detail=""):
+    print("%s  %s%s" % ("ok  " if ok else "FAIL", label, "" if ok else "  -- %s" % (str(detail)[:300],)))
+    if not ok:
+        FAILS.append(label)
+
+
+def judge(BO, path, deps, rc=0):
+    """The row that check_no_engine_monitor() writes for the image, with `deps` as the paths that
+    the build's record names. Everything but ninja really runs."""
+    def run(argv, **kw):
+        if list(argv[1:]) == ["-t", "deps"]:
+            text = "x.obj: #deps %d, deps mtime 1 (VALID)\n%s\n" % (len(deps), "".join("    %s\n" % p for p in deps))
+            return subprocess.CompletedProcess(argv, rc, text, "")
+        return subprocess.run(argv, **kw)
+    BO.rows.clear()
+    BO.check_no_engine_monitor(path, run)
+    got = list(BO.rows)
+    BO.rows.clear()
+    return got
+
+
+def image(path, chip, elf):
+    """An app image's header, its descriptor's magic, and the ELF's hash where ESP-IDF puts it."""
+    b = bytearray(0x200)
+    b[0] = 0xE9
+    struct.pack_into("<H", b, 12, chip)
+    struct.pack_into("<I", b, 0x20, 0xABCD5432)
+    b[0x30:0x34] = b"test"
+    b[0x50:0x54] = b"test"
+    with open(elf, "rb") as fh:
+        b[0xB0:0xD0] = hashlib.sha256(fh.read()).digest()
+    with open(path, "wb") as fh:
+        fh.write(b)
+
+
+def real_module(BO):
+    import elf_checks as EC
+    env = dict(os.environ, TMPDIR=SCRATCH)
+    app = os.path.join(SCRATCH, "app.c")
+    with open(app, "w", encoding="utf-8") as fh:
+        fh.write(APP)
+    for what, chip, machine, nm_name in BOARDS:
+        fake = os.path.join(SCRATCH, "machine_%d.elf" % machine)       # find_nm reads the header only
+        with open(fake, "wb") as fh:
+            fh.write(b"\x7fELF" + bytes(12) + struct.pack("<HH", 2, machine))
+        nm = EC.find_nm(fake)
+        if nm is None or os.path.basename(nm) != nm_name:
+            check("%s is installed" % what, False, nm)
+            continue
+        gcc = nm[:-len("nm")] + "gcc"
+
+        def build(name, sources, *flags):
+            """(the image, None) or (None, why)."""
+            elf = os.path.join(SCRATCH, "%s_%d.elf" % (name, machine))
+            r = subprocess.run([gcc, "-Os", "-ffunction-sections", "-fdata-sections", "-ffreestanding", "-nostdlib",
+                                "-Wl,--gc-sections", "-Wl,-e,app_main", "-I", MAIN, *flags, "-o", elf, *sources, "-lgcc"],
+                               capture_output=True, text=True, env=env)
+            if r.returncode:
+                return None, r.stderr[-300:]
+            image(elf[:-4] + ".bin", chip, elf)
+            return elf[:-4] + ".bin", None
+
+        module = os.path.join(MAIN, "gi_engmon.c")
+        clean, why = build("clean", [app])
+        on, why2 = build("on", [app, module], "-DWITH_MODULE=1")
+        unused, why3 = build("unused", [app, module])
+        if None in (clean, on, unused):
+            check("%s builds the three files" % what, False, why or why2 or why3)
+            continue
+        got = judge(BO, clean, DEPS)
+        check("%s: an image without the module passes" % what, [(r[0], r[1], r[3]) for r in got] == [(ROW, True, False)], got)
+        got = judge(BO, on, DEPS + [module])
+        check("%s: an image with the module fails" % what, [r[:2] for r in got] == [(ROW, False)], got)
+        got = judge(BO, on, DEPS)
+        check("%s: it fails by the ELF alone, which names the file and the functions" % what,
+              [r[:2] for r in got] == [(ROW, False)] and "gi_engmon.c" in got[0][2] and "em_init" in got[0][2], got)
+        got = judge(BO, unused, DEPS + [module])
+        check("%s: compiled in and called by nothing fails" % what, [r[:2] for r in got] == [(ROW, False)], got)
+        got = judge(BO, clean, DEPS, rc=1)
+        check("%s: ninja's record not readable is no reference" % what, [(r[1], r[3]) for r in got] == [(None, True)], got)
+        with open(clean[:-4] + ".elf", "ab") as fh:
+            fh.write(b"\x00")
+        got = judge(BO, clean, DEPS)
+        check("%s: another ELF beside the image is no reference" % what,
+              [(r[1], r[3]) for r in got] == [(None, True)] and "not its ELF" in got[0][2], got)
+        os.remove(clean[:-4] + ".elf")
+        got = judge(BO, clean, DEPS)
+        check("%s: no ELF beside the image is no reference" % what, [(r[1], r[3]) for r in got] == [(None, True)], got)
+
+
+def main_calls_it(BO):
+    """main() judges the row on an image, and says NO REF with none."""
+    with open(os.path.join(BO.HERE, "build_output.py"), encoding="utf-8") as fh:
+        text = fh.read()
+    body = text[text.index("\ndef main():"):]
+    check("main() judges the row on the image", body.count("\n        check_no_engine_monitor(b)\n") == 1)
+    check("main() with no image gives the row no reference",
+          body.count('row(ENGMON_ROW, None, "no image to inspect", ref_missing=True)') == 1)
+
+
+def cases(BO):
+    os.makedirs(SCRATCH, exist_ok=True)
+    for label, nm_text, deps, want in MADE_UP:
+        got = BO.engmon_row(nm_text, deps)
+        check("made up: %s: %s" % (label, want), got[0] == ROW and got[1] is want, got)
+    real_module(BO)
+    main_calls_it(BO)
+
+
+MUTANTS = [
+    ("the file symbol not judged", "        if files:\n", "        if False:\n"),
+    ("only gi_engmon.c is the module", 's[-1].startswith(ENGMON_FILE)})', 's[-1] == "gi_engmon.c"})'),
+    ("the functions not judged", "        if names:\n", "        if False:\n"),
+    ("only the global functions judged", "if len(s) >= 3 and s[-1].startswith(ENGMON_PREFIX)}",
+     'if len(s) >= 3 and s[1] == "T" and s[-1].startswith(ENGMON_PREFIX)}'),
+    ("em_ anywhere in a name", "and s[-1].startswith(ENGMON_PREFIX)}", "and ENGMON_PREFIX in s[-1]}"),
+    ("ESP-IDF's em_ name counted", 'ENGMON_NOT_ITS = ("em_base_reg_lut",)', "ENGMON_NOT_ITS = ()"),
+    ("every name that starts as ESP-IDF's does let through", "                       - set(ENGMON_NOT_ITS))",
+     "                       - {s[-1] for s in syms if s and s[-1].startswith(ENGMON_NOT_ITS)})"),
+    ("the compile record not judged", "        if src:\n", "        if False:\n"),
+    ("a header counts as code", '                      if os.path.basename(p).startswith(ENGMON_FILE) and not p.endswith((".h", ".hpp"))})',
+     "                      if os.path.basename(p).startswith(ENGMON_FILE)})"),
+    ("only main/ is looked at", "if os.path.basename(p).startswith(ENGMON_FILE) and", 'if "main/gi_engmon" in p and'),
+    ("what cannot be read passes", "    if missing:\n        return ENGMON_ROW, None,", "    if missing:\n        return ENGMON_ROW, True,"),
+    ("only a missing reading, not an empty one", "               if not x]\n    if missing:\n        return ENGMON_ROW",
+     "               if x is None]\n    if missing:\n        return ENGMON_ROW"),
+    ("no reference hides a finding", "    bad = []\n    if nm_text is not None:\n        syms",
+     '    bad = []\n    if nm_text is None or compiled is None:\n        return ENGMON_ROW, None, ""\n    if nm_text is not None:\n        syms'),
+    ("any ELF beside the image will do", "own = hashlib.sha256(fh.read()).hexdigest() == image_hash(path)", "own = True"),
+    ("nm without the file symbols", '(tools[0], "-a", "--defined-only", elf)', '(tools[0], "--defined-only", elf)'),
+    ("a failed ninja is an empty, good record", "        if d.returncode != 0:\n            return None\n        out +=",
+     "        out +="),
+    ("no reference not marked as one", "row(n, ok, detail, ref_missing=ok is None)", "row(n, ok, detail)"),
+    ("main() does not judge it", "        check_no_engine_monitor(b)\n", ""),
+    ("main() says nothing with no image", '        row(ENGMON_ROW, None, "no image to inspect", ref_missing=True)\n', ""),
+]
+
+
+def load(folder):
+    """build_output.py from `folder`, with that folder's own modules beside it."""
+    for m in ("board_ref", "elf_checks", "build_switches"):
+        sys.modules.pop(m, None)
+    sys.path.insert(0, folder)
+    spec = importlib.util.spec_from_file_location("build_output_under_test", os.path.join(folder, "build_output.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def mutants():
+    files = ("build_output.py", "board_ref.py", "elf_checks.py", "build_switches.py")
+    text = {}
+    for f in files:
+        with open(os.path.join(HERE, f), encoding="utf-8", newline="") as fh:
+            text[f] = fh.read()
+    killed = 0
+    for n, (label, old, new) in enumerate([("the control: the unmutated copy", None, None)] + MUTANTS):
+        if old is not None and text["build_output.py"].count(old) != 1:
+            print("ERROR    m%d %s: edit matched %d times" % (n, label, text["build_output.py"].count(old)))
+            continue
+        d = os.path.join(SCRATCH, "m%d" % n, "test", "build_checks")     # build_switches reads ../../firmware/
+        os.makedirs(d)
+        os.makedirs(os.path.join(SCRATCH, "m%d" % n, "firmware"))
+        shutil.copy(os.path.join(PROJECT, "firmware", "vtrux_checks.json"), os.path.join(SCRATCH, "m%d" % n, "firmware"))
+        for g in files:
+            with open(os.path.join(d, g), "w", encoding="utf-8", newline="") as fh:
+                fh.write(text[g].replace(old, new) if old is not None and g == "build_output.py" else text[g])
+        r = subprocess.run([sys.executable, "-B", os.path.abspath(__file__), "--target", d], capture_output=True, text=True)
+        fails = [ln for ln in r.stdout.splitlines() if ln.startswith("FAIL  ")]
+        if old is None:
+            if r.returncode != 0:
+                print("the control does not pass, so no fault is judged:\n%s%s" % (r.stdout[-800:], r.stderr[-800:]))
+                return 1
+            print("PASS     m0 %s" % label)
+            continue
+        dead = r.returncode == 1 and fails and "Traceback" not in r.stderr      # a crash is not a kill
+        killed += bool(dead)
+        print("%s m%d %s  (%s)" % ("KILLED  " if dead else "SURVIVED", n, label, fails[0][6:120] if fails else r.stderr[-120:]))
+    print("%d of %d killed by a check" % (killed, len(MUTANTS)))
+    return 0 if killed == len(MUTANTS) else 1
+
+
+def main():
+    try:
+        if "--mutants" in sys.argv[1:]:
+            return mutants()
+        cases(load(sys.argv[sys.argv.index("--target") + 1] if "--target" in sys.argv[1:] else HERE))
+    finally:
+        gi_paths.remove_tree(SCRATCH)
+    print("%s: %d failed" % ("PASS" if not FAILS else "FAIL", len(FAILS)))
+    return 1 if FAILS else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

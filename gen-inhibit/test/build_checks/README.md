@@ -38,6 +38,28 @@ is the kind that gets discounted when it matters.*
 | `test_refusal_pairs_mutants.py` | Mutants of `test_refusal_pairs.py`'s table-rule stage (2026-10-30, known anomaly 8); `test_refusal_tables.py` must fail on each by a check. Each loads the edited module as `test_refusal_pairs` before the test imports it: `build_output.py` puts this folder at the front of `sys.path`, so on the first run every mutant survived, the real module having been imported. The unmutated copy runs first, as the control. 8 of 8 killed (2026-10-30). A ninth (2026-10-31) removes `run()`'s guard for a switch with no row function: the first post-port run crashed on SLCAN's there, before any check; 9 of 9 killed. Two more (2026-12-04) each remove one of twai_port's two `ROWS` entries; 11 of 11 killed. One more (2026-12-13) removes `GI_FORCE_INHIBIT`'s; 12 of 12 killed. With a child that always fails, it refuses (exit 1, none judged). The stage's loops in `main()` are tested on real images by `refusal_pairs_runs.py`'s negatives. Owned by the gen-inhibit tester. |
 | `test_scratch_only.py` | **Tests that the tests here write only under the worktree's `scratch/`** (port step 0d finding 6, 2026-10-26: five of them made their throwaway trees beside themselves, `_test_*_tmp/`, and now use `scratch/build-checks/<test>/`, as `test_image_rows.py` and `test_prod_record.py` did). Each test runs under an audit hook that records every path opened for writing, made, removed, renamed, copied to or rmtree'd: each exits 0, writes only under `<worktree>/scratch/`, and each test that makes a folder has its writes seen there; the folder's tree is the same after the runs. Controls: planted scripts writing a file, making a folder and rmtree-ing outside a planted `scratch/` are flagged, writes inside it are not, an exit 1 is reported. Not run: `test_refusal_pairs.py` (needs real images) and `test_reference_paths_mutants.py` (its folder is under `scratch/` already). **Since 2026-11-23** a name given relative to a `dir_fd` (`os.mkdir`, `os.remove`, `os.rmdir`) is resolved against that folder (`/proc/self/fd`): on Linux `shutil.rmtree` removes by fd, so on madhouse every removal under `scratch/` had read as a write beside the test, and every test, its own planted control among them, failed. 10 checks fail on the five tests before the move. `--mutants`: 5 of 5 killed (each moved test's folder put back beside it, in a copy of this folder with the project's `firmware/vtrux_checks.json` and `firmware/main/idf_component.yml`, its own `scratch/`, and `WICANDIR` at the pinned `vtrux/wican`). An unmutated copy runs first as the control and must pass for all five, or no mutant is judged: without it, two copies that could not run their test (no manifest pins since port step 1a) were reported as survivors, 3 of 5. **2026-12-04 (the gen-inhibit reviewer's batch of 2026-12-03):** the control had failed since `27fa69a0` (2026-11-23) on `test_diag_table_row.py`, which reads `gi_diag` from `tools/bench`, the generator through `test/diag_host` and HEAD's DBC from git, none of which the copy had, so no mutant was judged. The copy now links the project's `tools/` and `test/diag_host/`, copies the committed diag tables, and the test takes its reference repo from `BUILD_CHECKS_REF_REPO` (this worktree; its HEAD copies are still written under the copy's `scratch/`). Control passes; 5 of 5 killed. |
 | `test_board_rows.py` | Tests `build_output.py`'s rows that differ by board (see "Two boards"), and `elf_checks.py`'s choice of toolchain. Each board's sound image passes. Each planted fault fails its own row: the other board's name, the wrong chip, one byte over the slot, the other board's console, a secondary console, another tick, and each core option or PSRAM the other way. `--mutants`: 20 of 20 caught (2026-12-29). Owned by the gen-inhibit tester. |
+| `test_engmon_row.py` | Tests `build_output.py`'s row **"none of the engine monitor's code"** (spec 1 goal 2, 12.3 item 3; user, 2026-12-29, Q167; see the section "The engine monitor's code"). Made-up symbols and compile records: each reading alone fails the row, ESP-IDF's own `em_base_reg_lut` does not, and what cannot be read is NO REF. Then the real `gi_engmon.c`, compiled by each board's compiler and linked into a small ELF: with the module, with it compiled in and called by nothing, and without it. It needs both ESP-IDF toolchains and fails without them. `--mutants`: 19 of 19 caught (2026-12-29). Owned by the gen-inhibit tester. |
+
+## The engine monitor's code
+
+Added 2026-12-29 (spec 1 goal 2 and 12.3 item 3; user, Q167). An image without the
+engine monitor module must have none of its code. No image has the module yet, so
+the row holds every image to this.
+
+- **The ELF:** a source file symbol `gi_engmon*`, or a defined `em_*` symbol, fails
+  the row. ESP-IDF's `em_base_reg_lut` is in every image and is let through by its
+  whole name.
+- **The build:** a compile that read a `gi_engmon*.c` fails the row, by the build's
+  own record. This is so even if the linker then dropped all of the code.
+- **The module's header alone** is no code, and does not fail the row.
+- **The ELF must be the image's own,** by the hash in the image. If it is not, or if
+  either reading cannot be made, the row is NO REFERENCE.
+- **When a variant has the module,** this row must know that variant. It must then
+  still hold for every WiCAN OBD image (spec 2: "never").
+- **On whole images** (2026-12-29, a throwaway worktree at `bb5b7f1b`): `man` and
+  `pro_man` pass the row. With `gi_engmon.c` added to the sources in
+  `main/CMakeLists.txt`, both fail it by the build's record. With `-u em_frame` on
+  the link too, both fail it by the ELF alone as well.
 
 ## Two boards
 
@@ -65,8 +87,6 @@ Q155, Q165, Q166). `board_ref.py`'s `BOARDS` holds the facts.
   "one transmit owner" and "the private TWAI abort is confined" are NO REFERENCE.
 - **Far calls on the WiCAN Pro.** Its compiler loads a far function's address and
   calls it through a register. The ELF rows count each such load as a call.
-- **Not covered yet:** "none of the engine monitor's code on an image without it".
-  The module is not written, so there is no name to look for.
 
 The same change closed a gap on both boards. Since port step 1b no image of the
 product has a `can_enable()`: `apply_mode()` calls `can_port_stock_enable()`. The
@@ -80,6 +100,7 @@ functions (`can_port_stock_enable`, `can_port_up`, `can_port_down`,
 python3 build_output.py                  # newest build/wican-fw_obd_*.bin or wican-fw_pro_*.bin
 python3 build_output.py --bin build/man/wican-fw_obd_man.bin
 python3 test_board_rows.py [--mutants]   # tests the rows that differ by board
+python3 test_engmon_row.py [--mutants]   # tests the engine monitor row, on the real module too (needs both toolchains)
 python3 build_output.py --records <folder>   # release records; default $REVERSE_IT_DIR/firmware/builds/gen-inhibit
 make config_probe && python3 config_vs_spec.py
 python3 elf_checks.py
