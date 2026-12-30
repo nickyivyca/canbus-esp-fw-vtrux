@@ -458,12 +458,16 @@ static can_port_restart_report_t stop(esp_err_t want)
     return r;
 }
 
+static int64_t g_up_delays, g_up_delay_us;      /* the busy waits of up()'s install */
+
 static void up(twai_port_config_t *cfg)
 {
     fresh(cfg);
     CHECK(twai_port_setup(cfg) == ESP_OK);
     CHECK(twai_port_install() == ESP_OK);
     twai_fake_set_air_time_us(300);
+    g_up_delays = twai_fake_delay_calls();
+    g_up_delay_us = twai_fake_delay_us_total();
 }
 
 #if REGFILE_SUPPORTED
@@ -475,11 +479,13 @@ static bool untouched(const can_port_restart_report_t *r)
            && !r->entered_reset;
 }
 
-/* The wait: in steps of 2 us, and reported as the time it took. */
+/* The wait: in steps of 2 us, and reported as the time it took. Counted from
+ * the end of up(), whose install waits for the transceiver (T4, 2026-12-30). */
 static void waited_in_steps(const can_port_restart_report_t *r, int64_t t0)
 {
     int64_t took = twai_fake_now() - t0;
-    CHECK(twai_fake_delay_us_total() == 2 * (int64_t)twai_fake_delay_calls());
+    int64_t steps = (int64_t)twai_fake_delay_calls() - g_up_delays;
+    CHECK(steps > 0 && twai_fake_delay_us_total() - g_up_delay_us == 2 * steps);
     CHECK(took >= (int64_t)r->wait_us - 2 && took <= (int64_t)r->wait_us + 2);
 }
 

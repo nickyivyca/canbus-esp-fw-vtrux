@@ -165,7 +165,12 @@ esp_err_t board_can_standby(int port, bool on)
     {
         stub.standby[stub.n_standby++] = on;
     }
-    return ESP_OK;
+    if (!on)
+    {
+        stub.standby_off_us = stub.delay_us_total;
+        stub.mode_at_release = stub_twai_dev.mode;
+    }
+    return stub.standby_ret;
 }
 
 esp_err_t twai_driver_install(const twai_general_config_t *g,
@@ -189,6 +194,10 @@ esp_err_t twai_driver_uninstall(void)
 esp_err_t twai_start(void)
 {
     call("start");
+    stub.start_awake_us = stub.delay_us_total - stub.standby_off_us;
+    stub.delays_at_start = stub_delays;
+    stub.standby_at_start = (stub.n_standby == 0) ? -1
+                                                  : stub.standby[stub.n_standby - 1];
     driver_reset();
     return stub.start_ret;
 }

@@ -10,6 +10,7 @@
 #   make -C shared/twai_port/test switch-standins  # the switch cases fail on each broken switch
 #   make -C shared/twai_port/test switch-knobs  # the real switch on every unmeasured knob (a report)
 #   make -C shared/twai_port/test t22-standins  # the T22 cases fail on each broken core check
+#   make -C shared/twai_port/test standby-standins  # T4's standby cases fail on each broken order
 #   make -C shared/twai_port/test host-switch-refused  # an ESP-IDF build refuses TWAI_PORT_HOST_SWITCH (needs ESP-IDF exported)
 #   make -C shared/twai_port/test switch-rows  # the build-switch table (R20), with its can-fails
 #
@@ -35,8 +36,15 @@ PORT_BUILDS := test_port_on_fake_c3 test_port_on_fake_s3 test_port_on_fake_other
 # one core on each chip's file.
 CORE_BUILDS := test_core_on_fake_two test_core_on_fake_one_s3 test_core_on_fake_one_c3
 
+# T4's order of the transceiver and the controller (test_standby_on_fake.c),
+# on each chip's file; the kept-driver cases on the S3's. The calls whose order
+# it checks are wrapped at link time.
+STANDBY_BUILDS := test_standby_on_fake_c3 test_standby_on_fake_s3
+STANDBY_WRAP := -Wl,--wrap=twai_driver_install,--wrap=twai_start,--wrap=twai_driver_uninstall,--wrap=board_can_standby
+
 all: $(OUT)/test_twai_fake $(OUT)/test_esp_timer_strong $(addprefix $(OUT)/,$(PORT_BUILDS)) \
-     $(OUT)/test_switch_on_fake $(addprefix $(OUT)/,$(CORE_BUILDS))
+     $(OUT)/test_switch_on_fake $(addprefix $(OUT)/,$(CORE_BUILDS)) \
+     $(addprefix $(OUT)/,$(STANDBY_BUILDS))
 
 $(OUT)/test_twai_fake: test_twai_fake.c $(FAKE)
 	mkdir -p $(OUT)
@@ -96,13 +104,23 @@ $(OUT)/test_core_on_fake_one_c3: test_core_on_fake.c $(FAKE) $(PORT) ../twai_por
 	$(CC) $(CFLAGS) $(INC) -DportNUM_PROCESSORS=1 -DPORT_ON_C3 -o $@ test_core_on_fake.c twai_fake.c \
 	    host_platform.c ../twai_port.c ../twai_port_ll_esp32c3.c
 
+$(OUT)/test_standby_on_fake_c3: test_standby_on_fake.c $(FAKE) $(PORT) ../twai_port_ll_esp32c3.c
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) $(INC) $(STANDBY_WRAP) -o $@ test_standby_on_fake.c twai_fake.c \
+	    host_platform.c ../twai_port.c ../twai_port_ll_esp32c3.c
+
+$(OUT)/test_standby_on_fake_s3: test_standby_on_fake.c $(FAKE) $(PORT) ../twai_port_ll_esp32s3.c
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) $(INC) $(STANDBY_WRAP) -DPORT_ON_S3 -o $@ test_standby_on_fake.c twai_fake.c \
+	    host_platform.c ../twai_port.c ../twai_port_ll_esp32s3.c
+
 # One process per case for the port: its state is file statics. The switch
 # cases run here on the fake's defaults; `switch-knobs` runs them on every
 # value of its unmeasured knobs.
 run: all
 	$(OUT)/test_twai_fake
 	$(OUT)/test_esp_timer_strong
-	@fail=0; for b in $(PORT_BUILDS) test_switch_on_fake $(CORE_BUILDS); do \
+	@fail=0; for b in $(PORT_BUILDS) test_switch_on_fake $(CORE_BUILDS) $(STANDBY_BUILDS); do \
 	    cases=$$($(OUT)/$$b); test -n "$$cases" || { echo "FAIL $$b: no cases"; fail=1; }; \
 	    for c in $$cases; do $(OUT)/$$b $$c || fail=1; done; \
 	done; test $$fail -eq 0 && echo "test_port_on_fake: every case passed on every build"
@@ -233,6 +251,42 @@ t22-standins: $(OUT)/test_core_standin_two $(OUT)/test_core_standin_one
 	run test_core_standin_one $(T22_BROKEN_ONE); \
 	test $$ok -eq 1 && echo "t22-standins: the standin as written passed every T22 case, every broken one caught"
 
+# T4's standby cases on the tester's own port (standby_standin.c): as written
+# it must pass every one, and each broken form must fail one by a check.
+STANDBY_BROKEN_C3 := "started first" "no wait" "waits the longest wake time only" "waits with no line" \
+                     "released before the install" "released at a failed install" \
+                     "awake after a failed start" "installed after a failed start" \
+                     "awake after failed alerts" "awake across a teardown" "every listen-only excepted"
+STANDBY_BROKEN_S3 := $(STANDBY_BROKEN_C3) "no exception" "exception by the set-up's mode" \
+                     "the fallback not excepted" "every kept driver excepted" "released before the switch" \
+                     "released in reset mode" "not released after the switch" "the switch moves the line"
+
+$(OUT)/test_standby_standin_c3: test_standby_on_fake.c standby_standin.c $(FAKE) $(PORT)
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) $(INC) $(STANDBY_WRAP) -o $@ test_standby_on_fake.c standby_standin.c \
+	    twai_fake.c host_platform.c
+
+$(OUT)/test_standby_standin_s3: test_standby_on_fake.c standby_standin.c $(FAKE) $(PORT)
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) $(INC) $(STANDBY_WRAP) -DPORT_ON_S3 -o $@ test_standby_on_fake.c standby_standin.c \
+	    twai_fake.c host_platform.c
+
+standby-standins: $(OUT)/test_standby_standin_c3 $(OUT)/test_standby_standin_s3
+	@ok=1; export ASAN_OPTIONS=exitcode=99 UBSAN_OPTIONS=halt_on_error=1:exitcode=98; \
+	run() { b=$(OUT)/$$1; shift; echo "$$b:"; cases=$$($$b); \
+	    test -n "$$cases" || { echo "no standby cases"; ok=0; }; \
+	    for c in $$cases; do $$b $$c > /dev/null || { echo "FAIL the standin as written fails $$c"; ok=0; }; done; \
+	    for n in "$$@"; do caught=""; \
+	        for c in $$cases; do out=$$(STANDBY_BROKEN="$$n" $$b $$c); rc=$$?; \
+	            if [ $$rc -eq 1 ] && printf '%s\n' "$$out" | grep -q '^FAIL '; then caught="$$caught $$c"; \
+	            elif [ $$rc -ne 0 ]; then echo "FAIL $$n: $$c exited $$rc, not by a check"; ok=0; fi; \
+	        done; \
+	        if [ -n "$$caught" ]; then echo "CAUGHT  $$n:$$caught"; else echo "MISSED  $$n"; ok=0; fi; \
+	    done; }; \
+	run test_standby_standin_c3 $(STANDBY_BROKEN_C3); \
+	run test_standby_standin_s3 $(STANDBY_BROKEN_S3); \
+	test $$ok -eq 1 && echo "standby-standins: the standin as written passed every standby case, every broken one caught"
+
 host-switch-refused:
 	bash host_switch_refused.sh
 	HOST_SWITCH_REFUSED_BROKEN=1 bash host_switch_refused.sh; test $$? -eq 1 && echo "host-switch-refused: the broken form FAILED, as it must"
@@ -260,4 +314,4 @@ clean:
 	rm -f $(OUT)/test_twai_fake $(OUT)/test_esp_timer_strong $(OUT)/test_port_on_fake_c3 $(OUT)/test_port_on_fake_s3 \
 	    $(OUT)/test_port_on_fake_t12 $(OUT)/twai_fake_cxx.o $(OUT)/twai_fake_cpp.o $(OUT)/test_cpp_wrapper
 
-.PHONY: all run t12-standins switch-standins switch-knobs t22-standins mutants mutate-test cxx cxx-test clean host-switch-refused switch-rows
+.PHONY: all run t12-standins switch-standins switch-knobs t22-standins standby-standins mutants mutate-test cxx cxx-test clean host-switch-refused switch-rows

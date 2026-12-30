@@ -51,6 +51,14 @@ typedef struct {
     TickType_t rx_waits[STUB_MAX_RX];
     bool standby[STUB_MAX_CALLS];   /* each standby call's `on` */
     int n_standby;
+    esp_err_t standby_ret;          /* ESP_ERR_NOT_SUPPORTED: a board with no standby line */
+    uint32_t standby_off_us;        /* delay_us_total at the last release from standby */
+    uint32_t start_awake_us;        /* at twai_start(): the waits made since that release */
+    int delays_at_start;            /* at twai_start(): every wait made so far */
+    /* At twai_start(): the last recorded standby call's `on` (1 or 0), or -1
+     * with none in `standby`. For a case whose waits fill the call log. */
+    int standby_at_start;
+    int mode_at_release;            /* at the last release from standby: stub_twai_dev.mode */
     int board_port;
     /* The abort path: ESP_ERROR_CHECK on a failure jumps here. */
     jmp_buf *abort_to;

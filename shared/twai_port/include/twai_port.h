@@ -174,10 +174,14 @@ void twai_port_config_defaults(twai_port_config_t *cfg);
 esp_err_t twai_port_setup(const twai_port_config_t *cfg);
 
 /*
- * Bring up (T4): run the install hook, install, start, enable the alerts,
- * take the transceiver out of standby. ESP_OK if already up. On a failure,
- * with abort chosen it does not return; with report it returns the error,
- * leaves the driver uninstalled and records the step (twai_port_last_step()).
+ * Bring up (T4): run the install hook, install, enable the alerts (T5), take
+ * the transceiver out of standby, wait for it to wake (no wait on a board with
+ * no standby line), start. A kept-driver port set up in listen-only starts
+ * with the transceiver in standby and releases it last, after the switch
+ * (T14). ESP_OK if already up. A failed step leaves the transceiver in
+ * standby; with abort chosen it does not return; with report it returns the
+ * error, leaves the driver uninstalled and records the step
+ * (twai_port_last_step()).
  * TWAI_PORT_ERR_WRONG_CORE before any of it, from a task that is not pinned
  * to install_core (T22).
  */

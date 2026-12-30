@@ -97,6 +97,45 @@ verification"; charge-interposer reviewer, 2026-10-31).
   uncounted, the frames queued toward the vehicle. Reading the depths
   before the uninstall, as T7 does before bus-off recovery, counts them,
   and gives the stage (b) switch counting a starting point.
+- **The transceiver is awake before the controller starts** (user,
+  2026-12-30, Q192). Up to tag `2026.12.29.4`, the port started the
+  controller first and released the transceiver last, as the stock `can.c`
+  does.
+  - **Measured** (gen-inhibit tester, WiCAN Pro, 2026-12-30, 2400 arms under
+    replayed truck traffic, the two orders alternated): error frames on the
+    witness after an arm were 11 in 1200 with the old order, and 0 in 1200
+    with the new one (Fisher's exact test, two-sided, p = 0.001).
+  - **In all 11,** the controller reported a receive error 66 to 263 us after
+    its start, before it had received any whole frame. The errors were stuff
+    errors, and errors at the end of the CRC.
+  - **What this shows:** the controller joined the bus in the middle of a
+    frame, and its error flag then destroyed that frame. A CAN controller
+    joins only after 11 recessive bits in a row, and no frame has 11 in a row
+    before its end. So the controller saw 11 that were not on the bus.
+  - **Why it saw them is not known.** The first explanation was that the
+    receive line of a transceiver in standby always reads recessive. It is
+    contradicted (gen-inhibit tester, 2026-12-30):
+    - With the release 50 us after the start, it predicts an error frame in
+      about 9 of 100 arms, because a frame is on the bus for about 9 % of the
+      time. There were 3 in 100.
+    - The TJA1044's datasheet (Rev. 8.0, 7.1.2 and 7.2) says that after a
+      wake-up request, the receive line follows the bus in standby too, but
+      for phases shorter than a filter time of 0.5 to 3 us.
+  - **Hypothesis, not tested:** the filter can hide a single dominant bit
+    (2 us). Then two recessive runs in a frame can look like one run of 11.
+  - **The wake times, from the datasheets:** TJA1044 (`wican_pro`) 7 us min,
+    25 us typical, 47 us max; MCP2561/2 (`wican_v3`) 5, 25 and 40 us. The
+    11 bits take 22 us at 500 kbit/s.
+  - **Not known:** why the WiCAN OBD, which has the same order, showed 0 in
+    421 arms.
+  - **The exception for the kept-driver port** keeps T14's order as it was:
+    released first, that port would be on the bus in normal mode for a
+    moment.
+  - **The release after the driver's install** (charge-interposer reviewer,
+    2026-12-30, reading of ESP-IDF v5.4.2, `twai_driver_install_v2()`): the
+    install resets the peripheral and routes the TX pin. With the transceiver
+    awake, a glitch there could reach the bus. The 1200 arms with the new
+    order ran in this order.
 - **Status:** validated.
 
 ### T5. The one alert reader
