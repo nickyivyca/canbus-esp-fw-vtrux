@@ -40,7 +40,10 @@ def figure(name, was, new):
     return H, name, was, new
 
 
-# (name, (file, old, new) or figure(), what to run, a text of the line that must fail)
+NO_OVERSPEED = (C, "return m->over_n >= EM_OVERSPEED_FRAMES;", "return false;")
+NO_BAND = (C, "        if (out_of_band(m, now))", "        if (out_of_band(m, now) && false)")
+
+# (name, (file, old, new) or figure() or a list of them, what to run, a text of the line that must fail)
 FAULTS = [
     # M3.7, M4: a start
     ("a run after 0.9 s", figure("EM_START_HOLD_US", "1000000", "900000"), cases("starts"), "a run 1 s later"),
@@ -116,8 +119,10 @@ FAULTS = [
     ("another target", figure("EM_TARGET_RPM", "1800", "1750"), HOLD, "the target of M5.1"),
     ("no integral", figure("EM_KI_MNM_PER_RPM_FRAME", "2", "0"), HOLD, "the target of M5.1"),
     ("a restless integral", figure("EM_KI_MNM_PER_RPM_FRAME", "2", "150"), HOLD, "no limit cycle"),
-    ("a cap 300 rpm too high", (C, "(EM_CAP_ZERO_RPM - rpm) * 1000", "(EM_CAP_ZERO_RPM + 300 - rpm) * 1000"), CAP, "stuck at the cap, the speed stays below"),
-    ("no overspeed trip", (C, "return m->over_n >= EM_OVERSPEED_FRAMES;", "return false;"), NOCAP, "the overspeed trip ends every run"),
+    ("a fallback cap 250 rpm too high", (C, "(EM_CAP_ZERO_RPM - rpm) * 1000", "(EM_CAP_ZERO_RPM + 250 - rpm) * 1000"), CAP, "cap2300, steady: stuck at the cap, the speed stays below"),
+    ("a cap 450 rpm too high", (C, "(EM_CAP_ZERO_RPM - rpm) * 1000", "(EM_CAP_ZERO_RPM + 450 - rpm) * 1000"), CAP, "cap2100, steady: stuck at the cap, the speed stays below"),
+    ("no overspeed trip and no band trip", [NO_OVERSPEED, NO_BAND], NOCAP, "nocap, steady: a trip of the module's own ends every run"),
+    ("no band trip where 50 Nm does not reach 3000 rpm", NO_BAND, NOCAP, "nocap, worst: a trip of the module's own ends every run"),
 ]
 
 
@@ -126,6 +131,11 @@ def edited(fault, folder):
     os.makedirs(folder)
     for n in (C, H):
         shutil.copy(os.path.join(S.MAIN, n), folder)
+    for f in fault if isinstance(fault, list) else [fault]:
+        edit(f, folder)
+
+
+def edit(fault, folder):
     if len(fault) == 4:
         name, figure_, was, new = fault
         lines = open(os.path.join(folder, name), encoding="utf-8").read().split("\n")

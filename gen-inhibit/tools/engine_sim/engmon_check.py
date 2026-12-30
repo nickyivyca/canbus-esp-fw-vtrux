@@ -5,19 +5,22 @@ module's real code against the models of the VCM, the inverter and the engine.
     python3.13 -B gen-inhibit/tools/engine_sim/engmon_check.py [--part PART,...] [--csv FILE]
         [--minutes 10] [--seeds 10] [--jobs 8] [--main DIR]
 
-Gen-inhibit tester, 2026-12-29 (user, 2026-12-28, Q141; 2026-12-29, Q186 and Q187). engmon_sim.py
-is the simulation. Run it in build.slice: it is on virtual time.
+Gen-inhibit tester, 2026-12-29 (user, 2026-12-28, Q141; 2026-12-29, Q186 and Q187; the numbers:
+2026-12-30, Q189). engmon_sim.py is the simulation. Run it in build.slice: it is on virtual time.
 
 THE PARTS
   cases    each condition of a start, each end and each trip, each from its own cause, with its
            limits and times; what a dry run does and does not judge; the 2 hours; the key.
            These are judged.
   hold     the module as it is, --minutes long, in every state of the ECM and with the four
-           drives. M9.1: in the band [95 %] of the time, and no limit cycle.
-  cap      the controller stuck at the cap: the speed stays below [2300] rpm
-  nocap    stuck, and no cap: 50 Nm until a trip. The overspeed trip ends the run
+           drives. M9.1: after the first 5 s, in the band for 99 % of the time or more, and no
+           limit cycle.
+  cap      the controller stuck at the cap, with each zero point of M6.3 (2100 and 2300 rpm):
+           the speed stays below 2500 rpm
+  nocap    stuck, and no cap: 50 Nm until a trip. A trip of the module's own ends every run, and
+           the peak is recorded. Its own trips that a runaway can cause are the overspeed, the
+           band and the generator that does not follow
   control  M9.2: the user's old script in the same simulation. It must show its limit cycle
-  ending   M10.2: a run that ends suddenly, and the same with a ramp. Shown, not judged
 
 THE ECM'S STATES. Fuel normal or extra, six or four cylinders, and ecm_shift_nm at the least, at
 0 and at the most that engine.md gives for the state; and the fuel cut off.
@@ -39,9 +42,6 @@ THE JUDGE OF A LIMIT CYCLE is this file's, not the spec's: with the ECM in one s
 time, the speed swings by CYCLE_RPM or more in each 10 s of the second half of the run. The
 swing itself is in the table.
 
-Each number in [brackets] in the spec is open. The table gives what the simulation shows, and
-the RESULT lines judge against the spec's first value.
-
 Exit 0 every judged line passes, 1 not, 2 refused.
 """
 import argparse
@@ -60,11 +60,14 @@ import numpy as np                                          # noqa: E402
 import engmon_sim as S                                      # noqa: E402
 from engmon_sim import DRY, OFF, UNTIL, Module, Sim         # noqa: E402
 
-PARTS = ("cases", "hold", "cap", "nocap", "control", "ending")
+PARTS = ("cases", "hold", "cap", "nocap", "control")
 BAND = (1500, 2100)                 # M5.1
-IN_BAND, STUCK_MAX = 95.0, 2300     # M9.1's first values: %, rpm
-SETTLE_S = 5.0                      # M7: after a run's first [5 s]
-FOLLOW_S = 0.3                      # M7: does not follow for [0.3 s]
+IN_BAND, STUCK_MAX = 99.0, 2500     # M9.1: %, rpm
+ZEROS = (2100, 2300)                # M6.3: the cap's zero point, and its fallback
+SETTLE_S = 5.0                      # M7, M9.1: after a run's first 5 s
+FOLLOW_S = 0.3                      # M7: does not follow for 0.3 s
+OWN = ("overspeed", "band", "follow")  # the module's own trips (M7) that a runaway can cause
+OPEN_S = 25.0                       # M7: 5 s, and then any 20 s. A run with no cap that is older has escaped
 CYCLE_RPM = 100                     # this file's own
 LOW_RPM = 1200                      # and this: see Fueled
 TARGET_RPM = 10                     # and this: how near the mean speed comes to 1800
@@ -205,7 +208,7 @@ def closing(pct, ref):
 # ---- one long run ----------------------------------------------------------------
 
 FIELDS = ("part", "kind", "name", "seconds", "peak", "low", "in_band", "swing", "runs", "ends", "trips", "bad", "mean", "to_band_s", "apart_0.3s",
-          "apart_most")
+          "apart_most", "still_on_s")
 
 
 def swings(rpm, window_s=10):
@@ -244,7 +247,7 @@ def long_run(part, kind, name, make, seconds, defines=(), zero=2100, before=None
     inside = (judged[:, 1] >= BAND[0]) & (judged[:, 1] <= BAND[1])
     if sim.m is not None:
         inside &= judged[:, 2] > 0                  # with no run there is no band to hold
-    # what the open numbers of M7 have to allow for: the time to the band, and the generator's own lag
+    # what M7's numbers allow for: the time to the band, and the generator's own lag
     speeds = log[from_:, 1]
     there = np.flatnonzero((speeds >= BAND[0]) & (speeds <= BAND[1]))
     to_band = there[0] * S.PASS_S if len(there) and on.any() else np.nan
@@ -256,7 +259,8 @@ def long_run(part, kind, name, make, seconds, defines=(), zero=2100, before=None
     return (part, kind, name, seconds, float(log[from_:, 1].max()), float(judged[:, 1].min()) if len(judged) else np.nan,
             100.0 * inside.mean() if len(judged) else np.nan, min(sw) if sw else np.nan, runs,
             "; ".join("%s %d" % x for x in sorted(ends.items())), "; ".join("%s %d" % x for x in sorted(trips.items())),
-            "; ".join("%.2f s %s" % b for b in sim.watch.bad[:3]), float(half.mean()) if len(half) else np.nan, to_band, apart, float(off.max()))
+            "; ".join("%.2f s %s" % b for b in sim.watch.bad[:3]), float(half.mean()) if len(half) else np.nan, to_band, apart, float(off.max()),
+            (len(sim.log) - started[-1]) * S.PASS_S if was else 0.0)
 
 
 _jobs = []
@@ -777,7 +781,7 @@ def part_hold(rep, a, measured):
         rs = [r for r in rows if r[1] == kind]
         if rs:
             low = min(rs, key=lambda r: r[6])
-            rep.result("hold, %s: in the band for [95 %%] of the time" % kind, low[6] >= IN_BAND, "least %.1f %%: %s" % (low[6], low[2]))
+            rep.result("hold, %s: after the first 5 s, in the band for %g %% of the time or more" % (kind, IN_BAND), low[6] >= IN_BAND, "least %.2f %%: %s" % (low[6], low[2]))
             rep.result("hold, %s: no trip" % kind, not any(r[10] for r in rs), "; ".join("%s: %s" % (r[2], r[10]) for r in rs if r[10])[:300])
     still_ = [r for r in rows if r[1] == "steady"]
     most = max(still_, key=lambda r: r[7])
@@ -785,8 +789,8 @@ def part_hold(rep, a, measured):
     far = max(still_, key=lambda r: abs(r[12] - S_TARGET))
     rep.result("hold, steady: the speed comes to the target of M5.1", abs(far[12] - S_TARGET) <= TARGET_RPM, "%.1f rpm at most from 1800: %s" % (abs(far[12] - S_TARGET), far[2]))
     slow, lag, most = max(rows, key=lambda r: r[13]), max(rows, key=lambda r: r[14]), max(rows, key=lambda r: r[15])
-    rep.result("hold, for M7's [5 s]: the time from a run's start to the band", None, "%.2f s at most: %s" % (slow[13], slow[2]))
-    rep.result("hold, for M7's [15 Nm] and [0.3 s]: 0x471 against the command", None, "never more than %.1f Nm for 0.3 s: %s; %.1f Nm in one frame: %s" % (lag[14], lag[2], most[15], most[2]))
+    rep.result("hold, for M7's 5 s: the time from a run's start to the band", None, "%.2f s at most: %s" % (slow[13], slow[2]))
+    rep.result("hold, for M7's 15 Nm for 0.3 s: 0x471 against the command", None,"never more than %.1f Nm for 0.3 s: %s; %.1f Nm in one frame: %s" % (lag[14], lag[2], most[15], most[2]))
     no_measured(rep, "hold", measured)
     broken_rules(rep, "hold", rows)
 
@@ -796,35 +800,43 @@ OVER = (1800, 1950, 2000, 2050, 2100, 2150, 2200)
 
 
 def part_cap(rep, a, measured):
-    jobs = [job("cap", d, 120.0, defines=(S.STUCK,)) for d in drives(a.seeds, measured, OVER)]
-    jobs += [dict(part="cap", kind="start", name=n, make=lambda: Steady(fueling=1.0, extra_fuel=True, four_cylinders=True, ecm_shift_nm=16.0), seconds=60.0, before=b, defines=(S.STUCK,)) for n, b in STARTS]
-    rows = table(jobs, a.jobs)
-    rep.show(rows)
-    for kind in ("steady", "steps", "random", "worst", "measured", "start"):
-        rs = [r for r in rows if r[1] == kind]
-        if rs:
-            top = max(rs, key=lambda r: r[4])
-            rep.result("cap, %s: stuck at the cap, the speed stays below [2300] rpm" % kind, top[4] < STUCK_MAX, "highest %.0f rpm: %s" % (top[4], top[2]))
-    no_measured(rep, "cap", measured)
-    broken_rules(rep, "cap", rows)
-    rows = table([job("cap2300", d, 120.0, defines=(S.STUCK,), zero=2300) for d in drives(0, None, OVER)], a.jobs)
-    top = max(rows, key=lambda r: r[4])
-    rep.rows += rows
-    rep.result("cap: the same with M6.3's other zero point, 2300 rpm", None, "highest %.0f rpm: %s" % (top[4], top[2]))
-    rep.result("cap: with either zero point the speed stays below the overspeed trip (M6.4)", top[4] < 3000 and not any("overspeed" in r[10] for r in rows))
-    broken_rules(rep, "cap2300", rows)
+    for zero in ZEROS:
+        part = "cap%d" % zero
+        jobs = [job(part, d, 120.0, defines=(S.STUCK,), zero=zero) for d in drives(a.seeds, measured, OVER)]
+        jobs += [dict(part=part, kind="start", name=n, make=lambda: Steady(fueling=1.0, extra_fuel=True, four_cylinders=True, ecm_shift_nm=16.0), seconds=60.0, before=b, defines=(S.STUCK,), zero=zero) for n, b in STARTS]
+        rows = table(jobs, a.jobs)
+        rep.show(rows)
+        for kind in ("steady", "steps", "random", "worst", "measured", "start"):
+            rs = [r for r in rows if r[1] == kind]
+            if rs:
+                top = max(rs, key=lambda r: r[4])
+                rep.result("%s, %s: stuck at the cap, the speed stays below %d rpm" % (part, kind, STUCK_MAX), top[4] < STUCK_MAX and all(r[8] for r in rs), "highest %.0f rpm: %s" % (top[4], top[2]))
+        rep.result("%s: no overspeed trip (M6.4)" % part, not any("overspeed" in r[10] for r in rows))
+        no_measured(rep, part, measured)
+        broken_rules(rep, part, rows)
+
+
+def ended_by_own_trips(r):
+    """A row with no cap: each run ended by a trip of OWN, and the one still on at the end is young"""
+    trips = [x.rsplit(" ", 1) for x in r[10].split("; ") if x]
+    return bool(trips) and not r[9] and all(name in OWN for name, _n in trips) and r[8] - sum(int(n) for _name, n in trips) in (0, 1) and r[16] <= OPEN_S
 
 
 def part_nocap(rep, a, measured):
     jobs = [job("nocap", d, 60.0, defines=(S.STUCK, S.NO_CAP)) for d in drives(a.seeds, measured, (S_TARGET, 2500, 2900))]
     rows = table(jobs, a.jobs)
     rep.show(rows)
-    fueled = [r for r in rows if r[1] == "steady" and not r[2].startswith("cut")]
-    missed = [r for r in fueled if "overspeed" not in r[10] or ";" in r[10]]
-    rep.result("nocap: 50 Nm with the fuel on: the overspeed trip ends every run", not missed, "; ".join("%s: %s" % (r[2], r[10] or "no trip") for r in missed)[:300])
+    for kind in ("steady", "steps", "random", "worst", "measured"):
+        rs = [r for r in rows if r[1] == kind]
+        if rs:
+            missed = [r for r in rs if not ended_by_own_trips(r)]
+            old = max(rs, key=lambda r: r[16])
+            rep.result("nocap, %s: a trip of the module's own ends every run" % kind, not missed,
+                       "; ".join("%s: runs %d, trips %s, ends %s, on for %.1f s at the end" % (r[2], r[8], r[10] or "none", r[9] or "none", r[16]) for r in missed)[:300]
+                       or "%d runs; the oldest one still on at the end of its time: %.1f s" % (sum(r[8] for r in rs), old[16]))
     top = max(rows, key=lambda r: r[4])
-    rep.result("nocap: the highest speed after the trip", None, "%.0f rpm: %s %s" % (top[4], top[1], top[2]))
-    other = [r for r in rows if r not in fueled and "overspeed" not in r[10]]
+    rep.result("nocap: the peak, the highest speed of a run and after its trip", None, "%.0f rpm: %s %s" % (top[4], top[1], top[2]))
+    other = [r for r in rows if "overspeed" not in r[10]]
     rep.result("nocap: drives in which 50 Nm does not reach 3000 rpm", None, "; ".join("%s: %.0f rpm, %s" % (r[2], r[4], r[10] or "no trip") for r in other)[:600])
     no_measured(rep, "nocap", measured)
     broken_rules(rep, "nocap", rows)
@@ -838,24 +850,6 @@ def part_control(rep, a):
     least = min(rows, key=lambda r: r[7])
     rep.result("control (M9.2): the old script shows its limit cycle in the same simulation", least[7] >= CYCLE_RPM, "smallest swing %.0f rpm: %s; in the band at most %.1f %%" % (
         least[7], least[2], max(r[6] for r in rows)))
-
-
-def part_ending(rep, _a):
-    """The VCM asks for power at 12 s, as when the driver speeds up. The engine and the torque after it"""
-    for name, st in list(states()):
-        if st["ecm_shift_nm"] != 0.0:
-            continue
-        got = []
-        for ramp in (0.0, 0.5, 1.0):
-            s = Sim(Module((), MAIN_DIR), ramp_s=ramp)
-            s.run(12.0, Fueled(Steady(**st)))
-            k = len(s.log)
-            s.force["b0"] = 0x0B
-            s.force["ref"] = 1001                   # the VCM leaves idle, and asks for nothing yet
-            s.run(4.0, Fueled(Steady(**st)))
-            n = np.array([x[1] for x in s.log[k - 1:]])
-            got.append("%s: %.0f rpm, lowest %.0f, the largest fall in 0.1 s %.0f" % ("sudden" if not ramp else "%.1f s ramp" % ramp, n[0], n.min(), (n[:-10] - n[10:]).max()))
-        rep.result("ending (M10.2), %s" % name, None, "; ".join(got))
 
 
 def main():
