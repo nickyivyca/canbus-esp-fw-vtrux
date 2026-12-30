@@ -169,7 +169,10 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   manifest of the SeaDrive files it cites, `gen-inhibit/VERIFICATION-manifest.txt`
   (port plan goal 20 item 2; user, 2026-11-07). Moved 2026-11-07 from
   `$REVERSE_IT_DIR/projects/vtrux/notes/gen-inhibit-test-evidence.md`, which
-  now only points here. Some of its entries are also measurements that a requirement's validation
+  now only points here. The engine monitor module has its own:
+  `gen-inhibit/engine-monitor/VERIFICATION.md` and
+  `gen-inhibit/engine-monitor/VERIFICATION-manifest.txt` (2026-12-30).
+  Some of the entries are also measurements that a requirement's validation
   cites as its basis (for example section 13's cross-host build comparison,
   cited by `shared/tools/VALIDATION.md` R2).
 - In `gen-inhibit/tools/`: `bench_vehicle.py` (the bus part around the shared

@@ -353,6 +353,14 @@ ARM_TESTER_MUT = {
         ("        if (can_filter_narrowed())\n        {\n            ESP_LOGE(TAG, \"cannot arm: acceptance filter",
          "        if (0)\n        {\n            ESP_LOGE(TAG, \"cannot arm: acceptance filter"),
         ("        f->acceptance_code = 0;\n        f->acceptance_mask = 0xFFFFFFFF;\n", "")]),
+    # 8.1 row 6 (2026-12-30, user, Q191): the bus released before the reply to OFF
+    "X68_released_before_the_reply": (_GI, [(
+        "        s_release_bus = true;\n    }\n    /*\n     * No wake here any more",
+        "        worker_teardown();\n        s_we_enabled_bus = false;\n    }\n    /*\n     * No wake here any more")]),
+    # ... and not in the same pass: the worker sleeps first
+    "X69_released_a_pass_later": (_GI, [(
+        "            if (s_release_bus)\n            {\n                s_release_bus = false;\n",
+        "            static bool seen;\n            if (s_release_bus && !(seen = !seen))\n            {\n                s_release_bus = false;\n")]),
 }
 # --abort (2026-12-30, spec 5.2 items 4 and 9): the can-fail of abort_test.c, the tester's, against
 # gi_sched.c of gen-inhibit/main 4c947dbe.
