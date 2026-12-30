@@ -118,7 +118,9 @@ void gen_inhibit_radio_started(void);
  *   ESP_ERR_NOT_FINISHED   another mode change held the one slot for the whole
  *                          second: nothing posted, never applied;
  *   ESP_ERR_NOT_ALLOWED    the bus is down for a firmware update (spec 8.1
- *                          row 12).
+ *                          row 12);
+ *   ESP_ERR_NOT_SUPPORTED  OBSERVE, while the engine monitor module is armed
+ *                          (engine monitor spec M8.4), in an image that has it.
  * The 1 s runs from the call and covers both waits.
  * On a quiet bus a change can take up to the 200 ms receive timeout.
  */
@@ -154,6 +156,27 @@ esp_err_t gen_inhibit_set_force(bool on);
  * RAM only. It changes no mode, touches no driver and clears no latch.
  */
 esp_err_t gen_inhibit_set_hold(bool on);
+
+/*
+ * THE ENGINE MONITOR MODULE's requests (engine monitor spec M8.1), only in the
+ * WiCAN Pro images that have it (GI_ENGINE_MONITOR). `mode` is an em_mode_t
+ * (gi_engmon.h): 0 disarms. Posted and awaited as the hold is, with the same
+ * 1 s bound. Its results:
+ *   ESP_OK                 applied;
+ *   ESP_ERR_NOT_ALLOWED    a firmware update holds the bus;
+ *   ESP_ERR_TIMEOUT / ESP_ERR_NOT_FINISHED  not taken within 1 s;
+ *   ESP_ERR_INVALID_ARG    not a mode;
+ *   GEN_INHIBIT_ERR_EM_*   refused, for the reason that it names.
+ *
+ * gen_inhibit_apply_engmon() is the worker's half. It is declared in every
+ * build and defined only in those, for gi_set_force_inhibit()'s reason.
+ */
+#define GEN_INHIBIT_ERR_EM_OBSERVE      0x7E01  /* the inhibit is in OBSERVE */
+#define GEN_INHIBIT_ERR_EM_PASSED       0x7E02  /* both monitors are complete */
+#define GEN_INHIBIT_ERR_EM_BUS          0x7E03  /* the bus would not come up */
+#define GEN_INHIBIT_ERR_EM_CONTROLLER   0x7E04  /* off the bus, the inhibit armed */
+esp_err_t gen_inhibit_set_engmon(int mode);
+esp_err_t gen_inhibit_apply_engmon(int mode);
 
 /* True while this component owns the TWAI receive path, so wican-fw's
  * can_rx_task can stand down rather than race us for frames: the worker is
@@ -259,7 +282,12 @@ void gen_inhibit_quiesce(void);
  * than copying their strings, so a longer name added later is inside the bound
  * from the moment it exists.
  */
+#if GI_ENGINE_MONITOR
+/* And the object `engine_monitor` (engine monitor spec M8.2): at most 420 bytes. */
+#define GI_STATUS_PAGE_CAP (4096 + 512)
+#else
 #define GI_STATUS_PAGE_CAP 4096
+#endif
 
 int gen_inhibit_get_stats_json(char *buf, int buflen);
 

@@ -240,7 +240,7 @@ static void case_windup(void)
 
 static em_view_t good(void)
 {
-    const em_view_t v = { { 0x0B, -34000, 1000 }, 750, 4500, false, true };
+    const em_view_t v = { { 0x0B, -34000, 1000 }, 750, 4500, false, true, false };
     return v;
 }
 
@@ -369,7 +369,9 @@ int main(void)
         { "two_hours", case_two_hours },   { "overspeed", case_overspeed },
         { "band", case_band },             { "follow", case_follow },
         { "lost", case_lost },             { "intercept", case_intercept },
-        { "road", case_road },
+        { "road", case_road },             { "busy", case_busy },
+        { "bus", case_bus },               { "page", case_page },
+        { "names", case_names },
     };
 
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++)

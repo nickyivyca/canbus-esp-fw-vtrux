@@ -74,6 +74,8 @@
  *   gi_inhibit.[ch]     layer 4, the inhibit module
  *   gen_inhibit_core.c  the public functions below, which call the layers in
  *                       order, the diag pages, the config and the names
+ *   gi_engmon.[ch]      the engine monitor module, a second user of layer 2, only
+ *                       in the WiCAN Pro images that have it (GI_ENGINE_MONITOR)
  *
  * Layer 1, the transmit scheduler, is gi_sched.[ch]. This header includes all
  * of the core's others, so a caller needs only this one.
@@ -85,6 +87,9 @@
 #include "gi_signals.h"
 #include "gi_intercept.h"
 #include "gi_inhibit.h"
+#if GI_ENGINE_MONITOR
+#include "gi_engmon.h"
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -236,6 +241,9 @@ typedef struct
 
     gi_signals_t sig;           /* layer 3 */
     gi_inhibit_t inh;           /* layer 4 */
+#if GI_ENGINE_MONITOR
+    em_t         em;            /* the engine monitor module, beside it */
+#endif
 
     /*
      * --- the boot's flash writes (spec 7 condition 10, 5.1 item 3; user
@@ -285,6 +293,51 @@ typedef struct
     /* Layer 2. LAST ON PURPOSE: its last member is the error ring err_at[]. */
     gi_intercept_t ic;
 } gi_state_t;
+
+/*
+ * THE QUESTIONS THAT THE ENGINE MONITOR MODULE ALSO ANSWERS. Without the
+ * module each is the plain test of the inhibit's state that stood at its call
+ * sites before, so those images' code is as it was.
+ *
+ * gi_module_armed()  the module is in one of its two modes;
+ * gi_bus_wanted()    spec 8.1: something needs the bus. It is released only when
+ *                    the inhibit and the module are both off (M8.4);
+ * gi_answering()     our answers to 0x051 are going out, or would be: when this
+ *                    ends, the pending answer is withdrawn (5.2 item 5).
+ */
+static inline bool gi_module_armed(const gi_state_t *st)
+{
+#if GI_ENGINE_MONITOR
+    return st->em.mode != EM_OFF;
+#else
+    (void)st;
+    return false;
+#endif
+}
+
+static inline bool gi_bus_wanted(const gi_state_t *st)
+{
+    return st->mode != GI_OFF || gi_module_armed(st);
+}
+
+/* The device lost the bus: the module goes to Off. Nothing without the module. */
+static inline void gi_module_bus_lost(gi_state_t *st)
+{
+#if GI_ENGINE_MONITOR
+    em_bus_lost(&st->em);
+#else
+    (void)st;
+#endif
+}
+
+static inline bool gi_answering(const gi_state_t *st)
+{
+#if GI_ENGINE_MONITOR
+    return st->inh.inhibit_live || st->em.run.on;
+#else
+    return st->inh.inhibit_live;
+#endif
+}
 
 /* ------------------------------------------------------------------- API -- */
 
@@ -445,6 +498,17 @@ int gi_set_force_inhibit(gi_state_t *st, bool on);
  * with B5 at 90 or more does that, as it would on any frame. RAM only.
  */
 int gi_set_hold(gi_state_t *st, bool on);
+
+#if GI_ENGINE_MONITOR
+/*
+ * Arm the engine monitor module (engine monitor spec M8.1). `new_bus`: the
+ * driver was installed for it, so the link's counts start from zero, as at an
+ * arm of the inhibit. What the inhibit remembers is left alone. A refusal
+ * changes nothing. em_disarm() and em_bus_lost() need nothing of the core's.
+ */
+em_arm_t gi_engmon_arm(gi_state_t *st, em_mode_t mode, bool new_bus,
+                       int64_t now);
+#endif
 
 #ifdef __cplusplus
 }

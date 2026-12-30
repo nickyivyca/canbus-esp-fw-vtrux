@@ -20,7 +20,7 @@ MAIN = os.path.normpath(os.path.join(HERE, "..", "..", "firmware", "main"))
 sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..", "tools", "bench")))
 import gi_paths  # noqa: E402
 
-C, H = "gi_engmon.c", "gi_engmon.h"
+C, H, P = "gi_engmon.c", "gi_engmon.h", "gi_engmon_page.c"
 JOBS = 8
 # No warnings: a mutant may leave a parameter unused
 CFLAGS = "-std=c11 -O1 -w"
@@ -121,6 +121,24 @@ MUTATIONS = [
     ("a lost signal trips with no run on", C, "m->run.on && gone != EM_TRIP_NONE", "gone != EM_TRIP_NONE", "lost"),
     ("a short 0x054 counts", C, "        if (dlc >= 2)\n        {\n            s->engine_rpm", "        if (dlc >= 1)\n        {\n            s->engine_rpm", "lost"),
     ("the intercept's trip with no run on", C, "    if (m->run.on)\n    {\n        trip(m, EM_TRIP_INTERCEPT);", "    if (1)\n    {\n        trip(m, EM_TRIP_INTERCEPT);", "intercept"),
+    # The inhibit's hold on the intercept, and the bus
+    ("a run starts while the inhibit has the intercept", C, "        return EM_WAIT_BUSY;", "        ;", "busy"),
+    ("an arm forgets that it is busy", C, "    m->busy = busy;\n    m->mode = mode;", "    m->mode = mode;", "busy"),
+    ("a run goes on beside the inhibit", C, "    if (busy && m->run.on)", "    if (0)", "busy"),
+    ("a dry run is taken for one that sends", C, "m->run.on && m->mode == EM_UNTIL_PASSED", "m->run.on", "busy"),
+    ("a lost bus leaves it armed", C, "        go_off(m, EM_OFF_BUS);", "        ;", "bus"),
+    ("a lost bus changes an old reason", C, "void em_bus_lost(em_t *m)\n{\n    if (m->mode != EM_OFF)", "void em_bus_lost(em_t *m)\n{\n    if (1)", "bus"),
+    # The page
+    ("a wait beside a trip", P, "m->trip == EM_TRIP_NONE && !m->run.on", "!m->run.on", "page"),
+    ("old monitors read as live", P, "now - s->monitors_seen.at <= EM_FRESH_US", "1", "page"),
+    ("a frozen status reads as live", P, "!s->status_frozen && ", "", "page"),
+    ("no 0x63C reads as 0", P, "!s->monitors_seen.have ? \"null\"", "0 ? \"null\"", "page"),
+    ("one complete reads as two", P, "(s->bit_b5 && s->bit_b7) ? \"2\"", "(s->bit_b5 || s->bit_b7) ? \"2\"", "page"),
+    ("a small negative torque loses its sign", P, "((mnm) < 0 ? \"-\" : \"\")", "((mnm) <= -1000 ? \"-\" : \"\")", "page"),
+    ("the time in us", P, "m->running_us / 1000", "m->running_us", "page"),
+    ("an off_reason while armed", P, "m->mode == EM_OFF ? off_name(m->off_why) : \"\"", "off_name(m->off_why)", "page"),
+    ("the intercept's name beside another trip", P, "m->trip == EM_TRIP_INTERCEPT ? ic_trip : \"\"", "ic_trip", "page"),
+    ("two names swapped", P, "return \"lost_471\"", "return \"lost_5a2\"", "names"),
 ]
 
 
@@ -134,11 +152,11 @@ def build_and_run(folder):
 
 
 def copy(to):
-    """This folder and the module's two files, laid out as in the repo"""
+    """This folder and the module's three files, laid out as in the repo"""
     folder, main = os.path.join(to, "test", "engine_monitor"), os.path.join(to, "firmware", "main")
     shutil.copytree(HERE, folder, ignore=shutil.ignore_patterns("engmon_test", "__pycache__"))
     os.makedirs(main)
-    for f in (C, H):
+    for f in (C, H, P):
         shutil.copy(os.path.join(MAIN, f), main)
     return folder, main
 

@@ -511,6 +511,9 @@ void gi_ic_take(gi_intercept_t *ic, const gi_config_t *cfg, uint8_t dlc,
     }
     ic->have_prev_051 = true;
     ic->prev_051 = now;
+#if GI_ENGINE_MONITOR
+    ic->answered = false;
+#endif
 
     if (dlc >= 6)
     {
@@ -647,11 +650,56 @@ gi_abort_t gi_ic_answer(gi_intercept_t *ic, gi_mode_t mode,
         return GI_ABORT_NONE;
     }
 
+#if GI_ENGINE_MONITOR
+    /* Spec 1 goal 2's backstop: the module has answered this one. */
+    if (ic->answered)
+    {
+        ic->emit_refused++;
+        return GI_ABORT_NONE;
+    }
+    ic->answered    = true;
+    ic->module_sent = false;
+#endif
     gi_frame_t f;
     build_inhibit(data, now, &f);
     gi_ic_emit(ic, mode, out, &f);
     return GI_ABORT_NONE;
 }
+
+#if GI_ENGINE_MONITOR
+/*
+ * THE ONLY WAY A TORQUE OTHER THAN ZERO GETS OUT, and only in an image with the
+ * engine monitor module (spec 1 goal 2). The frame is an answer like the
+ * inhibit's, of the same kind, so the scheduler, the deadline and trip 7 treat
+ * it the same.
+ *
+ * GI_INHIBIT goes to gi_ic_emit() as the mode: its choke point asks whether a
+ * real 0x051 may go out, and the module says yes for itself, by its own mode.
+ * A dry run of the module never calls this (em_frame() returns false).
+ */
+bool gi_ic_answer_module(gi_intercept_t *ic, const uint8_t answer[6],
+                         int64_t now, gi_emit_t *out)
+{
+    if (ic->answered)
+    {
+        ic->emit_refused++;
+        return false;
+    }
+    ic->answered    = true;
+    ic->module_sent = true;
+
+    gi_frame_t f;
+    memset(&f, 0, sizeof(f));
+    f.id   = GI_VCM_ID;
+    f.dlc  = 6;
+    f.kind = GI_TX_INHIBIT;
+    memcpy(f.data, answer, 6);
+    f.have_t_rx = true;
+    f.t_rx      = now;
+    gi_ic_emit(ic, GI_INHIBIT, out, &f);
+    return true;
+}
+#endif
 
 /* Spec 11's `decide`: from the 0x051's receipt to the end of the decision. */
 void gi_ic_decided(gi_intercept_t *ic, int64_t t_rx, int64_t t_end)

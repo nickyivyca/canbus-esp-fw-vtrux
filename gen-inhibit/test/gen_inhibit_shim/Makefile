@@ -99,7 +99,7 @@ S3 := $(SHAREDDIR)/twai_port/twai_port_ll_esp32s3.c
 # come from a pinned read-only checkout, which does not change under a build.
 HDRS := shim_harness.h $(wildcard $(COREDIR)/*.h)
 
-all: shim_test shim_test_autoarm shim_test_forceinh shim_test_pro
+all: shim_test shim_test_autoarm shim_test_forceinh shim_test_pro shim_test_engmon
 
 # THE LONG-ARM STIMULUS. Cases 33 and 53 replay a real 300 s capture, and the
 # file they replay is generated, not in git. build_longarm.py builds it from the
@@ -136,15 +136,22 @@ shim_test_autoarm: $(SRC) $(C3) $(HDRS)
 shim_test_forceinh: $(SRC) $(C3) $(HDRS)
 	$(CC) $(CFLAGS) -Wno-unused-function -DSHIM_FORCEINH_BUILD=1 -DGI_FORCE_INHIBIT=1 -o $@ $(SRC) $(C3) $(LDFLAGS)
 
+# WITH THE ENGINE MONITOR MODULE (engine-monitor/SPEC.md), as the pro_engmon
+# variant builds it: the WiCAN Pro's two cores and GI_ENGINE_MONITOR=1. It runs
+# only engmon_cases.h.
+EM := $(COREDIR)/gi_engmon.c $(COREDIR)/gi_engmon_page.c
+shim_test_engmon: $(SRC) $(EM) $(S3) $(HDRS) engmon_cases.h
+	$(CC) $(CFLAGS) -Wno-unused-function -DSHIM_TWO_CORES=1 -DSHIM_ENGMON_BUILD=1 -DGI_ENGINE_MONITOR=1 -o $@ $(SRC) $(EM) $(S3) $(LDFLAGS)
+
 # The sanitiser build is where a mock-HAL suite earns its keep: it drives the
 # shim's pointer and lifetime handling, which the core-only harness never does.
 asan: CFLAGS += -fsanitize=address,undefined -fno-omit-frame-pointer
-asan: clean shim_test
+asan: clean shim_test shim_test_engmon
 
-run: shim_test shim_test_autoarm shim_test_forceinh shim_test_pro
-	./shim_test && ./shim_test_autoarm && ./shim_test_forceinh && ./shim_test_pro
+run: shim_test shim_test_autoarm shim_test_forceinh shim_test_pro shim_test_engmon
+	./shim_test && ./shim_test_autoarm && ./shim_test_forceinh && ./shim_test_pro && ./shim_test_engmon
 
 clean:
-	rm -f shim_test shim_test_autoarm shim_test_forceinh shim_test_pro
+	rm -f shim_test shim_test_autoarm shim_test_forceinh shim_test_pro shim_test_engmon
 
 .PHONY: all longarm asan run clean
