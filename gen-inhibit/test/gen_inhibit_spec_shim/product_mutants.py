@@ -331,7 +331,7 @@ ARM_TESTER_MUT = {
         "(int)twai_port_last_step(), esp_err_to_name(up));\n                return ESP_OK;\n")]),
     # the owner is the core's mode alone
     "X62_owner_is_the_mode": (_GI, [(
-        "    return s_core.mode != GI_OFF || s_wstate != GI_WORKER_IDLE || s_we_enabled_bus;\n",
+        "    return gi_bus_wanted(&s_core) || s_wstate != GI_WORKER_IDLE || s_we_enabled_bus;\n",
         "    return s_core.mode != GI_OFF;\n")]),
     # the bus is given up before the driver is taken down
     "X63_given_up_before_teardown": (_GI, [(
@@ -355,8 +355,8 @@ ARM_TESTER_MUT = {
         ("        f->acceptance_code = 0;\n        f->acceptance_mask = 0xFFFFFFFF;\n", "")]),
     # 8.1 row 6 (2026-12-30, user, Q191): the bus released before the reply to OFF
     "X68_released_before_the_reply": (_GI, [(
-        "        s_release_bus = true;\n    }\n    /*\n     * No wake here any more",
-        "        worker_teardown();\n        s_we_enabled_bus = false;\n    }\n    /*\n     * No wake here any more")]),
+        "        s_release_bus = true;\n    }\n    return ESP_OK;\n}\n",
+        "        worker_teardown();\n        s_we_enabled_bus = false;\n    }\n    return ESP_OK;\n}\n")]),
     # ... and not in the same pass: the worker sleeps first
     "X69_released_a_pass_later": (_GI, [(
         "            if (s_release_bus)\n            {\n                s_release_bus = false;\n",
@@ -388,7 +388,11 @@ ENGMON_TESTER_MUT = {
     "X84_arms_in_observe": (_GI, [("    if (s_core.mode == GI_OBSERVE)\n    {\n        return GEN_INHIBIT_ERR_EM_OBSERVE;", "    if (0)\n    {\n        return GEN_INHIBIT_ERR_EM_OBSERVE;")]),
     "X85_observe_while_armed": (_GI, [("    if (mode == GEN_INHIBIT_OBSERVE && gi_module_armed(&s_core))\n", "    if (0)\n")]),
     "X86_bus_released_while_armed": (_CORE_H, [("    return st->mode != GI_OFF || gi_module_armed(st);\n", "    return st->mode != GI_OFF;\n")]),
-    "X87_bus_kept_after_disarm": (_GI, [("        s_release_bus = true;                           /* the OFF branch, next */\n", "        (void)0;\n")]),
+    # both places that ask for the release: the arm's own apply_mode(OFF) leaves one pending, so each one
+    # alone still releases the bus
+    "X87_bus_kept_after_disarm": (_GI, [
+        ("        s_release_bus = true;                           /* the OFF branch, next */\n", "        (void)0;\n"),
+        ("        s_release_bus = true;\n    }\n    return ESP_OK;\n}\n", "        (void)0;\n    }\n    return ESP_OK;\n}\n")]),
     "X88_bus_comes_up_listen_only": (_GI, [(
         "    gi_fixed_bus_settings(false);       /* spec 3.2 */\n    s_we_enabled_bus = true;            /* before the call: see apply_mode() */\n    const esp_err_t up = can_port_stock_enable();",
         "    gi_fixed_bus_settings(true);\n    s_we_enabled_bus = true;\n    const esp_err_t up = can_port_stock_enable();")]),
