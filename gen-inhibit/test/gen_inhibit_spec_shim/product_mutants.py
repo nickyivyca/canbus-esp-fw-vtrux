@@ -13,6 +13,7 @@ mutants of the shipped code, each run through the tester's probe cases.
     python3.13 -B product_mutants.py --hold [--only X31] [--keep]      (2026-12-16, hold_test.c)
     python3.13 -B product_mutants.py --firsttrip [--only X35] [--keep] (2026-12-28, first_trip_test.c)
     python3.13 -B product_mutants.py --page [--only X40] [--keep]      (2026-12-29, page_test.c)
+    python3.13 -B product_mutants.py --arm [--only X59] [--keep]       (2026-12-29, arm_test.c, both builds)
 SPEC_BOARD in the environment names the board's configuration (build.sh; wican_v3 without it).
 
 --fixbatch (2026-12-09): the can-fail of fixbatch_test.c (the gate review fix batch's
@@ -311,6 +312,47 @@ PAGE_TESTER_MUT = {
     "X56_longest_is_last": (_GI, [("state_copy_times(s_page_copy, &last_us, &longest_us);",
                                    "state_copy_times(s_page_copy, &last_us, NULL);\n        longest_us = last_us;")]),
 }
+# --arm (2026-12-29, spec 3, 3.2, 8.1 rows 1, 2 and 5): the can-fail of arm_test.c, the tester's,
+# against the implementor's 254bdd63. X59 is the order of the code before it.
+_ARM_FAIL = "                s_we_enabled_bus = false;\n                ESP_LOGE(TAG, \"cannot arm: port 0"
+ARM_TESTER_MUT = {
+    # the bus is ours only after the bring-up
+    "X59_owned_after_bring_up": (_GI, [
+        ("            s_we_enabled_bus = true;\n            const esp_err_t up = ", "            const esp_err_t up = "),
+        ("                return ESP_ERR_INVALID_STATE;\n            }\n        }\n        /*\n         * Belt and braces",
+         "                return ESP_ERR_INVALID_STATE;\n            }\n            s_we_enabled_bus = true;\n        }\n"
+         "        /*\n         * Belt and braces")]),
+    # ... and stays ours after one that failed
+    "X60_owned_after_failure": (_GI, [(_ARM_FAIL, _ARM_FAIL.split("\n", 1)[1])]),
+    # a failed bring-up is answered with OK
+    "X61_failure_replied_ok": (_GI, [(
+        "(int)twai_port_last_step(), esp_err_to_name(up));\n                return ESP_ERR_INVALID_STATE;\n",
+        "(int)twai_port_last_step(), esp_err_to_name(up));\n                return ESP_OK;\n")]),
+    # the owner is the core's mode alone
+    "X62_owner_is_the_mode": (_GI, [(
+        "    return s_core.mode != GI_OFF || s_wstate != GI_WORKER_IDLE || s_we_enabled_bus;\n",
+        "    return s_core.mode != GI_OFF;\n")]),
+    # the bus is given up before the driver is taken down
+    "X63_given_up_before_teardown": (_GI, [(
+        "                worker_teardown();      /* spec 8.1 rows 6 and 7 */\n                s_we_enabled_bus = false;",
+        "                s_we_enabled_bus = false;\n                worker_teardown();")]),
+    # an arm refused after a bring-up that succeeded keeps the bus (8.1 row 1's check)
+    "X64_refused_arm_keeps_bus": (_GI, [(
+        "    if (s_wstate == GI_WORKER_IDLE && s_we_enabled_bus)\n", "    if (0)\n"), (
+        "    const esp_err_t r = apply_mode(mode, offset_us);   /* rows 1, 2, 5, 6 */\n",
+        "    const esp_err_t r = apply_mode(mode, offset_us);\n    if (mode == GEN_INHIBIT_OFF) s_release_bus = true;\n")]),
+    # the controller is not checked after the install
+    "X65_running_not_checked": (_GI, [("        if (!controller_running())\n", "        if (0)\n")]),
+    # a refused send is not counted (3.2)
+    "X66_refusal_not_counted": (_GI, [("    s_refused_can_send++;\n", "")]),
+    # 5.1 item 2: a narrowed filter survives the arm. Both places that force accept-all are taken
+    # out: each one alone still forces it.
+    "X67_filter_survives": (_GI, [
+        ("            can_set_filter(0);\n            can_set_mask(0xFFFFFFFF);\n", ""),
+        ("        if (can_filter_narrowed())\n        {\n            ESP_LOGE(TAG, \"cannot arm: acceptance filter",
+         "        if (0)\n        {\n            ESP_LOGE(TAG, \"cannot arm: acceptance filter"),
+        ("        f->acceptance_code = 0;\n        f->acceptance_mask = 0xFFFFFFFF;\n", "")]),
+}
 BOOTSHA_TESTER_MUT = {
     # a failed read is not seen: the page carries the hash of whatever the buffer held (bs_read)
     "X15_boot_sha_read_err_ignored": ("firmware/main/gen_inhibit.c", [(
@@ -445,7 +487,10 @@ def main(argv):
         only = set(argv[argv.index("--only") + 1].split(","))
     fixbatch = "--fixbatch" in argv
     left = []
-    if "--page" in argv:
+    if "--arm" in argv:
+        muts, skipped = dict(ARM_TESTER_MUT), []
+        test, builds = "arm_test.c", [host_env.ARM_BUILD_ARGS, host_env.ARM_BUILD_ARGS + " " + AUTOARM_ARGS]
+    elif "--page" in argv:
         muts, skipped = dict(PAGE_TESTER_MUT), []
         test, builds = "page_test.c", [host_env.PAGE_BUILD_ARGS]
     elif "--firsttrip" in argv:
