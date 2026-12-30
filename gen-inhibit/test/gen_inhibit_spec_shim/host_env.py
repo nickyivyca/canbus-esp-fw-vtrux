@@ -50,7 +50,7 @@ PAGE_BUILD_ARGS = "-Wl,--wrap=state_copy_create"
 # build of the same file adds AUTOARM_ARGS. One string, so run_spec_shim.py and
 # product_mutants.py build it the same way.
 ARM_BUILD_ARGS = ("-Wl,--wrap=can_port_up,--wrap=can_port_down,--wrap=twai_start,--wrap=xTimerCreate,"
-                  "--wrap=xTimerStart,--wrap=xTimerReset")
+                  "--wrap=xTimerStart,--wrap=xTimerReset,--wrap=ulTaskNotifyTake")
 
 
 def _gi_paths():

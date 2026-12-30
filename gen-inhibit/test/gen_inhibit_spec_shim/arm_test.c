@@ -30,7 +30,9 @@
  *   ar_observe, ar_respond, ar_inhibit, ar_passive
  *                  the first arm since boot, OFF, and an arm again. Before each arm the stock
  *                  filter is set to one ID only. At OFF the bus is owned until the driver goes,
- *                  and not after it. Not judged: that the reply to OFF comes before the release.
+ *                  and not after it. The reply to OFF comes first and the release after it, in
+ *                  the same worker pass: before the worker receives or sleeps again (spec 3 and 8.1 row 6;
+ *                  2026-12-30, user, Q191).
  *   ar_change      PASSIVE to OBSERVE to INHIBIT: two reinstalls. Owned at each look, those at
  *                  the teardown too.
  *   ar_fail_install, ar_fail_start, ar_fail_alerts
@@ -104,6 +106,8 @@ static void look(point_t at)
 }
 
 static bool                    g_to_off;       /* the driver goes for good: OFF, or a refused arm */
+static int64_t                 g_down_at = -1; /* the first release since g_to_off: its time, and the receives before it */
+static int                     g_down_rx, g_down_sleeps, g_sleeps;    /* a sleep ends a worker pass in OFF */
 static bool                    g_not_running;  /* the next bring-up ends with the controller bus-off */
 static bool                    g_up_ok;        /* can_port_up() succeeded; the timer comes next */
 static TimerCallbackFunction_t g_timer_cb;
@@ -120,10 +124,18 @@ esp_err_t __wrap_can_port_up(int port)
     return r;
 }
 
+uint32_t __real_ulTaskNotifyTake(BaseType_t clear, TickType_t ticks);
+uint32_t __wrap_ulTaskNotifyTake(BaseType_t clear, TickType_t ticks)
+{
+    g_sleeps++;
+    return __real_ulTaskNotifyTake(clear, ticks);
+}
+
 esp_err_t __real_can_port_down(int port);
 esp_err_t __wrap_can_port_down(int port)
 {
     look(DOWN_ENTER);
+    if (g_to_off && g_down_at < 0) { g_down_at = ft_now(); g_down_rx = sl_rx_count(); g_down_sleeps = g_sleeps; }
     const esp_err_t r = __real_can_port_down(port);
     if (!g_to_off) look(DOWN_RETURN);          /* at a disarm the driver is gone: either */
     return r;
@@ -306,16 +318,30 @@ static void arm_watched(const char *cs, const char *what, gen_inhibit_mode_t mod
 
 #ifndef GEN_INHIBIT_AUTOARM_MODE
 
-/* OFF: owned until the driver goes, then not owned. The release can come a worker pass after
- * the reply; the case gives it 10 ms. */
+/* OFF: owned until the driver goes, then not owned. The setter replies first, and the worker
+ * releases the bus just after, in the same pass (about 1 ms later, 8.1 row 6). */
+#define RELEASE_US 2000   /* 8.1 row 6: about 1 ms, the wait for a frame on the wire; and a tick of tolerance */
 static void disarm(const char *cs)
 {
+    char d[256];
     watch();
     g_to_off = true;
+    g_down_at = -1;
+    const int sleeps0 = g_sleeps;       /* armed, the worker receives and does not sleep: a sleep ends the pass of OFF */
     const esp_err_t r = gen_inhibit_set_mode(GEN_INHIBIT_OFF, 500);
+    const int64_t t_reply = ft_now();
+    const int rx_reply = sl_rx_count();
+    const bool up = twai_fake_installed(), ours = gen_inhibit_owns_bus();
+    const long pm = page_num("mode");
+    snprintf(d, sizeof d, "at the reply 0x%x: page mode %ld, driver installed %d, owns_bus %d, released %d (want ESP_OK, 0, 1, 1, 0)",
+             (unsigned)r, pm, up, ours, g_down_at >= 0);
+    judge(cs, "off_reply_first", r == ESP_OK && pm == 0 && up && ours && g_down_at < 0, d);
     for (int i = 0; i < 1000 && can_is_enabled(); i++) ft_run(10);
     ft_run(1000);
     g_to_off = false;
+    snprintf(d, sizeof d, "released %lld us after the reply (want at most %d), with %d receives between them and %d sleeps of the worker since the request (want 0, 0)",
+             (long long)(g_down_at < 0 ? -1 : g_down_at - t_reply), RELEASE_US, g_down_rx - rx_reply, g_down_sleeps - sleeps0);
+    judge(cs, "off_same_pass", g_down_at >= 0 && g_down_at - t_reply <= RELEASE_US && g_down_rx == rx_reply && g_down_sleeps == sleeps0, d);
     judge_looks(cs, "off_owned", 1u << DOWN_ENTER);
     judge_not_owned(cs, "off", true, r);
 }
