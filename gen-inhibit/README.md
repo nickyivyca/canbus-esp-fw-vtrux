@@ -202,9 +202,10 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   `variant_codehash_check.py`, with `test_variant_codehash_check.py`
   (reviewer, 2026-11-28).
 - `gen-inhibit/tools/engine_sim/`: the shared models of the VCM, the inverter and
-  the engine in real time, on two virtual segments with a bridge between them:
-  the user's old smog script now, the engine monitor's controller later (user,
-  2026-12-28, Q141).
+  the engine in real time, on two virtual segments with a bridge between them,
+  the user's old smog script (user, 2026-12-28, Q141); and on virtual time, with
+  the engine monitor module's real code (`gen-inhibit/engine-monitor/SPEC.md`
+  M9.1, M9.2).
 - `gen-inhibit/tools/x2_jammer/`: the X2 error-frame jammer, test equipment
   and never product code (since 2026-10-08; moved in by `ad0cab3`).
 - The host suite `gen-inhibit/test/gen_inhibit_host/` (runner, scenarios,
