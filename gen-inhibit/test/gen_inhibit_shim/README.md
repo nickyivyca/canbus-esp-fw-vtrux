@@ -379,10 +379,10 @@ pinned `shared-<tag>/` checkouts beside `BASE`'s worktree.
 Until 2026-12-18 `BASE` defaulted to `~/gi_review`, in
 the home folder (AGENTS.md "Files and folders", user, 2026-12-17).
 
-Every mutation must come back `rc=1` except the expected survivors, N3, K21,
-V08, V09 and L2, each with its reason at its entry in `mutate.py` (N3's measured
-on the 1b code, 2026-11-01). M7 survived until 2026-11-01 and is caught by
-case 61 since. A mutation whose anchor does not
+Every mutation must come back `rc=1` except the expected survivors, K21, V08,
+V09 and L2, each with its reason at its entry in `mutate.py`. M7 survived until
+2026-11-01 and is caught by case 61 since. N3 survived until 2026-12-29 and is
+caught by case 115 since. A mutation whose anchor does not
 match is listed and the run exits 3.
 
 **Retired at port step 1b** (2026-11-01; `mutate.py`'s RETIRED note has the
@@ -1097,6 +1097,13 @@ run on another core.
   install from any other task is refused with `TWAI_PORT_ERR_WRONG_CORE`.
 * **Case 114**: the error interrupt's code enters trip 6's critical section. It
   does not show what that excludes: no interrupt runs here.
+* **Case 115** looks at the moment when a bring-up lets the stock tasks through,
+  with a hook on the stock layer's timer (`ft_set_timer_hook()`). The bus is
+  owned there at a first arm, at a re-arm that reinstalls, and at an arm after a
+  disarm. On the device the tasks wake 10 ms after that moment. After a failed
+  install or start the bus is not owned, and the worker releases nothing.
+* Mutants P12 and P13: the bus is ours only after the bring-up; it stays ours
+  after a failed one.
 * Mutants P01 to P11 (`mutate.py`): the worker never serves the page, or only
   while armed; no wake; a wait of 2 s; the last copy's `uptime_ms` on an
   unanswered page; that page saying it was answered; the stock receive not refused; ownership that

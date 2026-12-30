@@ -95,11 +95,25 @@ int gpio_get_level(gpio_num_t pin)
 /*
  * FreeRTOS software timers. can.c creates one to re-enable the bus after a
  * delay; nothing in E1 depends on it firing, and a timer that never fires is
- * the honest model rather than one that fires at an invented moment.
+ * the honest model rather than one that fires at an invented moment. On the
+ * device its callback lets the stock tasks into the bus, 10 ms after the start.
+ * The hook runs at the start itself, so a case sees what the earliest wake
+ * would.
  */
 #include "freertos/timers.h"
+#include "shim_harness.h"
 
 static int g_timer_active;
+static void (*g_timer_hook)(void);
+
+void ft_set_timer_hook(void (*fn)(void)) { g_timer_hook = fn; }
+
+static int timer_started(void)
+{
+    g_timer_active = 1;
+    if (g_timer_hook) g_timer_hook();
+    return 1;
+}
 
 TimerHandle_t xTimerCreate(const char *name, TickType_t period, int reload,
                            void *id, TimerCallbackFunction_t cb)
@@ -110,7 +124,7 @@ TimerHandle_t xTimerCreate(const char *name, TickType_t period, int reload,
 
 int xTimerStart(TimerHandle_t t, TickType_t wait)
 {
-    (void)t; (void)wait; g_timer_active = 1; return 1;
+    (void)t; (void)wait; return timer_started();
 }
 
 int xTimerStop(TimerHandle_t t, TickType_t wait)
@@ -120,7 +134,7 @@ int xTimerStop(TimerHandle_t t, TickType_t wait)
 
 int xTimerReset(TimerHandle_t t, TickType_t wait)
 {
-    (void)t; (void)wait; g_timer_active = 1; return 1;
+    (void)t; (void)wait; return timer_started();
 }
 
 int xTimerIsTimerActive(TimerHandle_t t) { (void)t; return g_timer_active; }

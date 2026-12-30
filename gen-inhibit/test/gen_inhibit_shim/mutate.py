@@ -34,13 +34,13 @@ exact defect it was written to catch.
       twai_reconfigure_alerts() failure; since port step 1b the alerts are one
       step of can_port_stock_enable(), whose failure at any step (the pins,
       the install, the start or the alerts) refuses the arm (spec 3.3, user
-      2026-10-31), so this ignores that refusal. SURVIVES ON 1b, as an
-      equivalent mutant: a failed bring-up leaves port 0 uninstalled, and
-      apply_mode()'s next two guards, !can_is_enabled() and
+      2026-10-31), so this ignores that refusal. It survived from 1b to
+      2026-12-29 as an equivalent mutant: a failed bring-up leaves port 0
+      uninstalled, and apply_mode()'s next two guards, !can_is_enabled() and
       !controller_running(), refuse the arm with the same
-      ESP_ERR_INVALID_STATE; only the log line differs. Before 1b the alerts
-      were enabled on a bus already up, so this was their only guard. Kept as
-      a tripwire on those inner guards, as V08 and V09 are. A
+      ESP_ERR_INVALID_STATE. Since 2026-12-29 this path also clears
+      s_we_enabled_bus, which is now set before the bring-up, and case 115
+      CATCHES it: the worker releases a bus that never came up. A
       twai_reconfigure_alerts() failure that did not fail the install would be
       twai_port's defect, for its unit mutants
   N4  OBSERVE not forced listen-only
@@ -94,6 +94,8 @@ exact defect it was written to catch.
   P01-P11 the worker's copy for the page, and two cores (user, 2026-12-29,
       Q165): see their entries. Cases 109 to 114 kill them, in shim_test or
       in shim_test_pro, the two-core build, which score() runs too
+  P12-P13 the bus is ours from before the bring-up (gen-inhibit reviewer,
+      2026-12-29): see their entries. Case 115 kills them
   K06 an explicit re-arm no longer clears the section 7 abort latch
   K08 the key-on clear no longer resets rpm_ever -- the BUG 2 class
   K17 the SoC threshold becomes <=, moving the 21.00 % boundary by one count
@@ -123,10 +125,10 @@ N6. That is the pattern worth noticing -- each round of "all mutations caught"
 has been followed by a round that found more, so a green mutation run means
 "nothing in THIS set survives", never "the suite is adequate".
 
-N3, K21, V08, V09 and L2 are EXPECTED to survive, each for the reason at its
-entry (N3's measured on the 1b code, 2026-11-01). Every other mutation must
-come back rc=1, M7 included since case 61 (2026-11-01), and a survivor that is
-not one of those five is a finding.
+K21, V08, V09 and L2 are EXPECTED to survive, each for the reason at its
+entry. Every other mutation must come back rc=1, M7 included since case 61
+(2026-11-01) and N3 since case 115 (2026-12-29), and a survivor that is not
+one of those four is a finding.
 
 RETIRED (gen-inhibit implementor, port step 1b, 2026-11-01; reviewer
 2026-10-31: CAN-side mutants of can_port and twai_port belong in those
@@ -761,6 +763,15 @@ MUT = {
  "P11_error_interrupt_without_the_lock": ("firmware/main/gen_inhibit.c", [
   ("    taskENTER_CRITICAL_ISR(&s_errev_lock);\n", ""),
   ("    taskEXIT_CRITICAL_ISR(&s_errev_lock);\n", "")]),
+ # The bus is ours from before the bring-up (gen-inhibit reviewer, 2026-12-29),
+ # case 115: P12 only from after it, as before; P13 still after a failed one.
+ "P12_ours_only_after_the_bringup": ("firmware/main/gen_inhibit.c", [
+  ("            s_we_enabled_bus = true;\n            const esp_err_t up = can_port_stock_enable();\n",
+   "            const esp_err_t up = can_port_stock_enable();\n"
+   "            if (up == ESP_OK) s_we_enabled_bus = true;\n")]),
+ "P13_ours_after_a_failed_bringup": ("firmware/main/gen_inhibit.c", [(
+  "                s_we_enabled_bus = false;\n                ESP_LOGE(",
+  "                ESP_LOGE(")]),
 }
 
 
@@ -788,7 +799,7 @@ if sys.argv[1:]:
 # relative to the worktree root, which a copy in scratch/ does not have. Until
 # 2026-11-23 the host build failed in every copy, rc 2, so every mutant the
 # shim suite missed was reported CAUGHT -- N3, K21, V08 and V09, the expected
-# survivors, among them (the full run on 30cc9236). So WICANDIR is found once
+# survivors of that time, among them (the full run on 30cc9236). So WICANDIR is found once
 # from BASE and handed to every make, and the pinned shared/diag goes into each
 # copy's shared/diag, the folder diag_host.py takes first (as gi_host_run.sh
 # does in its copy).
