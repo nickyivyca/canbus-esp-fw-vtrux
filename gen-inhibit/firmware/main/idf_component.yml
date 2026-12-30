@@ -41,10 +41,13 @@ dependencies:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/can_port
     version: "2026.12.29.4"
+  # TRIAL BRANCH, NEVER MERGED: twai_port alone is at a commit of
+  # shared/twai_port/standby-off-before-start, not at the tag, for the bench
+  # comparison of the two bring-up orders.
   vtrux/twai_port:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/twai_port
-    version: "2026.12.29.4"
+    version: "6dc9386820f753b78726ff0d16f371023a5d050d"
   # Every software restart takes port 0 off the bus first (spec 3, port step
   # 1c): the guard sets its own link-time wrap, so depending on it is enough.
   vtrux/restart_guard:
