@@ -8941,6 +8941,66 @@ static void case_owned_until_the_driver_is_down(void)
     case_end();
 }
 
+static int g_wakes, g_unowned_wakes;    /* case 115 */
+static void stock_wake_hook(void)
+{
+    g_wakes++;
+    if (!gen_inhibit_owns_bus()) { g_unowned_wakes++; }
+}
+
+/* One mode change that must bring the driver up; `what` names it. */
+static void owned_at_the_wake(gen_inhibit_mode_t mode, const char *what)
+{
+    const int installs = ft_install_count();
+    g_wakes = g_unowned_wakes = 0;
+    CHECK(gen_inhibit_set_mode(mode, 500) == ESP_OK,
+          "PRECONDITION: %s was refused", what);
+    CHECK(ft_install_count() == installs + 1 && g_wakes > 0,
+          "PRECONDITION: %s made %d installs and %d wakes of the stock tasks",
+          what, ft_install_count() - installs, g_wakes);
+    CHECK(g_unowned_wakes == 0,
+          "%s: %d of %d times the stock tasks were let through, the bus was not "
+          "owned", what, g_unowned_wakes, g_wakes);
+}
+
+static void case_owned_when_the_stock_tasks_wake(void)
+{
+    case_begin("case 115: at an arm the bus is owned before the stock tasks are let "
+               "through (spec 3, 5.1 item 2, 8.1 rows 1, 2 and 5)");
+    setup();
+    ft_set_timer_hook(stock_wake_hook);
+    CHECK(!gen_inhibit_owns_bus(), "PRECONDITION: owned at boot");
+    owned_at_the_wake(GEN_INHIBIT_PASSIVE, "the first arm");
+    owned_at_the_wake(GEN_INHIBIT_OBSERVE, "a re-arm that reinstalls");
+    CHECK(gen_inhibit_set_mode(GEN_INHIBIT_OFF, 0) == ESP_OK,
+          "PRECONDITION: the disarm was refused");
+    ft_run(100000);
+    CHECK(!can_is_enabled() && !gen_inhibit_owns_bus(),
+          "PRECONDITION: after the disarm the bus is still up or owned");
+    owned_at_the_wake(GEN_INHIBIT_PASSIVE, "an arm after a disarm");
+    CHECK(gen_inhibit_set_mode(GEN_INHIBIT_OFF, 0) == ESP_OK,
+          "PRECONDITION: the second disarm was refused");
+    ft_run(100000);
+
+    /* A bring-up that fails leaves nothing of ours: no ownership, and no
+     * driver for the worker to take down. */
+    for (int start = 0; start < 2; start++)
+    {
+        ml_clear();
+        if (start) { ft_fail_start_next(); } else { ft_fail_install_next(); }
+        CHECK(gen_inhibit_set_mode(GEN_INHIBIT_PASSIVE, 500) != ESP_OK,
+              "PRECONDITION: the arm did not fail");
+        CHECK(!gen_inhibit_owns_bus(), "after a failed %s the bus is still owned",
+              start ? "start" : "install");
+        ft_run(100000);
+        CHECK(ml_count("bus released") == 0,
+              "after a failed %s the worker released a bus that never came up",
+              start ? "start" : "install");
+    }
+    teardown();
+    case_end();
+}
+
 static void case_worker_is_on_the_can_core(void)
 {
     case_begin("case 113: the worker is pinned to the board's CAN core, and on two "
@@ -9542,6 +9602,7 @@ int main(int argc, char **argv)
     case_owned_until_the_driver_is_down();
     case_worker_is_on_the_can_core();
     case_error_interrupt_takes_the_lock();
+    case_owned_when_the_stock_tasks_wake();
 
     printf("\n%s\n", g_fail ? "FAILURES" : "all shim cases pass");
     return g_fail ? 1 : 0;

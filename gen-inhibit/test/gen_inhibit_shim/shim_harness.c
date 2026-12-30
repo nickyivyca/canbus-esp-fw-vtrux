@@ -1328,6 +1328,7 @@ void ft_reset(void)
     g_hold_worker = false;
     g_page_by_worker = false;
     g_on_can_core = false;
+    ft_set_timer_hook(NULL);
     g_as_task = 0;
     /*
      * Cleared here, unlike the reset reason and the error count: nothing sets

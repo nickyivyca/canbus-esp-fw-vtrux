@@ -1728,16 +1728,14 @@ static esp_err_t apply_mode(gen_inhibit_mode_t mode, uint32_t offset_us)
          * and this is where that is made true.
          *
          * The install forces accept-all when gen_inhibit_owns_bus() (port 0's
-         * install hook since 1b, can.c before), which READ CORRECTLY AND DID
-         * NOTHING ON THIS PATH. The mode is not
-         * recorded in the core until gi_set_mode() below, well after
-         * can_enable() above, so ownership was still false inside
-         * twai_driver_install() and the override could only ever fire on a
-         * re-enable while already armed. Worse, an already-up driver is not
-         * reinstalled by the block below at all, so a narrowed filter simply
-         * survived arming. Found by review 2026-09-26.
+         * install hook), and since 2026-12-29 that is true at every install
+         * below. It is not enough: an already-up driver is not reinstalled by
+         * the block below at all, so a narrowed filter would simply survive
+         * arming. (Until 2026-12-29 the hook did nothing on a first arm
+         * either, because the bus was ours only after the install. Found by
+         * review 2026-09-26.)
          *
-         * Clearing it at the source fixes both. The acceptance filter is a
+         * Clearing it at the source covers both. The acceptance filter is a
          * property of the install, so a live driver has to come down for the
          * change to reach the hardware -- and can_set_filter()/can_set_mask()
          * refuse while ON_BUS, which is why the teardown comes first. Neither
@@ -1782,16 +1780,24 @@ static esp_err_t apply_mode(gen_inhibit_mode_t mode, uint32_t offset_us)
              * refusal was: the handler words every other code as the bus not
              * coming up, but reads INVALID_ARG, which the install can return,
              * as a bad offset.
+             *
+             * OURS FROM BEFORE THE CALL, not from after it: the call itself
+             * lets the stock tasks through (can_stock.c's can_unblock(), whose
+             * timer wakes them 10 ms later), and on two cores they run beside
+             * this one. The mode and the worker's state say "owned" only
+             * further down. A bring-up that failed left no driver, so then the
+             * bus is not ours.
              */
+            s_we_enabled_bus = true;
             const esp_err_t up = can_port_stock_enable();
             if (up != ESP_OK)
             {
+                s_we_enabled_bus = false;
                 ESP_LOGE(TAG, "cannot arm: port 0 would not come up, step %d: "
                               "%s (spec 3.3)",
                          (int)twai_port_last_step(), esp_err_to_name(up));
                 return ESP_ERR_INVALID_STATE;
             }
-            s_we_enabled_bus = true;
         }
         /*
          * Belt and braces, and it must hold whatever happened above: if the
@@ -2314,9 +2320,8 @@ static void port_pre_teardown(void *ctx)
  * SPEC 5.1 ITEM 2: accept-all while the inhibitor owns the bus, forced here,
  * which can.c did inline. It is not the primary guarantee: apply_mode() clears
  * a narrowed filter before the bus comes up and refuses to arm if it is still
- * narrowed, because on the arming path ownership is still false here (the
- * mode is recorded after the install). What this covers is a re-install while
- * already owned. Review, 2026-09-26.
+ * narrowed. This covers the same installs a second time: the bus is ours from
+ * before each of them, a first arm's too (2026-12-29).
  *
  * THE COUNTERS AT THIS INSTALL (s_at_install), for the per-install figures.
  *
