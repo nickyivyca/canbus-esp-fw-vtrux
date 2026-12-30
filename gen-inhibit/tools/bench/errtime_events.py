@@ -20,6 +20,15 @@ be set from the bench.
         which 200 events lie within 10 s (trip 6; 10 until 2026-12-16: spec 7's 200 from
         2026-12-13, user, Q95). A key-on, which clears the history, is not in
         the answer: the caller says where one fell.
+    python3.13 -B errtime_events.py starts <file.json> [...] [--out <f.json>]
+        The error interrupts after each driver start (2026-12-30, the error frame at an arm). The
+        files are the reads of one boot, in the order they were taken (disarm_wire_bench.py
+        --errtime-every); their rows are joined by seq and by start time. Per start with an
+        interrupt: the time from the start to its first interrupt and to its first received frame,
+        and each interrupt's time after the start, type, direction, segment, TEC and REC. The
+        "starts" ring holds 16: a start that was overwritten between two reads is counted as
+        missing, and an interrupt that may belong to it is listed with no time, never given to an
+        older start.
 
 The answer's rows, as the build's GET /gi_errtime publishes them (oldest first in each array):
   isr:    [t_us, seq, ecc, type, dir, seg, tec, rec, status, events]
@@ -156,6 +165,49 @@ def events_by_start(ans, w_us):
             "events_before_first_start": len(before), "by_start": out}
 
 
+def by_driver_start(answers):
+    """The error interrupts after each driver start, over the reads of one boot in the order taken.
+    A start ring that lost rows between two reads leaves a hole: from the read before (or from the
+    boot) to the oldest start of this read. An interrupt in a hole has no known start."""
+    isrs, starts, holes = {}, {}, []
+    seen_total, last_now, isr_lost = 0, None, 0
+    for ans in answers:
+        if not isinstance(ans, dict) or ans.get("probe") != "gi_errtime":
+            raise ValueError("not a /gi_errtime answer")
+        now, total = ans["now_us"], ans["starts_total"]
+        if (last_now is not None and now <= last_now) or total < seen_total:
+            raise ValueError("the reads are not of one boot in the order taken (now_us %s after %s)" % (now, last_now))
+        rows = sorted(s for s in ans.get("starts") or [] if isinstance(s, list) and len(s) >= 5)
+        if total - seen_total > len(rows):
+            holes.append((last_now if last_now is not None else 0, rows[0][0] if rows else now,
+                          total - seen_total - len(rows)))
+        for s in rows:
+            starts[s[0]] = s                    # a later read has the first frame an earlier one lacked
+        for r in isr_rows(ans):
+            isrs[r[1]] = r
+        seen_total, last_now = total, now
+        isr_lost = max(isr_lost, ans.get("isr_overwritten") or 0)
+    order = sorted(starts)
+    per, unknown = {}, []
+    for q in sorted(isrs):
+        r = isrs[q]
+        s = max((t for t in order if t <= r[0]), default=None)
+        if s is None or any(lo <= r[0] < hi for lo, hi, _n in holes):
+            unknown.append(r)
+        else:
+            per.setdefault(s, []).append(r)
+    out = []
+    for s in sorted(per):
+        rx = starts[s][2]
+        out.append({"start_us": s, "err": starts[s][4], "first_rx_after_us": None if rx is None else rx - s,
+                    "first_isr_after_us": per[s][0][0] - s,
+                    "isr": [{"after_us": r[0] - s, "type": r[3], "dir": r[4], "seg": r[5], "tec": r[6], "rec": r[7]}
+                            for r in per[s]]})
+    return {"reads": len(answers), "starts_total": seen_total, "starts_seen": len(starts),
+            "starts_missing": sum(n for _lo, _hi, n in holes), "isr_rows": len(isrs), "isr_overwritten": isr_lost,
+            "isr_unknown_start": [[r[0], r[1]] for r in unknown], "with_isr": out}
+
+
 def histogram(rows):
     gaps = [b[0] - a[0] for a, b in zip(rows, rows[1:])]
     h = {}
@@ -238,7 +290,30 @@ def main(argv=None):
     ev.add_argument("files", nargs="+")
     ev.add_argument("--w-us", default="50,100,200,300,500,1000")
     ev.add_argument("--out", default=None)
+    st = sub.add_parser("starts")
+    st.add_argument("files", nargs="+")
+    st.add_argument("--out", default=None)
     a = ap.parse_args(argv)
+    if a.cmd == "starts":
+        try:
+            s = by_driver_start([load_answer(p) for p in a.files])
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print("REFUSED: %s: %s" % (type(e).__name__, e))
+            return 2
+        print("%d reads: driver starts %d, seen %d, missing %d; isr rows %d, overwritten %d, with no known start %d"
+              % (s["reads"], s["starts_total"], s["starts_seen"], s["starts_missing"], s["isr_rows"],
+                 s["isr_overwritten"], len(s["isr_unknown_start"])))
+        for b in s["with_isr"]:
+            print("  start at %.6f s: first frame %s us after it, first interrupt %d us after it; %s"
+                  % (b["start_us"] / 1e6, b["first_rx_after_us"], b["first_isr_after_us"], "; ".join(
+                      "+%d us %s dir %s seg %s TEC %s REC %s" % (r["after_us"], r["type"], r["dir"], r["seg"],
+                                                                 r["tec"], r["rec"]) for r in b["isr"])))
+        for t, q in s["isr_unknown_start"]:
+            print("  interrupt seq %d at %.6f s: its start is not in the reads" % (q, t / 1e6))
+        if a.out:
+            with open(a.out, "w", encoding="ascii") as f:
+                json.dump(s, f, indent=1)
+        return 0
     if a.cmd == "events":
         try:
             ws = [int(x) for x in a.w_us.split(",")]

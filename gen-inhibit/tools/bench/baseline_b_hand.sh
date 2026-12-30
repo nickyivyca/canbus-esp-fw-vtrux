@@ -194,7 +194,8 @@ for s in "$@"; do
       red "$D/A4_autoarm_supply_cases.txt"
       [ "$rc" -le "${CASE_RC:-0}" ] || CASE_RC=$rc ;;
     B28)  # spec 12.4 "a disarm waits for the frame on the wire", bench half (2026-12-09): repeated disarms from
-          # live INHIBIT on the replay, 0 witness error frames; disarm_wire_bench.py, judged on its exit
+          # live INHIBIT on the replay, 0 witness error frames (those after an arm are counted apart and
+          # printed, 2026-12-30); disarm_wire_bench.py, judged on its exit
       $PY -B $A/disarm_wire_bench.py --out "$D" --cycles "${GI_B28_CYCLES:-30}" \
         > "$D/B28_disarm_wire_bench.txt" 2>&1; B28_RC=$?; echo "B28 exit $B28_RC"
       red "$D/B28_disarm_wire_bench.txt" ;;

@@ -15,6 +15,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import disarm_wire_bench as D   # noqa: E402
+import errtime_events as E      # noqa: E402
 
 FAILS = []
 
@@ -68,7 +69,71 @@ def main():
     check("an error frame 0.09 s before a disarm is listed near it", a["per_cycle"][0]["errors_near"] == 1,
           a["per_cycle"][0])
     a = D.analyse(cs, frames, [150.0], 0.0, 100.0)
-    check("an error frame after the replay's end is outside the run", a["verdict"] == "PASS", a)
+    check("an error frame after the replay's end is outside the run",
+          a["verdict"] == "PASS" and a["errors_total"] == 0, a)
+    # the error frame at an arm (2026-12-30): the next arm comes 0.6 s after a disarm, as on the bench
+    near = cycles(5, every=3.1)
+    arm3, off2 = near[3]["arm_posted"], near[2]["disarm_posted"]
+    a = D.analyse(near, frames, [arm3 + 0.02], 0.0, 100.0)
+    check("an error frame 20 ms after an arm, 0.62 s after a disarm: counted apart, not at the disarm -> PASS",
+          a["verdict"] == "PASS" and a["errors_judged"] == 0 and a["per_cycle"][2]["errors_near"] == 0
+          and a["per_cycle"][3]["errors_after_arm"] == 1, a)
+    check("the PASS text gives the arm's error frame, its cycle and its time",
+          "after an arm, counted apart: 1, cycle 3 20.0 ms" in a["why"], a["why"])
+    check("the record keeps it in the total and in its own list",
+          a["errors_total"] == 1 and a["errors_after_arm"] == [{"k": 3, "after_post_ms": 20.0}], a)
+    a = D.analyse(near, frames, [arm3 - 0.001], 0.0, 100.0)
+    check("an error frame 1 ms before the next arm is still at the disarm -> FAIL",
+          a["verdict"] == "FAIL" and a["per_cycle"][2]["errors_near"] == 1, a["why"])
+    a = D.analyse(near, frames, [arm3], 0.0, 100.0)
+    check("an error frame at the arm's POST is after the arm", a["per_cycle"][3]["errors_after_arm"] == 1, a["why"])
+    a = D.analyse(near, frames, [off2 + 0.0004, arm3 + 0.02], 0.0, 100.0)
+    check("one at a disarm and one after an arm -> FAIL with 1 judged, and the arm's in the text",
+          a["verdict"] == "FAIL" and a["errors_judged"] == 1 and "[2]" in a["why"]
+          and "counted apart: 1, cycle 3" in a["why"], a["why"])
+    a = D.analyse(near, frames, [arm3 + 0.51], 0.0, 100.0)
+    check("an error frame 0.51 s after an arm is not the arm's -> FAIL, elsewhere",
+          a["verdict"] == "FAIL" and a["errors_elsewhere"] == 1, a["why"])
+    slow = [dict(c, arm_posted_done=c["arm_posted"] + 0.3) for c in near]
+    a = D.analyse(slow, frames, [arm3 + 0.51], 0.0, 100.0)
+    check("the arm's window runs from its answer when the answer was late", a["verdict"] == "PASS"
+          and a["per_cycle"][3]["errors_after_arm"] == 1, a["why"])
+    a = D.analyse(cs, frames, [cs[1]["disarm_posted"] + 1.45], 0.0, 100.0)
+    check("no arm within 1.5 s: the disarm's window keeps its 1.5 s", a["per_cycle"][1]["errors_near"] == 1, a["why"])
+    a = D.analyse(near, frames, [], 0.0, 100.0)
+    check("no error frame: the text says 0 after an arm", a["why"].endswith("after an arm, counted apart: 0"), a["why"])
+    early = [dict(c, disarm_posted=c["arm_posted"] + 0.4) for c in near]
+    a = D.analyse(early, frames, [early[3]["disarm_posted"] - 0.05], 0.0, 100.0)
+    check("in both an arm's window and a disarm's: the disarm's -> FAIL", a["verdict"] == "FAIL"
+          and a["per_cycle"][3]["errors_near"] == 1, a["why"])
+    check("/gi_errtime is read after every 15th cycle and after the last",
+          [k for k in range(1, 41) if D.errtime_due(k, 40, 15)] == [15, 30, 40]
+          and not any(D.errtime_due(k, 40, 0) for k in range(1, 41)), "")
+    real_run = D.run
+    try:
+        D.run = lambda a: 99        # never the bench from this test
+        got = [D.main(["--out", "x", "--errtime-every", n]) for n in ("17", "-1", "16", "0")]
+    finally:
+        D.run = real_run
+    check("--errtime-every above the ring of 16, or below 0, is refused; 16 and 0 run", got == [2, 2, 99, 99], got)
+    real = E.fetch
+    try:
+        rec = {"errtime": []}
+        E.fetch = lambda f, label: {"http_status": 200, "answer": {"probe": "gi_errtime"}}
+        good = D.errtime_read(rec, "/x/r.json", 15)
+        E.fetch = lambda f, label: {"http_status": 404, "answer": None}
+        other = D.errtime_read(rec, "/x/r.json", 30)
+
+        def dead(f, label):
+            raise OSError("no route")
+        E.fetch = dead
+        none = D.errtime_read(rec, "/x/r.json", 40)
+    finally:
+        E.fetch = real
+    check("a /gi_errtime read is recorded with its file; no answer or another page is an error, not a crash",
+          (good, other, none) == (True, False, False) and rec["errtime"][0] ==
+          {"cycles_done": 15, "file": "r_errtime_015.json", "error": None}
+          and "404" in rec["errtime"][1]["error"] and "no route" in rec["errtime"][2]["error"], rec)
     bad = cycles(5)
     bad[3]["live_after_s"] = None
     a = D.analyse(bad, frames, [], 0.0, 100.0)
@@ -93,12 +158,23 @@ def main():
 
 
 MUTANTS = [
-    ("errors outside the disarm windows ignored", "    elif out[\"errors_total\"]:", "    elif any(r.get(\"errors_near\") for r in out[\"per_cycle\"]):"),
+    ("errors outside the disarm windows ignored", "    elif out[\"errors_judged\"]:", "    elif any(r.get(\"errors_near\") for r in out[\"per_cycle\"]):"),
     ("a cycle not live still judged", "    if len(done) < len(cycles) or not cycles:", "    if not cycles:"),
-    ("the run window ignored", "    out = {\"errors_total\": count_in(errs, t_start, t_end), \"per_cycle\": []}",
-     "    out = {\"errors_total\": len(errs), \"per_cycle\": []}"),
-    ("the window before a disarm dropped", "            row[\"errors_near\"] = count_in(errs, tp - BEFORE_S, tp + AFTER_S)",
-     "            row[\"errors_near\"] = count_in(errs, tp, tp + AFTER_S)"),
+    ("the run window ignored", "    errs = [t for t in errs if t_start <= t <= t_end]\n", ""),
+    ("the window before a disarm dropped", "tp - BEFORE_S <= t <= tp + AFTER_S", "tp <= t <= tp + AFTER_S"),
+    ("a disarm's window not ended by the next arm", " and (nxt is None or t < nxt)", ""),
+    ("the next arm's own time still the disarm's", "t < nxt)", "t <= nxt)"),
+    ("a disarm's window cut to 1 s", "BEFORE_S, AFTER_S = 0.1, 1.5 ", "BEFORE_S, AFTER_S = 0.1, 1.0 "),
+    ("errors after an arm judged", "\"errors_judged\": len(errs) - len(after_arm)", "\"errors_judged\": len(errs)"),
+    ("errors after an arm not in the text", "    out[\"why\"] += \"; \" + arm_text\n", ""),
+    ("the arm's window open to the disarm", "ARM_S = 0.5 ", "ARM_S = 5.0 "),
+    ("the arm's window from its POST only", "(c.get(\"arm_posted_done\") or ta)", "ta"),
+    ("an arm's window before a disarm's", "        if tp is not None and tp - BEFORE_S",
+     "        if c.get(\"arm_posted\") and c[\"arm_posted\"] <= t <= c[\"arm_posted\"] + ARM_S:\n            return \"arm\", n\n"
+     "        if tp is not None and tp - BEFORE_S"),
+    ("/gi_errtime not read after the last cycle", "(done % every == 0 or done == cycles)", "(done % every == 0)"),
+    ("more cycles between reads than the ring holds", "    if not 0 <= a.errtime_every <= ERRTIME_RING:", "    if a.errtime_every < 0:"),
+    ("another page taken as a /gi_errtime answer", " and got[\"answer\"].get(\"probe\") == \"gi_errtime\"", " or True"),
     ("FAIL read as PASS", "        out[\"verdict\"] = \"FAIL\"", "        out[\"verdict\"] = \"PASS\""),
     ("the closed witness read with clocked()", "frames, errs, clock = wit.closed_clocked()",
      "frames, errs, clock = wit.clocked()"),
