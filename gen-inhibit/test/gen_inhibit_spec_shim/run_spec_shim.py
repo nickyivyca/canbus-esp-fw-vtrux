@@ -25,8 +25,9 @@ the realistic cases with the 2.39 ms preemption, whether an answer reached the w
 Since 2026-12-29 also page_test (page.txt, host_env.PAGE_BUILD_ARGS): spec 11 "A status reading
 is one snapshot", its spec 12.4 row's host half (user, Q165; its header). And arm_test
 (arm.txt, host_env.ARM_BUILD_ARGS; arm_autoarm.txt, with AUTOARM_ARGS too): spec 3, 3.2 and
-8.1 rows 1, 2 and 5, who owns the bus while an arm brings it up (its header). Since 2026-12-30, with
---board wican_pro, also engmon_test (engmon.txt, host_env.ENGMON_BUILD_ARGS): engine-monitor SPEC M8.
+8.1 rows 1, 2 and 5, who owns the bus while an arm brings it up (its header).
+Since 2026-12-30 also abort_test (abort.txt): spec 5.2 items 4 and 9, the abort on each chip; and, with
+--board wican_pro, engmon_test (engmon.txt, host_env.ENGMON_BUILD_ARGS): engine-monitor SPEC M8.
 
     python3 -B run_spec_shim.py --local --out <run folder> --dbc-dir <reverse-it>/projects/vtrux
         [--base e3d9437] [--board wican_pro]   (on madhouse-debian: the run that counts)
@@ -353,6 +354,8 @@ def main():
     # Since 2026-12-29 also arm_test.c with ARM_BUILD_ARGS (spec 3, 3.2 and 8.1 rows 1, 2 and 5:
     # who owns the bus while an arm brings it up), into arm.txt, and as the auto-arm build, into
     # arm_autoarm.txt.
+    # Since 2026-12-30 also abort_test.c, no switch (spec 5.2 items 4 and 9: an abort that lands as
+    # our frame enters arbitration, with each chip's outcome; user, Q193), into abort.txt.
     # Since 2026-12-30, for --board wican_pro only, also engmon_test.c with ENGMON_BUILD_ARGS
     # (engine-monitor SPEC M8, SPEC 8.1 and 9.3: the engine monitor module in the whole firmware;
     # user, Q188), into engmon.txt. No WiCAN OBD image has the module.
@@ -363,7 +366,8 @@ def main():
                               ("first_trip", "first_trip_test.c", ""),
                               ("page", "page_test.c", host_env.PAGE_BUILD_ARGS),
                               ("arm", "arm_test.c", host_env.ARM_BUILD_ARGS),
-                              ("arm_autoarm", "arm_test.c", host_env.ARM_BUILD_ARGS + " " + host_env.AUTOARM_ARGS)):
+                              ("arm_autoarm", "arm_test.c", host_env.ARM_BUILD_ARGS + " " + host_env.AUTOARM_ARGS),
+                              ("abort", "abort_test.c", "")):
         work = host_env.scratch_dir("spec_shim_run")
         fo = host_env.build_path(os.path.join(work, label), a.local)
         rc, out = build('cd "%s" && NN_TEST=%s bash build.sh "%s" %s 2>&1 | grep -ci error; for c in $("%s"); '
@@ -426,6 +430,7 @@ def main():
                "and spec 7 the first trip's reason (first_trip_test), "
                "and spec 11 a status reading is one snapshot (page_test), "
                "and spec 3 and 8.1 who owns the bus during a bring-up (arm_test), "
+               "and spec 5.2 items 4 and 9 the abort on each chip (abort_test), "
                "and, on the WiCAN Pro only, engine-monitor SPEC M8 (engmon_test), "
                "and the shortest truck gaps (gaps_sched_test, gaps_test), run %s"
                % ident["started"],

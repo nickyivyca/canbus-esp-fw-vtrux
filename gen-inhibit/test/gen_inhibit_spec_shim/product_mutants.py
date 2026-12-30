@@ -14,6 +14,7 @@ mutants of the shipped code, each run through the tester's probe cases.
     python3.13 -B product_mutants.py --firsttrip [--only X35] [--keep] (2026-12-28, first_trip_test.c)
     python3.13 -B product_mutants.py --page [--only X40] [--keep]      (2026-12-29, page_test.c)
     python3.13 -B product_mutants.py --arm [--only X59] [--keep]       (2026-12-29, arm_test.c, both builds)
+    python3.13 -B product_mutants.py --abort [--only X70] [--keep]     (2026-12-30, abort_test.c)
     SPEC_BOARD=wican_pro python3.13 -B product_mutants.py --engmon [--only X74] [--keep]  (2026-12-30, engmon_test.c)
 SPEC_BOARD in the environment names the board's configuration (build.sh; wican_v3 without it).
 
@@ -449,6 +450,23 @@ ENGMON_TESTER_MUT = {
     # SPEC 5.2 item 5: the answer that waits is not given up at a run's end
     "X116_answer_not_withdrawn": (_CORE_H, [("    return st->inh.inhibit_live || st->em.run.on;\n", "    return st->inh.inhibit_live || gi_module_armed(st);\n")]),
 }
+# --abort (2026-12-30, spec 5.2 items 4 and 9): the can-fail of abort_test.c, the tester's, against
+# gi_sched.c of gen-inhibit/main 4c947dbe.
+_SC = "firmware/main/gi_sched.c"
+ABORT_TESTER_MUT = {
+    # one abort only: a first one with no effect leaves the page in the controller
+    "X70_one_abort_only": (_SC, [(
+        "    gs_buf_t b = s->hal->abort_if_awaiting(s->hal->ctx);\n",
+        "    gs_buf_t b = s->abort_cmds_this ? s->hal->buf_state(s->hal->ctx) : s->hal->abort_if_awaiting(s->hal->ctx);\n")]),
+    # the answer waits for the page: no abort
+    "X71_no_preemption": (_SC, [("        && s->q[GS_CLASS_INHIBIT].n > 0\n        && s->hal->buf_state(s->hal->ctx) == GS_BUF_AWAITING)\n",
+                                 "        && s->q[GS_CLASS_INHIBIT].n > 0 && false\n        && s->hal->buf_state(s->hal->ctx) == GS_BUF_AWAITING)\n")]),
+    # the loop ends while the page is in arbitration, so an aborted page is credited as sent and lost
+    "X72_loop_ends_at_ts1": (_SC, [("     * bound (a withdrawn inhibit), only a free buffer ends this loop.\n     */\n    return false;\n",
+                                    "     * bound (a withdrawn inhibit), only a free buffer ends this loop.\n     */\n    return true;\n")]),
+    # an aborted page is not queued again
+    "X73_aborted_page_dropped": (_SC, [("                if (q_push_head(&s->q[c], &sl))\n", "                if (0)\n")]),
+}
 BOOTSHA_TESTER_MUT = {
     # a failed read is not seen: the page carries the hash of whatever the buffer held (bs_read)
     "X15_boot_sha_read_err_ignored": ("firmware/main/gen_inhibit.c", [(
@@ -589,6 +607,9 @@ def main(argv):
             return 2
         muts, skipped = dict(ENGMON_TESTER_MUT), []
         test, builds = "engmon_test.c", [host_env.ENGMON_BUILD_ARGS]
+    elif "--abort" in argv:
+        muts, skipped = dict(ABORT_TESTER_MUT), []
+        test, builds = "abort_test.c", [""]
     elif "--arm" in argv:
         muts, skipped = dict(ARM_TESTER_MUT), []
         test, builds = "arm_test.c", [host_env.ARM_BUILD_ARGS, host_env.ARM_BUILD_ARGS + " " + AUTOARM_ARGS]
