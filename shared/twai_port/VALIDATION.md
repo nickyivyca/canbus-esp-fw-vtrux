@@ -110,7 +110,7 @@ verification"; charge-interposer reviewer, 2026-10-31).
     errors, and errors at the end of the CRC.
   - **What this shows:** the controller took a frame on the bus as faulty, and
     its error flag then destroyed that frame.
-  - **Why is not known.** The first explanation was that the receive line of a
+  - **Why is not proven** (the likely cause is below). The first explanation was that the receive line of a
     transceiver in standby always reads recessive, so that the controller
     joined in the middle of a frame. It is contradicted (gen-inhibit tester,
     2026-12-30):
@@ -121,7 +121,7 @@ verification"; charge-interposer reviewer, 2026-10-31).
       about 9 of 100 arms, because a frame is on the bus for about 9 % of the
       time. There were 3 in 100. If 9 % is right, 3 or fewer have a
       probability of about 0.02.
-  - **Two hypotheses, not tested:**
+  - **Two hypotheses.** Both fit the counts:
     - *A false idle.* A CAN controller joins only after 11 recessive bits in
       a row. The standby filter can hide a single dominant bit (2 us). Then
       two recessive runs in a frame can look like one run of 11, and the
@@ -131,7 +131,30 @@ verification"; charge-interposer reviewer, 2026-10-31).
       still in standby or is changing mode, and the controller receives that
       frame with wrong bits. With an assumed release 5 us after the start,
       this predicts 4 to 15 in 1200 arms for a wake time of 25 to 47 us, and
-      2 to 3 in 100 with the late release. Both fit the counts.
+      2 to 3 in 100 with the late release.
+  - **The likely cause is the distorted frame,** from a model and not from a
+    direct reading (gen-inhibit tester, 2026-12-30; reverse-it
+    `projects/vtrux/notes/artifacts/gen-inhibit/runs/pro_bringup_20261229/start_model/`).
+    The model takes the replay's real frames bit by bit, a standby receive
+    line that is late by the filter time, and a release at one fitted time:
+    40 us after the start, and 90 us with the late release.
+    - With a filter under 2 us, no bit is hidden, so there is no false idle.
+      The model then gives 10.4 in 1200 (seen 11) and 3.1 in 100 (seen 3).
+    - It also gives the kinds of error that were seen. With a filter over
+      2 us, which makes false idles, the kinds of error do not fit: the
+      likelihood is about 3 million times lower.
+    - In the model, a frame starts while the receive line is still late. The
+      release removes that delay in the middle of the frame, and the
+      controller reads a wrong bit.
+    - *What does not fit:* the two times of some events, the first error and
+      the first whole frame.
+      - 5 of the 14 almost never come out: 0.16 expected events or fewer at
+        every setting tried.
+      - 2 more come out mainly at a release of 72 us or later. At 72 us the
+        model gives 27.7 bad arms in 1200, and 11 were seen. So one release
+        time does not fit both the counts and all the times.
+      - 1 more comes out only as a false idle.
+    - No more tests were made, because the order does not depend on the cause.
   - **The wake times, from the datasheets:** TJA1044 (`wican_pro`) 7 us min,
     25 us typical, 47 us max; MCP2561/2 (`wican_v3`) 5, 25 and 40 us. The
     11 bits take 22 us at 500 kbit/s.
