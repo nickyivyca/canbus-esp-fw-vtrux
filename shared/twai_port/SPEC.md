@@ -18,7 +18,7 @@ on 2026-12-29 (Q165), in the gen-inhibit reviewer's session, and drafted that
 day by the gen-inhibit reviewer, after the charge-interposer reviewer's read.
 T4's order of the transceiver and the controller approved by the user on
 2026-12-30 (Q192), in the gen-inhibit reviewer's session, and drafted that day
-by the gen-inhibit reviewer.
+by the gen-inhibit reviewer, after the charge-interposer reviewer's read.
 
 - **Why** each requirement is written as it is: `VALIDATION.md`, beside
   this file.
@@ -78,14 +78,17 @@ Requirements are numbered T1 to T22. The numbers are stable.
   and waits for it to wake. Only then does it start the controller. So the
   controller waits for an idle bus on the real bus, and not on a line that
   is cut off from it.
+  - The release comes after the driver's install, so the controller's reset
+    and the TX pin's connection happen with the transceiver in standby.
   - The wait is longer than the longest wake time in the datasheet of each
     supported board's transceiver.
   - If a step after the release fails, the install puts the transceiver back
     in standby.
   - A board with no standby line gets no wait.
-  - A kept-driver port that is set up in listen-only is the exception. Its
-    driver starts in normal mode, so its transceiver stays in standby until
-    the switch to listen-only is done (T14).
+  - An install of a kept-driver port whose recorded mode is listen-only is
+    the exception, T14's fallback included. Its driver starts in normal
+    mode. So on a board with a standby line, the transceiver stays in standby
+    until the switch to listen-only is done (T14).
 - **T5. The one alert reader.** The port is the only caller of
   `twai_read_alerts` and `twai_reconfigure_alerts`. It enables, from each
   install, the alerts its counters (T7) and its events need. It passes
