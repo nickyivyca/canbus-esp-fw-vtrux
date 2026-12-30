@@ -137,6 +137,23 @@ static twai_port_switch_report_t s_switch;
 #define SWITCH_ABORT_WAIT_MAX_US    1000u
 #define SWITCH_ABORT_WAIT_STEP_US   10u
 
+/*
+ * T4: the wait between the transceiver's release from standby and the
+ * controller's start (twai_port_install()). It is longer than the longest time
+ * a supported board's transceiver takes from standby to normal mode, by its
+ * datasheet:
+ *   - TJA1044 (wican_pro): td(stb-norm), 7 us min, 25 us typical, 47 us max
+ *     (NXP TJA1044, Rev. 7, 16 January 2023, and Rev. 5, 23 May 2016);
+ *   - MCP2561/2 (wican_v3): tWAKE, 5 us min, 25 us typical, 40 us max
+ *     (Microchip DS20005167C, AC characteristics, parameter 10).
+ * The x2 has no standby line, so it gets no wait. A new board with a slower
+ * transceiver raises both values.
+ */
+#define TRANSCEIVER_WAKE_MAX_US     47u
+#define TRANSCEIVER_WAKE_WAIT_US    100u
+_Static_assert(TRANSCEIVER_WAKE_WAIT_US > TRANSCEIVER_WAKE_MAX_US,
+               "the wait must outlast the slowest transceiver's wake time");
+
 /* ----------------------------------------------------------- helpers -- */
 
 static bool mode_to_twai(can_port_mode_t mode, twai_mode_t *out)
@@ -428,23 +445,56 @@ esp_err_t twai_port_install(void)
     {
         return install_failed(TWAI_PORT_STEP_INSTALL, err);
     }
-    err = twai_start();
-    if (err != ESP_OK)
-    {
-        (void)twai_driver_uninstall();
-        return install_failed(TWAI_PORT_STEP_START, err);
-    }
+
     /*
      * T5: from every install, whoever is using the port, so the bus-off and
      * loss events are there for the stock path too. Before 1b can.c installed
      * with none and gen-inhibit enabled TX success and failure when it armed.
+     *
+     * Before the start: the driver records an alert only if it is enabled when
+     * it occurs, and this call clears those already recorded (IDF v5.4.2
+     * twai_alert_handler(), twai_reconfigure_alerts_v2()). The controller is
+     * on the bus from its start, so enabled after it, an alert raised between
+     * the two would be lost. None can be raised before the start: the
+     * controller is in reset mode.
      */
     err = twai_reconfigure_alerts(TWAI_PORT_ALERTS, NULL);
     if (err != ESP_OK)
     {
-        (void)twai_stop();
         (void)twai_driver_uninstall();
         return install_failed(TWAI_PORT_STEP_ALERTS, err);
+    }
+
+    /*
+     * T4: the transceiver is awake before the start, so the controller waits
+     * for an idle bus on the real bus, and not on a line that is cut off from
+     * it (VALIDATION.md T4 has the measurement).
+     *
+     * The transmitter is on from here to the start. The controller is in
+     * reset mode until twai_start() (IDF v5.4.2 twai_driver_install_v2()),
+     * where it transmits nothing, error signals included ("Reset Mode" in the
+     * TWAI chapters of the ESP32-C3 TRM v1.4 and the ESP32-S3 TRM v1.8); the
+     * peripheral's reset and the TX pin's routing are inside the install, with
+     * the transceiver still in standby.
+     *
+     * Not for a kept-driver port set up in listen-only: the driver starts in
+     * normal mode there, so its transceiver stays in standby until the switch
+     * below (T14). "Not supported" is a board with no standby line: no wait.
+     */
+    const bool released = !kept_lom(s_mode);
+    if (released && board_can_standby(s_cfg.board_port, false) == ESP_OK)
+    {
+        esp_rom_delay_us(TRANSCEIVER_WAKE_WAIT_US);
+    }
+    err = twai_start();
+    if (err != ESP_OK)
+    {
+        if (released)
+        {
+            (void)board_can_standby(s_cfg.board_port, true);
+        }
+        (void)twai_driver_uninstall();
+        return install_failed(TWAI_PORT_STEP_START, err);
     }
 
     taskENTER_CRITICAL(&s_lock);
@@ -473,10 +523,9 @@ esp_err_t twai_port_install(void)
                      esp_err_to_name(err));
             return err;
         }
+        /* Normal operation. "Not supported" is a board with no standby line. */
+        (void)board_can_standby(s_cfg.board_port, false);
     }
-
-    /* Normal operation. "Not supported" is a board with no standby line. */
-    (void)board_can_standby(s_cfg.board_port, false);
     return ESP_OK;
 }
 

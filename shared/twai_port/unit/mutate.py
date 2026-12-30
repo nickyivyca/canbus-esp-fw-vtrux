@@ -47,7 +47,23 @@ REABORT = ("        /* While the driver holds a frame, the abort again at each r
 # The wait's T21 read: whether the driver is still running (bus-off).
 BUSOFF_READ = "        *ended_bus_off = read && st.state != TWAI_STATE_RUNNING;\n"
 
-# (name, file, text, its replacement). Each text occurs once in its file.
+# The bring-up (T4, T5): the alerts' enable, the transceiver's release and
+# wait, the start after them, and the standby a failed start goes back to.
+ALERTS = ("    err = twai_reconfigure_alerts(TWAI_PORT_ALERTS, NULL);\n"
+          "    if (err != ESP_OK)\n    {\n"
+          "        (void)twai_driver_uninstall();\n"
+          "        return install_failed(TWAI_PORT_STEP_ALERTS, err);\n    }\n")
+RELEASE =("    const bool released = !kept_lom(s_mode);\n"
+           "    if (released && board_can_standby(s_cfg.board_port, false) == ESP_OK)\n"
+           "    {\n        esp_rom_delay_us(TRANSCEIVER_WAKE_WAIT_US);\n    }\n")
+START = "    err = twai_start();\n"
+STANDBY_ON = ("        if (released)\n        {\n"
+              "            (void)board_can_standby(s_cfg.board_port, true);\n        }\n")
+START_FAILED = ("        return install_failed(TWAI_PORT_STEP_START, err);\n    }\n")
+
+# (name, file, text, its replacement). Each text occurs once in its file. A
+# mutant that moves code gives two tuples of the same length: each text and
+# its own replacement.
 MUTANTS = [
     ("hook skipped when down", TP,
      "    if (s_cfg.pre_teardown != NULL)\n    {\n        s_cfg.pre_teardown(s_cfg.hook_ctx);\n    }\n    if (!s_installed)\n    {\n        return ESP_OK;\n    }",
@@ -105,14 +121,14 @@ MUTANTS = [
     ("rtr never dropped", TP,
      "        if (!(s_cfg.drop_rtr && out->rtr))", "        if (1)"),
     ("alerts failure leaves it installed", TP,
-     "        (void)twai_stop();\n        (void)twai_driver_uninstall();\n        return install_failed(TWAI_PORT_STEP_ALERTS, err);",
+     "        (void)twai_driver_uninstall();\n        return install_failed(TWAI_PORT_STEP_ALERTS, err);",
      "        return install_failed(TWAI_PORT_STEP_ALERTS, err);"),
     ("install hook after install", TP,
      "    twai_port_filter_t filter = s_filter;\n    if (s_cfg.install_hook != NULL)\n    {\n        s_cfg.install_hook(s_cfg.hook_ctx, &filter);\n    }",
      "    twai_port_filter_t filter = s_filter;"),
     ("no standby release", TP,
-     "    (void)board_can_standby(s_cfg.board_port, false);\n    return ESP_OK;\n}",
-     "    return ESP_OK;\n}"),
+     "    if (released && board_can_standby(s_cfg.board_port, false) == ESP_OK)",
+     "    if (0)"),
     ("no abort on failure", TP, "        ESP_ERROR_CHECK(err);", "        (void)0;"),
     ("down status calls the driver", TP,
      "    if (s_installed)\n    {\n        const esp_err_t err = read_status(&st);",
@@ -415,6 +431,33 @@ MUTANTS = [
      "#if portNUM_PROCESSORS > 1\n", "#if 1\n"),
     ("T22: a core named by default", TP,
      "    cfg->install_core = TWAI_PORT_CORE_ANY;\n", "    cfg->install_core = 0;\n"),
+    # T4's bring-up order: out of standby, the wait, then the start.
+    ("order: started in standby", TP,
+     RELEASE + START, START + RELEASE),
+    ("order: no wait for the transceiver", TP,
+     "        esp_rom_delay_us(TRANSCEIVER_WAKE_WAIT_US);\n", "        (void)0;\n"),
+    ("order: the wait before the release", TP,
+     RELEASE,
+     "    esp_rom_delay_us(TRANSCEIVER_WAKE_WAIT_US);\n"
+     "    const bool released = !kept_lom(s_mode);\n"
+     "    if (released)\n    {\n"
+     "        (void)board_can_standby(s_cfg.board_port, false);\n    }\n"),
+    ("order: a wait with no standby line", TP,
+     "    if (released && board_can_standby(s_cfg.board_port, false) == ESP_OK)\n    {",
+     "    if (released)\n    {\n        (void)board_can_standby(s_cfg.board_port, false);"),
+    ("order: a failed start leaves it out of standby", TP,
+     STANDBY_ON + "        (void)twai_driver_uninstall();\n        return install_failed(TWAI_PORT_STEP_START, err);",
+     "        (void)twai_driver_uninstall();\n        return install_failed(TWAI_PORT_STEP_START, err);"),
+    # T5: enabled after the start, an alert raised between the two is lost.
+    ("order: alerts enabled after the start", TP,
+     (ALERTS, START_FAILED), ("", START_FAILED + ALERTS)),
+    ("order: alerts enabled between the release and the start", TP,
+     (ALERTS, START), ("", ALERTS + START)),
+    ("order: kept listen-only released before its switch", TP,
+     "    const bool released = !kept_lom(s_mode);", "    const bool released = true;"),
+    ("order: kept listen-only never released", TP,
+     "        (void)board_can_standby(s_cfg.board_port, false);\n    }\n    return ESP_OK;\n}",
+     "    }\n    return ESP_OK;\n}"),
 ]
 
 
@@ -498,13 +541,16 @@ def main():
             p = os.path.join(copy, f)
             with open(p, encoding="utf-8", newline="") as fh:
                 s = fh.read()
-            n = s.count(old)
-            if n != 1:
-                print("M%02d %-40s BAD MUTANT: its text occurs %d times" % (i, name, n))
+            pairs = [(old, new)] if isinstance(old, str) else list(zip(old, new, strict=True))
+            bad = [s.count(o) for o, _ in pairs if s.count(o) != 1]
+            if bad:
+                print("M%02d %-40s BAD MUTANT: its text occurs %d times" % (i, name, bad[0]))
                 ok = False
                 continue
+            for o, r in pairs:
+                s = s.replace(o, r)
             with open(p, "w", encoding="utf-8", newline="") as fh:
-                fh.write(s.replace(old, new))
+                fh.write(s)
             verdict = score(a.cc, copy, os.path.join(run_dir, "bin"))
             killed = verdict == "fail"
             print("M%02d %-40s %s" % (i, name, "killed" if killed
