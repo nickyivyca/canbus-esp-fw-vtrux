@@ -47,6 +47,15 @@ REABORT = ("        /* While the driver holds a frame, the abort again at each r
 # The wait's T21 read: whether the driver is still running (bus-off).
 BUSOFF_READ = "        *ended_bus_off = read && st.state != TWAI_STATE_RUNNING;\n"
 
+# The trial bring-up order's release and wait, the start after it, and the
+# standby a failure after the release goes back to.
+RELEASE = ("    const bool released = !kept_lom(s_mode);\n"
+           "    if (released && board_can_standby(s_cfg.board_port, false) == ESP_OK)\n"
+           "    {\n        esp_rom_delay_us(TRANSCEIVER_WAKE_WAIT_US);\n    }\n")
+START = "    err = twai_start();\n"
+STANDBY_ON = ("        if (released)\n        {\n"
+              "            (void)board_can_standby(s_cfg.board_port, true);\n        }\n")
+
 # (name, file, text, its replacement). Each text occurs once in its file.
 MUTANTS = [
     ("hook skipped when down", TP,
@@ -111,8 +120,8 @@ MUTANTS = [
      "    twai_port_filter_t filter = s_filter;\n    if (s_cfg.install_hook != NULL)\n    {\n        s_cfg.install_hook(s_cfg.hook_ctx, &filter);\n    }",
      "    twai_port_filter_t filter = s_filter;"),
     ("no standby release", TP,
-     "    (void)board_can_standby(s_cfg.board_port, false);\n    return ESP_OK;\n}",
-     "    return ESP_OK;\n}"),
+     "    if (released && board_can_standby(s_cfg.board_port, false) == ESP_OK)",
+     "    if (0)"),
     ("no abort on failure", TP, "        ESP_ERROR_CHECK(err);", "        (void)0;"),
     ("down status calls the driver", TP,
      "    if (s_installed)\n    {\n        const esp_err_t err = read_status(&st);",
@@ -415,6 +424,30 @@ MUTANTS = [
      "#if portNUM_PROCESSORS > 1\n", "#if 1\n"),
     ("T22: a core named by default", TP,
      "    cfg->install_core = TWAI_PORT_CORE_ANY;\n", "    cfg->install_core = 0;\n"),
+    # The trial bring-up order: out of standby, the wait, then the start.
+    ("order: the old order, started in standby", TP,
+     RELEASE + START, START + RELEASE),
+    ("order: no wait for the transceiver", TP,
+     "        esp_rom_delay_us(TRANSCEIVER_WAKE_WAIT_US);\n", "        (void)0;\n"),
+    ("order: the wait before the release", TP,
+     RELEASE,
+     "    esp_rom_delay_us(TRANSCEIVER_WAKE_WAIT_US);\n"
+     "    const bool released = !kept_lom(s_mode);\n"
+     "    if (released)\n    {\n"
+     "        (void)board_can_standby(s_cfg.board_port, false);\n    }\n"),
+    ("order: a wait with no standby line", TP,
+     "    if (released && board_can_standby(s_cfg.board_port, false) == ESP_OK)\n    {",
+     "    if (released)\n    {\n        (void)board_can_standby(s_cfg.board_port, false);"),
+    ("order: a failed start leaves it out of standby", TP,
+     STANDBY_ON + "        (void)twai_driver_uninstall();\n        return install_failed(TWAI_PORT_STEP_START, err);",
+     "        (void)twai_driver_uninstall();\n        return install_failed(TWAI_PORT_STEP_START, err);"),
+    ("order: failed alerts leave it out of standby", TP,
+     STANDBY_ON + "        (void)twai_stop();", "        (void)twai_stop();"),
+    ("order: kept listen-only released before its switch", TP,
+     "    const bool released = !kept_lom(s_mode);", "    const bool released = true;"),
+    ("order: kept listen-only never released", TP,
+     "        (void)board_can_standby(s_cfg.board_port, false);\n    }\n    return ESP_OK;\n}",
+     "    }\n    return ESP_OK;\n}"),
 ]
 
 

@@ -123,6 +123,9 @@ static void up(can_port_mode_t mode)
     CHECK(twai_port_setup(&c) == ESP_OK);
     CHECK(twai_port_install() == ESP_OK);
     clear_log();
+    /* The bring-up's wait for the transceiver is not the case's. */
+    stub_delays = 0;
+    stub.delay_us_total = 0;
 }
 
 static void send_ids(uint32_t first, int n)
@@ -172,6 +175,7 @@ static void case_install_listen_only(void)
     CHECK(twai_port_install() == ESP_OK);
     CHECK(stub.g.mode == TWAI_MODE_NORMAL);
     CHECK_CALLS("pins install start alerts status status clear_tx read_alerts standby_off");
+    CHECK(stub.delays_at_start == 0);       /* no release, so no wait before it */
     CHECK(stub_twai_dev.abort_cmds == 0);   /* nothing held: no abort */
     CHECK(stub_twai_dev.mode == TWAI_MODE_LISTEN_ONLY && stub_twai_dev.mode_set_in_reset);
     CHECK(stub_twai_dev.rec == 128 && stub_twai_dev.rec_set_in_reset);
@@ -1515,7 +1519,7 @@ static void case_t22_install(void)
     }
     stub.task_core = 1;
     CHECK(twai_port_install() == ESP_OK);
-    CHECK_CALLS("pins install start alerts standby_off");
+    CHECK_CALLS("pins install standby_off start alerts");
     CHECK(s_t22_hooks == 1);
 
     /* Already up: it installs nothing, so it is not checked. */

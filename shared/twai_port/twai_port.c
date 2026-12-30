@@ -137,6 +137,21 @@ static twai_port_switch_report_t s_switch;
 #define SWITCH_ABORT_WAIT_MAX_US    1000u
 #define SWITCH_ABORT_WAIT_STEP_US   10u
 
+/*
+ * TRIAL, not for merge: the wait between the transceiver's release from
+ * standby and the controller's start (twai_port_install()). It is longer than
+ * the longest time either board's transceiver takes from standby to normal
+ * mode, by its datasheet:
+ *   - TJA1044 (wican_pro): td(stb-norm), 7 us min, 25 us typical, 47 us max
+ *     (NXP TJA1044, Rev. 7, 16 January 2023, and Rev. 5, 23 May 2016);
+ *   - MCP2561/2 (wican_v3): tWAKE, 5 us min, 25 us typical, 40 us max
+ *     (Microchip DS20005167C, AC characteristics, parameter 10).
+ */
+#define TRANSCEIVER_WAKE_MAX_US     47u
+#define TRANSCEIVER_WAKE_WAIT_US    100u
+_Static_assert(TRANSCEIVER_WAKE_WAIT_US > TRANSCEIVER_WAKE_MAX_US,
+               "the wait must outlast the slowest transceiver's wake time");
+
 /* ----------------------------------------------------------- helpers -- */
 
 static bool mode_to_twai(can_port_mode_t mode, twai_mode_t *out)
@@ -428,9 +443,36 @@ esp_err_t twai_port_install(void)
     {
         return install_failed(TWAI_PORT_STEP_INSTALL, err);
     }
+
+    /*
+     * TRIAL, not for merge: the transceiver leaves standby before the start,
+     * so the controller's wait for 11 recessive bits at the start is made on
+     * the real bus. Started with the transceiver in standby, it can take the
+     * bus for idle and then be connected in the middle of a frame.
+     *
+     * The transmitter is on from here to the start. The controller is in
+     * reset mode until twai_start() (IDF v5.4.2 twai_driver_install_v2()),
+     * where it transmits nothing, error signals included (ESP32-C3 TRM v1.4,
+     * 31.4.1.1; ESP32-S3 TRM v1.8, 31.5.1.1); the peripheral's reset and the
+     * TX pin's routing are inside the install, with the transceiver still in
+     * standby.
+     *
+     * Not for a kept-driver port set up in listen-only: the driver starts in
+     * normal mode there, so its transceiver stays in standby until the switch
+     * below (T14). "Not supported" is a board with no standby line: no wait.
+     */
+    const bool released = !kept_lom(s_mode);
+    if (released && board_can_standby(s_cfg.board_port, false) == ESP_OK)
+    {
+        esp_rom_delay_us(TRANSCEIVER_WAKE_WAIT_US);
+    }
     err = twai_start();
     if (err != ESP_OK)
     {
+        if (released)
+        {
+            (void)board_can_standby(s_cfg.board_port, true);
+        }
         (void)twai_driver_uninstall();
         return install_failed(TWAI_PORT_STEP_START, err);
     }
@@ -442,6 +484,10 @@ esp_err_t twai_port_install(void)
     err = twai_reconfigure_alerts(TWAI_PORT_ALERTS, NULL);
     if (err != ESP_OK)
     {
+        if (released)
+        {
+            (void)board_can_standby(s_cfg.board_port, true);
+        }
         (void)twai_stop();
         (void)twai_driver_uninstall();
         return install_failed(TWAI_PORT_STEP_ALERTS, err);
@@ -473,10 +519,9 @@ esp_err_t twai_port_install(void)
                      esp_err_to_name(err));
             return err;
         }
+        /* Normal operation. "Not supported" is a board with no standby line. */
+        (void)board_can_standby(s_cfg.board_port, false);
     }
-
-    /* Normal operation. "Not supported" is a board with no standby line. */
-    (void)board_can_standby(s_cfg.board_port, false);
     return ESP_OK;
 }
 
