@@ -108,21 +108,30 @@ verification"; charge-interposer reviewer, 2026-10-31).
   - **In all 11,** the controller reported a receive error 66 to 263 us after
     its start, before it had received any whole frame. The errors were stuff
     errors, and errors at the end of the CRC.
-  - **What this shows:** the controller joined the bus in the middle of a
-    frame, and its error flag then destroyed that frame. A CAN controller
-    joins only after 11 recessive bits in a row, and no frame has 11 in a row
-    before its end. So the controller saw 11 that were not on the bus.
-  - **Why it saw them is not known.** The first explanation was that the
-    receive line of a transceiver in standby always reads recessive. It is
-    contradicted (gen-inhibit tester, 2026-12-30):
-    - With the release 50 us after the start, it predicts an error frame in
-      about 9 of 100 arms, because a frame is on the bus for about 9 % of the
-      time. There were 3 in 100.
+  - **What this shows:** the controller took a frame on the bus as faulty, and
+    its error flag then destroyed that frame.
+  - **Why is not known.** The first explanation was that the receive line of a
+    transceiver in standby always reads recessive, so that the controller
+    joined in the middle of a frame. It is contradicted (gen-inhibit tester,
+    2026-12-30):
     - The TJA1044's datasheet (Rev. 8.0, 7.1.2 and 7.2) says that after a
       wake-up request, the receive line follows the bus in standby too, but
       for phases shorter than a filter time of 0.5 to 3 us.
-  - **Hypothesis, not tested:** the filter can hide a single dominant bit
-    (2 us). Then two recessive runs in a frame can look like one run of 11.
+    - With the release 50 us after the start, it predicts an error frame in
+      about 9 of 100 arms, because a frame is on the bus for about 9 % of the
+      time. There were 3 in 100. If 9 % is right, 3 or fewer have a
+      probability of about 0.02.
+  - **Two hypotheses, not tested:**
+    - *A false idle.* A CAN controller joins only after 11 recessive bits in
+      a row. The standby filter can hide a single dominant bit (2 us). Then
+      two recessive runs in a frame can look like one run of 11, and the
+      controller joins in the middle of the frame.
+    - *A distorted frame* (charge-interposer reviewer). The controller waits
+      correctly for an idle bus. Then a frame starts while the transceiver is
+      still in standby or is changing mode, and the controller receives that
+      frame with wrong bits. With an assumed release 5 us after the start,
+      this predicts 4 to 15 in 1200 arms for a wake time of 25 to 47 us, and
+      2 to 3 in 100 with the late release. Both fit the counts.
   - **The wake times, from the datasheets:** TJA1044 (`wican_pro`) 7 us min,
     25 us typical, 47 us max; MCP2561/2 (`wican_v3`) 5, 25 and 40 us. The
     11 bits take 22 us at 500 kbit/s.
