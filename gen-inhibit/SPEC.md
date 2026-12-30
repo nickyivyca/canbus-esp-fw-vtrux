@@ -248,6 +248,17 @@ Q39*). The hardware resets the chip at once, with no software involved, so it
 can cut a frame on the wire. The transceiver's standby pin then floats, and
 its pull-up holds the transceiver in standby (14 q1).
 
+**The device causes no error frame by its own start or stop** (*added
+2026-12-30, user, Q195*). The device must not cause an error frame on the bus
+by its own start, stop, mode change or restart. There are two exceptions:
+- a reset that bypasses the software: power loss, a brown-out or a hardware
+  watchdog;
+- a frame of its own that is still not complete after the 1 ms wait at a
+  stop, a mode change or a restart (8.1; twai_port T12).
+
+The device still flags errors that it sees on the bus, as every CAN node
+must.
+
 **OBSERVE is silent in hardware.** Arming OBSERVE puts the TWAI
 controller into `TWAI_MODE_LISTEN_ONLY` itself, tearing down and re-installing
 the driver if it is up in another mode, and refuses to arm if it cannot.

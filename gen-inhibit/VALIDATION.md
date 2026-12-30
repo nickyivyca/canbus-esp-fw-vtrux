@@ -209,6 +209,17 @@ missing.
   output, read once per step.
 - **Status:** validated.
 
+### The device causes no error frame by its own start or stop
+- **Basis:** user, 2026-12-30, Q195, after the error frames at an arm on the
+  WiCAN Pro (12.4 below, Q192). Until then the spec had only a test for each
+  case: a restart, and a disarm.
+- **The two exceptions** were already approved: resets that bypass the
+  software (Q39, 2026-12-08; `shared/restart_guard` G2), and the 1 ms limit
+  of the wait (F5, 2026-12-08; `shared/twai_port` T12).
+- **Tests:** the 12.4 rows "No error frame at an arm", "A disarm waits for
+  the frame on the wire" and "no error frames at a restart".
+- **Status:** validated.
+
 ### OBSERVE is silent in hardware
 - **Basis:** rewritten 2026-09-24 (review B1). The earlier text described
   an application-silent OBSERVE with diag on top, which the firmware
