@@ -377,8 +377,8 @@ static void fail_once(const char *cs, const char *what, step_t s, gen_inhibit_mo
     if (s == ALERTS) ft_fail_alerts_config(true);
     const int n0 = ft_install_count();
     points |= 1u << UP_ENTER;
-    if (s != INSTALL) points |= 1u << START_ENTER;
-    if (s == ALERTS) points |= 1u << START_RETURN;
+    /* the alerts are enabled before the start (twai_port, tag 2026.12.30), so a failed one never reaches it */
+    if (s == START) points |= 1u << START_ENTER;
     watch();
     const esp_err_t r = gen_inhibit_set_mode(mode, 500);
     ft_fail_alerts_config(false);
