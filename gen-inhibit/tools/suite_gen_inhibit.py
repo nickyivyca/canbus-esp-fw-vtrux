@@ -1271,7 +1271,8 @@ def suite(settings):
             # their exit, the desk step on the profile's (1 when it counts a record out).
             # B28 (spec 12.4 "A disarm waits for the frame on the wire", bench half; added 2026-12-08, user,
             # F5; tester, 2026-12-09): repeated disarms from live INHIBIT on the replay, 0 witness error
-            # frames; disarm_wire_bench.py, judged on its exit
+            # frames (those after an arm are counted apart and printed, 2026-12-30);
+            # disarm_wire_bench.py, judged on its exit
             chk("B28", "baseline_b_hand.sh", ["B28"], None, ["B28_disarm_wire_bench.txt"], 1800),
             # B29 (spec 12.4 "The bus settings are fixed", bench half; added 2026-12-08, user, Q39; the config
             # round trip as the user ruled Q45, 2026-12-09): bus_settings_bench.py, judged on its exit

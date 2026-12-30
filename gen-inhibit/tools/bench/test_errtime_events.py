@@ -79,6 +79,23 @@ def ev_answer():
             "isr": isr_[::-1], "starts": [[100, 0, 1000, 2, 0], [20000000, 7, 20000500, 8, 0]], "reads": reads}
 
 
+def st_read(n):
+    """Reads of one boot for `starts`. Starts at 1, 2, 3, 4, 5 and 6 s. The pair of the error frame at
+    an arm, seqs 1-2, comes 700 and 735 us after the start at 2 s; seq 3 exactly at the start at 5 s;
+    seq 4 1,200 us after the start at 6 s. Read 1 is taken at 2.0008 s, before that start's first
+    frame. Read 2 has the rest. Read 3 is read 2 with a ring that kept only the last two starts, so
+    those at 3 and 4 s are lost, and seq 3 is moved to 4.5 s, inside the hole."""
+    pair = [[2000700, 1, 248, "other", 1, 24, 0, 1, 44, 128], [2000735, 2, 241, "other", 1, 17, 0, 9, 44, 128]]
+    if n == 1:
+        return {"probe": "gi_errtime", "now_us": 2000800, "starts_total": 2, "isr_overwritten": 0, "isr": pair,
+                "starts": [[1000000, 0, 1000300, 0, 0], [2000000, 0, None, None, 0]], "reads": []}
+    st = [[1000000, 0, 1000300, 0, 0], [2000000, 0, 2000900, 2, 0], [3000000, 2, 3000100, 2, 0],
+          [4000000, 2, 4000100, 2, 0], [5000000, 2, 5000400, 3, 0], [6000000, 3, None, None, 0]]
+    third = isr(5000000, 3) if n == 2 else isr(4500000, 3)
+    return {"probe": "gi_errtime", "now_us": 6500000, "starts_total": 6, "isr_overwritten": 0,
+            "isr": pair + [third, isr(6001200, 4)], "starts": st if n == 2 else st[-2:], "reads": []}
+
+
 def evs_at(t_recs):
     return [{"first_us": t, "first_seq": k, "n": 1, "spread_us": 0, "t_rec_us": t} for k, t in enumerate(t_recs)]
 
@@ -194,6 +211,39 @@ def main():
          and E.trip6(evs_at([5000] * 199))["trip_at_us"] is None),
         ("events: another probe's answer is refused", lambda: ev_refused({"probe": "gi_txabort"})),
     ]
+    ST = E.by_driver_start                                                              # noqa: E731
+    firsts = lambda *rs: [(b["start_us"], b["first_isr_after_us"]) for b in ST(list(rs))["with_isr"]]  # noqa: E731
+
+    def st_refused(*rs):
+        try:
+            ST(list(rs))
+        except ValueError:
+            return True
+        return False
+
+    checks += [
+        ("starts: per start with an interrupt, the time from the start to the first one",
+         lambda: firsts(st_read(1), st_read(2)) == [(2000000, 700), (5000000, 0), (6000000, 1200)]),
+        ("starts: the pair's times, segments and counters",
+         lambda: [(r["after_us"], r["seg"], r["tec"], r["rec"]) for r in ST([st_read(1), st_read(2)])["with_isr"][0]["isr"]]
+         == [(700, 24, 0, 1), (735, 17, 0, 9)]),
+        ("starts: the first frame's time comes from the later read when the earlier one lacked it",
+         lambda: [b["first_rx_after_us"] for b in ST([st_read(1), st_read(2)])["with_isr"]] == [900, 400, None]
+         and ST([st_read(1)])["with_isr"][0]["first_rx_after_us"] is None),
+        ("starts: rows in two reads count once",
+         lambda: (lambda s: (s["starts_total"], s["starts_seen"], s["starts_missing"], s["isr_rows"]))(
+             ST([st_read(1), st_read(2)])) == (6, 6, 0, 4)),
+        ("starts: a start lost between two reads is missing, and an interrupt in the hole has no start",
+         lambda: (lambda s: (s["starts_missing"], s["isr_unknown_start"], [b["start_us"] for b in s["with_isr"]]))(
+             ST([st_read(1), st_read(3)])) == (2, [[4500000, 3]], [2000000, 6000000])),
+        ("starts: a first read whose ring lost rows leaves a hole back to the boot",
+         lambda: (lambda s: (s["starts_missing"], len(s["isr_unknown_start"])))(ST([st_read(3)])) == (4, 3)),
+        ("starts: an interrupt before any start has none",
+         lambda: ST([dict(st_read(1), isr=[isr(10, 1)])])["isr_unknown_start"] == [[10, 1]]),
+        ("starts: reads out of order, or of two boots, are refused",
+         lambda: st_refused(st_read(2), st_read(1)) and st_refused(st_read(2), dict(st_read(2), now_us=9000000, starts_total=1))),
+        ("starts: another probe's answer is refused", lambda: st_refused({"probe": "gi_txabort"})),
+    ]
     d = tempfile.mkdtemp(prefix="ee_", dir=gi_paths.scratch("test_errtime_events"))
     try:
         p1, p2, p3 = (os.path.join(d, n) for n in ("fetch.json", "bare.json", "other.json"))
@@ -223,6 +273,17 @@ def main():
             ("events: a W that is not a number, exit 2", lambda: E.main(["events", p4, "--w-us", "1ms"]) == 2),
             ("events: a missing file, exit 2", lambda: E.main(["events", os.path.join(d, "no.json")]) == 2),
             ("events: another probe's answer, exit 2", lambda: E.main(["events", p3]) == 2),
+        ]
+        s1, s2 = os.path.join(d, "s1.json"), os.path.join(d, "s2.json")
+        for p, n in ((s1, 1), (s2, 2)):
+            with open(p, "w") as f:
+                json.dump({"label": "s", "answer": st_read(n)}, f)
+        checks += [
+            ("starts: exit 0 and the summary",
+             lambda: E.main(["starts", s1, s2, "--out", out]) == 0 and len(json.load(open(out))["with_isr"]) == 3),
+            ("starts: a missing file, another probe's answer, or no answer, exit 2",
+             lambda: E.main(["starts", os.path.join(d, "no.json")]) == 2 and E.main(["starts", p3]) == 2
+             and E.main(["starts", s2, s1]) == 2),
         ]
         fails = run_checks(checks)
     finally:
@@ -264,7 +325,20 @@ MUTANTS = [
      'ts = sorted((e["t_rec_us"] or 0) for e in evs)'),
     ("events not split by driver start", "es = [e for e in evs if e[\"first_seq\"] > s[1] and (hi is None or e[\"first_seq\"] <= hi)]",
      "es = list(evs)"),
-    ("events: other probes accepted", 'ans.get("probe") != "gi_errtime":\n        raise ValueError("not a /gi_errtime answer")\n    rows = isr_rows(ans)\n    reads = sorted((r for r in ans.get("reads") or [] if isinstance(r, list) and len(r) >= 3), key=lambda r: r[0])\n    starts = sorted(',
+    # starts (2026-12-30)
+    ("starts: a lost start not noticed", "        if total - seen_total > len(rows):", "        if False:"),
+    ("starts: an interrupt in a hole given to the older start", "if s is None or any(lo <= r[0] < hi for lo, hi, _n in holes):",
+     "if s is None:"),
+    ("starts: the interrupt at the start's own time given to the one before", "if t <= r[0]), default=None)",
+     "if t < r[0]), default=None)"),
+    ("starts: the last interrupt's time as the first", '"first_isr_after_us": per[s][0][0] - s',
+     '"first_isr_after_us": per[s][-1][0] - s'),
+    ("starts: the earlier read's row kept", "            starts[s[0]] = s  ", "            starts.setdefault(s[0], s)  "),
+    ("starts: two boots joined", "if (last_now is not None and now <= last_now) or total < seen_total:",
+     "if last_now is not None and now <= last_now:"),
+    ("starts: reads out of order joined", "if (last_now is not None and now <= last_now) or total < seen_total:",
+     "if False:"),
+    ("events: other probes accepted",'ans.get("probe") != "gi_errtime":\n        raise ValueError("not a /gi_errtime answer")\n    rows = isr_rows(ans)\n    reads = sorted((r for r in ans.get("reads") or [] if isinstance(r, list) and len(r) >= 3), key=lambda r: r[0])\n    starts = sorted(',
      'ans.get("probe") == "nothing":\n        raise ValueError("not a /gi_errtime answer")\n    rows = isr_rows(ans)\n    reads = sorted((r for r in ans.get("reads") or [] if isinstance(r, list) and len(r) >= 3), key=lambda r: r[0])\n    starts = sorted('),
 ]
 
