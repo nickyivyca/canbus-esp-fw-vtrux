@@ -202,7 +202,7 @@ static long own(const char *key)
 /* ---------------------------------------------------------------- the truck -- */
 
 /* Coasting at 65 mph, the VCM idling the engine: M4.1's conditions. */
-static struct { int rpm, road, b0, ref; double off; int fault, key, scan, b5, b7; bool monitors, slow, hold; int vcm_dlc; uint32_t lost; double gen_off; } T;
+static struct { int rpm, road, b0, ref; double off; int fault, key, scan, b5, b7; bool monitors, slow, hold, traffic; int vcm_dlc; uint32_t lost; double gen_off; } T;
 static uint8_t g_ctr;
 static long    g_vcm;      /* the VCM's 0x051 frames */
 static uint8_t g_vcm_last[8];
@@ -258,7 +258,8 @@ static void ten_ms(void)
         if (twai_fake_sent(i)->id == 0x051) g_told = nm_of(twai_fake_sent(i)->data);
     if (T.hold) return;
     if (T.slow) ft_run(t0 + 80 * MS - ft_now());
-    while (ft_now() < t0 + 10 * MS) ft_run(500);
+    /* the truck's other traffic, if a case asks for it: the worker sees a completion when a frame wakes it */
+    while (ft_now() < t0 + 10 * MS) { if (T.traffic) { memset(d, 0, 8); put(0x120, d, 8); } ft_run(T.traffic ? 200 : 500); }
 }
 
 static void drive(double s) { for (int i = 0; i < (int)(s * 100 + 0.5); i++) ten_ms(); }
@@ -463,6 +464,7 @@ static void em_releases(void)
     /* Recorded, not judged: SPEC 5.1 item 4 names the inhibit's answers, not the module's. With the inhibit
      * in PASSIVE the diag pages go out during a run: how long after the last answer was complete. */
     gen_inhibit_set_mode(GEN_INHIBIT_PASSIVE, 500);
+    T.traffic = true;
     drive_until("run", "true", 3.0);
     const int from = twai_fake_wire_count();
     drive(5.0);
