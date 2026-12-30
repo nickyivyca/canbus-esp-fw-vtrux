@@ -55,7 +55,8 @@
  *   pg_times       copies that take 30, 400 and 30 us: snapshot_us is the last one's, and
  *                  snapshot_us_max the longest, also on a page without an answer.
  *
- * Not here: the 50 us limit of a copy (its time on the chip: the bench).
+ * Not here: a copy's limit, 50 us on the WiCAN OBD and 200 us on the WiCAN Pro (its time on
+ * the chip: the bench, tools/bench/snapshot_time.py).
  *
  * One line per verdict: RESULT <case> <req> PASS|NOT-AS-SPECIFIED|VOID <detail>.
  * Exit 0 only when every line is PASS. Gen-inhibit tester, 2026-12-29.
