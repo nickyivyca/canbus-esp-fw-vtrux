@@ -443,6 +443,53 @@ static void see_departure(gs_t *s, int64_t now, bool at_deadline)
         h->spin_us(h->ctx, GS_REREAD_GAP_US);
         b = h->abort_if_awaiting(h->ctx);""",
      "F5: a stand-down held past the bound is aborted on every pass"),
+
+    # An abort that lands in the arbitration field (spec 5.2 item 9; the WiCAN
+    # Pro's outcome: user, 2026-12-30, Q193). The command was issued and the
+    # buffer still reads TRANSMITTING: the loop must wait for the result.
+    ("item 9: the loop ends while an issued command has no result yet",
+     "gi_sched.c",
+     """     * bound (a withdrawn inhibit), only a free buffer ends this loop.
+     */
+    return false;""",
+     """     * bound (a withdrawn inhibit), only a free buffer ends this loop.
+     */
+    return s->abort_cmds_this > 0;""",
+     "the read/abort race: the loop still recovers"),
+
+    # The model's own part of it.
+    ("model: an abort in the arbitration field never removes the frame",
+     "fake_buf.c",
+     """        g.removes_at_loss = g_race_removes;""",
+     """        g.removes_at_loss = false;""",
+     "model: an abort in the arbitration field, by chip"),
+
+    ("model: it always removes the frame",
+     "fake_buf.c",
+     """        g.removes_at_loss = g_race_removes;""",
+     """        g.removes_at_loss = true;""",
+     "model: an abort in the arbitration field, by chip"),
+
+    ("model: the frame it removes reaches the wire",
+     "fake_buf.c",
+     """                g.removes_at_loss = false;
+                fb_freed();""",
+     """                g.removes_at_loss = false;
+                if (g.wire_n < FB_MAX) { g.wire[g.wire_n++] = g.f; }
+                fb_freed();""",
+     "model: an abort in the arbitration field, by chip"),
+
+    ("model: the frame is removed at the command, not when it loses",
+     "fake_buf.c",
+     """        g.noeffect_lose_after = g.race_lose_after;""",
+     """        g.noeffect_lose_after = g_race_removes ? 1 : g.race_lose_after;""",
+     "model: an abort in the arbitration field, by chip"),
+
+    ("model: every abort races",
+     "fake_buf.c",
+     """        g.race_armed = false;""",
+     """        g.race_armed = true;""",
+     "model: an abort in the arbitration field, by chip"),
 ]
 
 
@@ -523,7 +570,8 @@ def main():
                 for f in files:
                     os.utime(os.path.join(root, f), None)
 
-            target = os.path.join(m, fname)
+            # The model's own mutants are in this folder's copy.
+            target = os.path.join(wd if fname == "fake_buf.c" else m, fname)
             with open(target) as fh:
                 body = fh.read()
             # A mutation is one (old, new) pair, or, with `new` None, a list of
