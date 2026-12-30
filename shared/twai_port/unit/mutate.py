@@ -47,8 +47,10 @@ REABORT = ("        /* While the driver holds a frame, the abort again at each r
 # The wait's T21 read: whether the driver is still running (bus-off).
 BUSOFF_READ = "        *ended_bus_off = read && st.state != TWAI_STATE_RUNNING;\n"
 
-# The bring-up (T4, T5): the alerts' enable, the transceiver's release and
-# wait, the start after them, and the standby a failed start goes back to.
+# The bring-up (T4, T5): the driver's install, the alerts' enable, the
+# transceiver's release and wait, the start after them, and the standby a
+# failed start goes back to.
+DRIVER_INSTALL = "    err = twai_driver_install(&g, &s_timing, &f);\n"
 ALERTS = ("    err = twai_reconfigure_alerts(TWAI_PORT_ALERTS, NULL);\n"
           "    if (err != ESP_OK)\n    {\n"
           "        (void)twai_driver_uninstall();\n"
@@ -62,8 +64,8 @@ STANDBY_ON = ("        if (released)\n        {\n"
 START_FAILED = ("        return install_failed(TWAI_PORT_STEP_START, err);\n    }\n")
 
 # (name, file, text, its replacement). Each text occurs once in its file. A
-# mutant that moves code gives two tuples of the same length: each text and
-# its own replacement.
+# mutant that moves code gives two tuples of the same length, each text and
+# its own replacement, made in order: the removal first.
 MUTANTS = [
     ("hook skipped when down", TP,
      "    if (s_cfg.pre_teardown != NULL)\n    {\n        s_cfg.pre_teardown(s_cfg.hook_ctx);\n    }\n    if (!s_installed)\n    {\n        return ESP_OK;\n    }",
@@ -455,6 +457,16 @@ MUTANTS = [
      (ALERTS, START), ("", ALERTS + START)),
     ("order: kept listen-only released before its switch", TP,
      "    const bool released = !kept_lom(s_mode);", "    const bool released = true;"),
+    # The exception by the recorded mode: a first install after a mode change
+    # made while down, and T14's fallback, each on its own.
+    ("order: a first install's exception by the setup's mode", TP,
+     "    const bool released = !kept_lom(s_mode);",
+     "    const bool released = !kept_lom(s_count.bring_ups == 0 ? s_cfg.mode : s_mode);"),
+    ("order: a later install's exception by the setup's mode", TP,
+     "    const bool released = !kept_lom(s_mode);",
+     "    const bool released = !kept_lom(s_count.bring_ups != 0 ? s_cfg.mode : s_mode);"),
+    ("order: released before the driver's install", TP,
+     (RELEASE, DRIVER_INSTALL), ("", RELEASE + DRIVER_INSTALL)),
     ("order: kept listen-only never released", TP,
      "        (void)board_can_standby(s_cfg.board_port, false);\n    }\n    return ESP_OK;\n}",
      "    }\n    return ESP_OK;\n}"),

@@ -194,6 +194,33 @@ static void case_install_listen_only(void)
     CHECK(s_count.tx_refused == 1 && s_count.tx_frames == 0);
 }
 
+/* T4's exception goes by the recorded mode, not by the setup's: the mode
+ * changed while the port is down, each way, before the first install. */
+static void case_install_after_mode_change_down(void)
+{
+    twai_port_config_t c;
+    twai_port_config_defaults(&c);
+    c.on_install_fail = TWAI_PORT_INSTALL_FAIL_REPORT;
+    c.kept_driver_switch = true;
+    c.mode = CAN_PORT_MODE_NORMAL;
+    CHECK(twai_port_setup(&c) == ESP_OK);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(twai_port_install() == ESP_OK);
+    /* In standby through the start and the switch, released last. */
+    CHECK_CALLS("pins install alerts start status status clear_tx read_alerts standby_off");
+    CHECK(stub.delays_at_start == 0);
+    CHECK(stub.mode_at_release == TWAI_MODE_LISTEN_ONLY && s_tx_block);
+
+    reset();
+    c.mode = CAN_PORT_MODE_LISTEN_ONLY;
+    CHECK(twai_port_setup(&c) == ESP_OK);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
+    CHECK(twai_port_install() == ESP_OK);
+    /* No exception: released, awake, then started. */
+    CHECK_CALLS("pins install alerts standby_off start");
+    CHECK(stub.start_awake_us > 47 && !s_tx_block);
+}
+
 /*
  * Normal to listen-only with frames held, the head in transmission (TS = 1)
  * and sent in the wait (the user's T17 ruling, 2026-11-28): still in normal
@@ -606,6 +633,10 @@ static void case_switch_driver_stuck(void)
     CHECK(s_resets == 3 && stub.g.mode == TWAI_MODE_NORMAL);
     CHECK(s_count.bring_ups == 2 && s_installed);
     CHECK(stub.n_standby == 2 && stub.standby[0] && !stub.standby[1]);
+    /* T4's exception: the port was set up in normal mode, and the fallback's
+     * install starts in standby all the same, released once listen-only. */
+    CHECK(stub.standby_at_start == 1);
+    CHECK(stub.mode_at_release == TWAI_MODE_LISTEN_ONLY);
     CHECK(stub_twai_dev.enter_reset_cmds == 1);     /* the install's switch */
     CHECK(stub_twai_dev.mode == TWAI_MODE_LISTEN_ONLY && stub_twai_dev.rec == 128);
     CHECK(r.rec_written == 128 && r.rec_read_back == 128);
@@ -1652,6 +1683,7 @@ int main(void)
     static const struct { const char *name; void (*fn)(void); } cases[] = {
         { "setup", case_setup },
         { "install_listen_only", case_install_listen_only },
+        { "install_after_mode_change_down", case_install_after_mode_change_down },
         { "switch_to_listen_only", case_switch_to_listen_only },
         { "switch_aborts_head", case_switch_aborts_head },
         { "switch_head_attempt_fails", case_switch_head_attempt_fails },
