@@ -4404,6 +4404,27 @@ computed once, at the first page request, not on the boot path (user, 2026-12-12
   digest.
 - **Run files:** `runs/force_host_1b86ad82/` (`specshim/boot_sha.txt`, `mut_bootsha.txt`).
 
+### How long the page's copy takes (tester, 2026-12-30, `501d5333` `pro_man`)
+
+**The worker's copy for the status page, on the WiCAN Pro -- tester, 2026-12-30, 11:05, on
+`501d5333` `pro_man`. Result: AS SPECIFIED, at most 53 us in the median against a limit of 200 us.**
+Spec 11, "A status reading is one snapshot" (the Pro's limit: user, 2026-12-30, Q194). The WiCAN
+OBD, with its limit of 50 us, is not run: it is on the truck.
+
+- **The unit and the image:** as in the 12.4 entry "No error frame at an arm".
+- **How:** `snapshot_time.py` at `30379e04`, 200 pages in each mode, read back to back. Judged is the
+  median, because most copies are not interrupted (gen-inhibit reviewer, 2026-12-30).
+
+| Mode | Bus | Median | Shortest | Longest |
+|---|---|---|---|---|
+| OFF | quiet | 39 us | 37 us | 55 us |
+| INHIBIT | the truck's traffic replayed, 2456 frames/s | 53 us | 30 us | 96 us |
+
+- **Can-fail:** `test_snapshot_time.py --mutants`, 11 of 11.
+- **Run files:** `runs/arm_row_501d5333_20261230/snapshot_off.json`,
+  `runs/arm_row_501d5333_20261230/snapshot_inhibit.json` and
+  `runs/arm_row_501d5333_20261230/e4_replay.json`.
+
 ## 12.1 Reading the result
 
 > **Implementor self-test, not tester evidence.** Produced by the implementing session while it was testing its own work, before the tester role existed (user, 2026-10-07). It closes nothing and is expected to go stale; the tester replaces it with its own result.
@@ -15492,6 +15513,38 @@ trip's reason stays until its latch is cleared".
 - **Run files.** `runs/first_trip_reason_6f40f6cf/`: `results.txt` (each part's exit code),
   `first_trip*.txt`, `specshim/first_trip.txt`, `product_mutants--firsttrip.txt`, `core_diff*.txt`,
   `ref_move/` (the runs against `53a40d85`), and the other host suites on the same commit.
+
+### No error frame at an arm (tester, 2026-12-30, `501d5333` `pro_man`)
+
+**The row "No error frame at an arm" on the WiCAN Pro -- tester, 2026-12-30, 11:07 to 11:33, on
+`501d5333` `pro_man`. Result: AS SPECIFIED. 500 arms from OFF put 0 error frames on the bus. On the
+WiCAN OBD: NOT RUN.** Spec 12.4 (added 2026-12-30, user, Q192), 3, 8.1 row 1; twai_port T4.
+
+- **The unit:** the bench's WiCAN Pro (`wican_pro`, ESP32-S3), and not the WiCAN OBD of the other
+  entries. Its MAC is in `$REVERSE_IT_DIR/firmware/bench-holder.md`.
+- **The image:** ELF `3f18e122...`, a dev build of gen-inhibit/main `501d5333`, with twai_port at
+  tag `2026.12.30`. The page named it after the load and after the run.
+- **How:** `disarm_wire_bench.py --cycles 500 --seed 1 --arm-row` at `30379e04`. The PCAN replayed
+  the truck's interlock slice, and the Kvaser was the witness, on its hardware clock. The X2 was held
+  in its ROM loader. The bus load was 10.5 %. Each arm went live, and each was disarmed.
+- **Also in this run:** 0 error frames at the 500 disarms and in the whole run. So the bench half of
+  "A disarm waits for the frame on the wire" passes on the WiCAN Pro too.
+- **The machine:** the resource record over the run is clean.
+- **The WiCAN OBD is not run, because it is on the truck** (user, 2026-12-28). The row waits until
+  it is next off the truck. It must pass there before an OBD image with the new start order goes on
+  the truck (gen-inhibit reviewer, 2026-12-30).
+- **Can-fail:** the same test on an image that releases the transceiver 50 us after the
+  controller's start: `45340141`, a measurement build that is never merged, with twai_port at
+  `30d9a44e`. FAIL: 3 error frames in 100 arms, in cycles 7, 24 and 79. At that rate, 500 arms would
+  show none about 2 times in 10 million. That run was made before the tool judged this row. It is
+  judged by `disarm_wire_bench.py --judge` at `30379e04`.
+- **The old start order,** for comparison: 11 error frames in 1200 arms, against 0 in 1200 with a
+  trial of the new order, on the error-timing build (`gen-inhibit/VALIDATION.md` 12.4).
+- **What it does not show.** 0 in 500 does not prove a rate of zero: a true rate of 0.6 % per arm
+  would give this result 1 time in 20. The replay's bus load is low.
+- **Run files:** `runs/arm_row_501d5333_20261230/`: `disarm_wire_20261230T110726.json` and its
+  witness file, `images/`, `harness_head.txt`. The can-fail: `runs/pro_bringup_20261229/b6/` and
+  `runs/pro_bringup_20261229/images/late_45340141_pro_errtime.elf`.
 
 ## 13 Known not to be implemented
 
