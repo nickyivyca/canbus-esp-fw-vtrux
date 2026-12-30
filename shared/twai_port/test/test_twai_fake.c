@@ -1144,6 +1144,81 @@ static void case_arb_loss(void)
     CHECK(twai_fake_arb_lost_kept() == 1);
 }
 
+/* An abort that lands as the frame enters arbitration (twai_fake_race_next_abort). */
+static void raced(twai_fake_arb_loss_t loss, int64_t lose_after)
+{
+    twai_message_t m = msg(0x100, 8);
+    up(TWAI_MODE_NORMAL, 5, 5, TXALERTS | TWAI_ALERT_ARB_LOST, true);
+    twai_fake_set_arb_loss(loss);
+    twai_fake_stall_next(1);
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    m.identifier = 0x101;
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    twai_fake_advance(1000);
+    twai_fake_race_next_abort(lose_after);
+    CHECK((twai_ll_get_status(TWAI_LL_GET_HW(0)) & TXBITS) == 0);       /* awaiting, as the caller reads it */
+    twai_ll_set_cmd_abort_tx(TWAI_LL_GET_HW(0));
+    CHECK((twai_ll_get_status(TWAI_LL_GET_HW(0)) & TXBITS) == TWAI_LL_STATUS_TS);
+    CHECK(twai_fake_ll_aborts() == 1 && twai_fake_ll_aborts_while_tx() == 1 && twai_fake_ll_removed() == 0);
+}
+
+static void case_abort_race(void)
+{
+    twai_dev_t *hw = TWAI_LL_GET_HW(0);
+    g_case = "race, ABORTED (the Pro's S3): out 30 us after the abort, TX_SUCCESS and ARB_LOST, never on the wire";
+    raced(TWAI_FAKE_ARB_LOSS_ABORTED, 30);
+    twai_fake_advance(29);
+    CHECK(twai_fake_arb_lost_aborted() == 0 && twai_fake_tx_pending() == 2);
+    twai_fake_advance(1);
+    CHECK(twai_fake_arb_lost_aborted() == 1 && twai_fake_tx_pending() == 1);
+    CHECK(read_alerts() == (TWAI_ALERT_TX_SUCCESS | TWAI_ALERT_ARB_LOST) && twai_fake_wire_count() == 0);
+    g_case = "race: the next frame is an ordinary one, sent after its whole air time";
+    twai_fake_advance(221);
+    CHECK(twai_fake_wire_count() == 0);
+    twai_fake_advance(1);
+    CHECK(twai_fake_wire_count() == 1 && twai_fake_wire(0)->id == 0x101);
+
+    g_case = "race, KEPT (the C3): no effect, ARB_LOST only; awaiting again at 30 us, where the next abort removes it";
+    raced(TWAI_FAKE_ARB_LOSS_KEPT, 30);
+    twai_fake_advance(30);
+    CHECK(twai_fake_arb_lost_kept() == 1 && read_alerts() == TWAI_ALERT_ARB_LOST && twai_fake_tx_pending() == 2);
+    CHECK((twai_ll_get_status(hw) & TXBITS) == 0);
+    twai_ll_set_cmd_abort_tx(hw);
+    CHECK(twai_fake_ll_aborts_while_tx() == 1 && twai_fake_ll_removed() == 1);
+    CHECK(read_alerts() == TWAI_ALERT_TX_SUCCESS && twai_fake_wire_count() == 0);
+
+    g_case = "race, no loss: the frame wins and is sent one air time after the abort";
+    raced(TWAI_FAKE_ARB_LOSS_NONE, 30);
+    twai_fake_advance(221);
+    CHECK(twai_fake_wire_count() == 0);
+    twai_fake_advance(1);
+    CHECK(twai_fake_wire_count() == 1 && twai_fake_wire(0)->id == 0x100 && read_alerts() == TWAI_ALERT_TX_SUCCESS);
+
+    g_case = "race, 0: the frame loses at the end of its air time";
+    raced(TWAI_FAKE_ARB_LOSS_ABORTED, 0);
+    twai_fake_advance(221);
+    CHECK(twai_fake_arb_lost_aborted() == 0);
+    twai_fake_advance(1);
+    CHECK(twai_fake_arb_lost_aborted() == 1);
+
+    g_case = "race: one abort only, and none left over at a reset";
+    {
+        twai_message_t m = msg(0x102, 8);
+        raced(TWAI_FAKE_ARB_LOSS_ABORTED, 30);
+        twai_fake_advance(1000);
+        twai_fake_stall_next(1);
+        CHECK(twai_transmit(&m, 0) == ESP_OK);
+        twai_ll_set_cmd_abort_tx(hw);
+        CHECK(twai_fake_ll_removed() == 2 && twai_fake_ll_aborts_while_tx() == 1);  /* the raced one, then this */
+        twai_fake_race_next_abort(30);
+        up(TWAI_MODE_NORMAL, 5, 5, TXALERTS, true);
+        twai_fake_stall_next(1);
+        CHECK(twai_transmit(&m, 0) == ESP_OK);
+        twai_ll_set_cmd_abort_tx(hw);
+        CHECK(twai_fake_ll_removed() == 1 && twai_fake_ll_aborts_while_tx() == 0);
+    }
+}
+
 static void case_ack_errors_and_flags(void)
 {
     twai_message_t m = msg(0x100, 8);
@@ -1509,6 +1584,7 @@ int main(void)
     case_reset_tx();
     case_abort_unacked();
     case_arb_loss();
+    case_abort_race();
     case_ack_errors_and_flags();
     case_switch_s3();
     case_two_cores();

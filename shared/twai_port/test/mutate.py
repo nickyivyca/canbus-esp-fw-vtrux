@@ -470,14 +470,14 @@ MUTANTS = [
     # the lost arbitration at an abort (twai_fake_set_arb_loss; T19 run
     # bench_probe_35b59913, phase contend)
     ("arbitration never lost",
-     "        if (g_abort_pend && !failed && g_arb_loss != TWAI_FAKE_ARB_LOSS_NONE && !g_buf_arb_done)",
-     "        if (0)"),
+     "        const bool loses = g_abort_pend && !failed && g_arb_loss != TWAI_FAKE_ARB_LOSS_NONE && !g_buf_arb_done;",
+     "        const bool loses = false;"),
     ("arbitration lost with no abort",
-     "        if (g_abort_pend && !failed && g_arb_loss != TWAI_FAKE_ARB_LOSS_NONE && !g_buf_arb_done)",
-     "        if (!failed && g_arb_loss != TWAI_FAKE_ARB_LOSS_NONE && !g_buf_arb_done)"),
+     "        const bool loses = g_abort_pend && !failed && g_arb_loss != TWAI_FAKE_ARB_LOSS_NONE && !g_buf_arb_done;",
+     "        const bool loses = !failed && g_arb_loss != TWAI_FAKE_ARB_LOSS_NONE && !g_buf_arb_done;"),
     ("arbitration lost twice by one frame",
-     "        if (g_abort_pend && !failed && g_arb_loss != TWAI_FAKE_ARB_LOSS_NONE && !g_buf_arb_done)",
-     "        if (g_abort_pend && !failed && g_arb_loss != TWAI_FAKE_ARB_LOSS_NONE)"),
+     "        const bool loses = g_abort_pend && !failed && g_arb_loss != TWAI_FAKE_ARB_LOSS_NONE && !g_buf_arb_done;",
+     "        const bool loses = g_abort_pend && !failed && g_arb_loss != TWAI_FAKE_ARB_LOSS_NONE;"),
     ("arbitration lost by default",
      "    g_arb_loss = TWAI_FAKE_ARB_LOSS_NONE;\n",
      "    g_arb_loss = TWAI_FAKE_ARB_LOSS_ABORTED;\n"),
@@ -510,6 +510,17 @@ MUTANTS = [
      "        abort_remove(t);\n        return;\n"),
     ("KEPT tried again", "        g_buf.stalled = true;\n        return;\n", "        return;\n"),
     ("KEPT not counted", "        g_arb_lost_kept++;\n", ""),
+    # an abort that lands as the frame enters arbitration (twai_fake_race_next_abort)
+    ("no race", "    if (g_race && g_buf_tr && !buf_transmitting())\n", "    if (0)\n"),
+    ("the race at every abort", "        g_race = g_buf.stalled = false;\n", "        g_buf.stalled = false;\n"),
+    ("the race starts no attempt", "        g_race = g_buf.stalled = false;\n", "        g_race = false;\n"),
+    ("the raced attempt dated from the frame's load",
+     "        g_buf_start = twai_fake_now();\n        g_attempts = 0;\n        g_buf_lose = g_race_lose;\n",
+     "        g_attempts = 0;\n        g_buf_lose = g_race_lose;\n"),
+    ("the raced frame loses at its air time's end", "        g_buf_lose = g_race_lose;\n", ""),
+    ("the raced loss kept for a frame that wins",
+     "(loses && g_buf_lose > 0 ? g_buf_lose : air_for(&g_buf.f))", "(g_buf_lose > 0 ? g_buf_lose : air_for(&g_buf.f))"),
+    ("the race left armed at a fake reset", "    g_race = false;\n    g_race_lose", "    g_race_lose"),
 ]
 
 
