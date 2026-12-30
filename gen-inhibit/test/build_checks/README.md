@@ -56,6 +56,10 @@ the row holds every image to this.
   either reading cannot be made, the row is NO REFERENCE.
 - **When a variant has the module,** this row must know that variant. It must then
   still hold for every WiCAN OBD image (spec 2: "never").
+- **On whole images** (2026-12-29, a throwaway worktree at `bb5b7f1b`): `man` and
+  `pro_man` pass the row. With `gi_engmon.c` added to the sources in
+  `main/CMakeLists.txt`, both fail it by the build's record. With `-u em_frame` on
+  the link too, both fail it by the ELF alone as well.
 
 ## Two boards
 
