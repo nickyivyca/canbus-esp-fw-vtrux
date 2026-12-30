@@ -21,14 +21,20 @@ JUDGED (exit 0 PASS, 1 FAIL):
   - the witness clock is on the hardware stamps (x2_jam_cases.Witness.clocked(); a receipt
     clock makes the run VOID).
 COUNTED APART (2026-12-30, the gen-inhibit reviewer's ruling: the row is about disarms):
-  bus-error frames from an arm's POST to 0.5 s after its answer. They do not fail the run, and
+  bus-error frames from an arm's POST to 0.5 s after its answer. They do not fail that row, and
   the VERDICT line always gives their number, their cycles and their times after the POST.
+THE ROW "NO ERROR FRAME AT AN ARM" (spec 12.4, added 2026-12-30, user, Q192): 500 arms from OFF
+put 0 error frames on the bus after an arm. With --arm-row the run is judged for it too, on a line
+of its own ("ARM ROW"): FAIL on any error frame after an arm, however many arms; VOID with fewer
+than 500 arms, a cycle not done, or no witness; else PASS. Every arm here is from OFF. The exit is
+then 0 only if both rows pass, and 1 if one fails.
 RECORDED, not judged: each disarm's reply, the page's mode after it, the device's 0x051
 answers in the 0.5 s before each disarm (it was live and answering) and after it (none
 expected: mode 0 releases the bus), the sender's errors.
 
     GI_WICAN_SSID=... python3.13 -B disarm_wire_bench.py --out <folder> [--cycles 30] [--seed N]
-                                                         [--errtime-every N]
+                                                         [--errtime-every N] [--arm-row]
+    python3.13 -B disarm_wire_bench.py --judge <record.json>      (a saved run, both rows; no bench)
 GI_RUNS_DIR is the default --out (the chain runner's check folder). Writes
 disarm_wire_<stamp>.json and its witness file. --errtime-every N (1 to 16, an errtime build
 only): GET /gi_errtime before the replay, after every N-th cycle and after the last one, in
@@ -53,6 +59,7 @@ BEFORE_S, AFTER_S = 0.1, 1.5         # the window around a disarm whose error fr
 ARM_S = 0.5                          # after an arm's answer: its error frames are counted apart
 ANSWER_WIN_S = 0.5
 SETTLE_S = 0.5                        # after mode 0 reads back, before the next arm
+ROW_ARMS = 500                        # 12.4 "No error frame at an arm"
 ERRTIME_RING = 16                     # /gi_errtime's "starts" rows; one driver start per arm
 
 
@@ -117,6 +124,43 @@ def analyse(cycles, frames, errs, t_start, t_end):
         out["why"] = "%d disarms from live INHIBIT, 0 bus-error frames at a disarm or elsewhere" % len(done)
     out["why"] += "; " + arm_text
     return out
+
+
+def arm_row(an):
+    """(verdict, why) of 12.4's row "No error frame at an arm", from analyse()'s result."""
+    bad, n = an["errors_after_arm"], an["cycles_done"]
+    if an.get("witness_void"):
+        return "VOID", an["why"]
+    if bad:
+        return "FAIL", "%d error frame(s) after an arm in %d arms: %s" % (
+            len(bad), n, ", ".join("cycle %(k)d %(after_post_ms).1f ms" % e for e in bad))
+    if n < ROW_ARMS or n < len(an["per_cycle"]):
+        return "VOID", "0 error frames after an arm, but %d of %d cycles done, and the row needs %d arms" % (
+            n, len(an["per_cycle"]), ROW_ARMS)
+    return "PASS", "0 error frames after an arm in %d arms from OFF" % n
+
+
+def both_rows(disarm, arm):
+    """The exit code: 0 both PASS, 1 one FAILs, 2 else."""
+    return 1 if "FAIL" in (disarm, arm) else 0 if (disarm, arm) == ("PASS", "PASS") else 2
+
+
+def judge(path):
+    """Both rows of a saved run, judged again from its record and its witness file."""
+    import gzip
+    with open(path, encoding="ascii") as fh:
+        rec = json.load(fh)
+    with gzip.open(os.path.join(os.path.dirname(path), rec["witness_file"]), "rt") as fh:
+        wit = json.load(fh)
+    an = analyse(rec["cycles"], [tuple(f) for f in wit["frames"]], wit["errs"], rec["replay_start"], rec["replay_end"])
+    was = rec["analysis"]
+    if was["verdict"] == "VOID" and was["why"].startswith("the witness"):
+        an.update(verdict="VOID", why=was["why"], witness_void=True)
+    print("%s, elf %s, %d cycles" % (rec["when"], rec["elf_sha256"][:16], len(rec["cycles"])))
+    print("VERDICT %s: %s" % (an["verdict"], an["why"]))
+    row = arm_row(an)
+    print("ARM ROW %s: %s" % row)
+    return both_rows(an["verdict"], row[0])
 
 
 # ------------------------------------------------------------------ bench parts
@@ -242,7 +286,7 @@ def run(a):
         frames, errs, clock = wit.closed_clocked()     # closed above: clocked() would read it as dead
     except Exception as e:      # noqa: BLE001  a receipt clock or a dead witness: VOID, never judged
         frames, errs, clock = wit.recorded()
-        verdict = {"verdict": "VOID", "why": "the witness: %s: %s" % (type(e).__name__, e)}
+        verdict = {"verdict": "VOID", "why": "the witness: %s: %s" % (type(e).__name__, e), "witness_void": True}
     rec["witness_clock"] = clock
     rec["witness_not_bus_error_frames"] = wit.not_bus_errors
     wpath = os.path.join(a.out, "disarm_wire_%s_witness.json.gz" % stamp)
@@ -252,6 +296,7 @@ def run(a):
     an = analyse(rec["cycles"], frames, errs, rec["replay_start"], rec["replay_end"])
     if verdict:
         an.update(verdict)
+    an["arm_row"] = list(arm_row(an))
     rec["analysis"] = an
     with open(path, "x", encoding="ascii", errors="replace") as fh:
         json.dump(rec, fh, indent=1)
@@ -260,7 +305,11 @@ def run(a):
               "device 0x051 before %(b)s / after %(a)s"
               % dict(r, e=r.get("errors_near"), b=r.get("answers_before"), a=r.get("answers_after")))
     print("VERDICT %s: %s" % (an["verdict"], an["why"]))
+    if a.arm_row:
+        print("ARM ROW %s: %s" % tuple(an["arm_row"]))
     print("wrote", path)
+    if a.arm_row:
+        return both_rows(an["verdict"], an["arm_row"][0])
     return {"PASS": 0, "FAIL": 1}.get(an["verdict"], 2)
 
 
@@ -270,7 +319,14 @@ def main(argv=None):
     ap.add_argument("--cycles", type=int, default=30)
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--errtime-every", type=int, default=0)
+    ap.add_argument("--arm-row", action="store_true", help="judge 12.4's row 'No error frame at an arm' too")
+    ap.add_argument("--judge", metavar="RECORD")
     a = ap.parse_args(argv)
+    if a.judge:
+        return judge(a.judge)
+    if a.arm_row and a.cycles < ROW_ARMS:
+        print("REFUSED: the row needs %d arms: --cycles %d or more" % (ROW_ARMS, ROW_ARMS))
+        return 2
     if not 0 <= a.errtime_every <= ERRTIME_RING:
         print("REFUSED: --errtime-every is 1 to %d: the ring of driver starts holds no more" % ERRTIME_RING)
         return 2
