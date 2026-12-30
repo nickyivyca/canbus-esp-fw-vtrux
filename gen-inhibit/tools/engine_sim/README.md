@@ -1,11 +1,12 @@
-# `tools/engine_sim/`: the generator set in real time, with a bridge on its bus
+# `tools/engine_sim/`: the generator set, with the old script or the engine monitor on its bus
 
 **Owner:** gen-inhibit tester. Made 2026-12-28 (user, 2026-12-28, Q141).
 
-The shared models of the VCM, the inverter and the engine run in real time on two virtual
-CAN segments. What sits between the segments is a process of its own. The first one is
-the user's old smog script, and it must reproduce the real logs of 2026-06-17. The controller
-of the engine monitor comes in its place later.
+There are two simulations here, with the same models of the VCM, the inverter and the engine:
+- **in real time,** on two virtual CAN segments, with a process of its own between them. That is
+  the user's old smog script, and it must reproduce the real logs of 2026-06-17;
+- **on virtual time,** with the engine monitor module's real code on the VCM's bus
+  (`../../engine-monitor/SPEC.md` M9.1 and M9.2). See "The engine monitor module".
 
 ```
 the VCM  <-- segment "vcm" -->  the bridge  <-- segment "gene" -->  the inverter, the engine
@@ -19,8 +20,33 @@ the VCM  <-- segment "vcm" -->  the bridge  <-- segment "gene" -->  the inverter
 | `g5_live.py` | The old script against the real logs: G5 of `shared/models`' `fidelity/genset_check.py`, in real time. `--can-fail` |
 | `test_engine_bench.py` | The tests of the bench. `--mutants` |
 | `capture_pins.json` | The can-tools commit whose `canbench` reads the logs. It is the one that `shared/models` pins, and not `../can_tools_pin.json`'s |
+| `engmon_check.py` | **The simulation of the engine monitor module (M9.1, M9.2):** each start, end and trip from its own cause, the long runs in every state of the ECM and with the four drives, the controller stuck at the cap, no cap, and the old script as the control |
+| `engmon_sim.py` | What it runs on: the module as a library, the models on virtual time, and the rules that every answer must keep |
+| `engmon_host.c` | The C side of that library. It is compiled with `../../firmware/main/gi_engmon.c` into `scratch/engmon/` |
+| `test_engmon_sim.py` | The can-fail: one fault at a time in a copy of the module, and the line of `engmon_check.py` that must fail for it |
 
-## Running it
+## The engine monitor module
+
+```bash
+systemd-run --user --scope --slice=build.slice python3.13 -B gen-inhibit/tools/engine_sim/engmon_check.py --csv FILE.csv
+systemd-run --user --scope --slice=build.slice python3.13 -B gen-inhibit/tools/engine_sim/test_engmon_sim.py
+```
+
+- **It is on virtual time,** so it runs in `build.slice`. The whole check takes about 2 minutes.
+- **The module does not sit between two buses.** It hears the VCM's `0x051` and answers it, and the
+  inverter gets both frames.
+- **The measured drive** reads the truck's logs, as `g5_live.py` does ("Running the real-time bench"). Without the
+  archive its lines say NOT-RUN, and the check does not pass.
+- **The lines:** `RESULT PASS`, `NOT-AS-SPECIFIED`, `NOT-RUN`, or `REPORT` for what is shown and not
+  judged. The numbers in [brackets] in the spec are open: the lines judge against its first
+  values.
+- **Three figures are this check's own:** a swing of 100 rpm or more is a limit cycle, the mean speed
+  must be within 10 rpm of the target, and the ECM always gives fuel under 1200 rpm.
+- **What it does not show:** one pass is 10 ms, and an answer reaches the inverter in the pass of the
+  VCM's frame. So no answer is late or lost, and nothing here tests the shared intercept. The bench
+  does (M9.3).
+
+## Running the real-time bench
 
 ```bash
 systemd-run --user --scope --slice=bench.slice python3.13 -B gen-inhibit/tools/engine_sim/test_engine_bench.py
