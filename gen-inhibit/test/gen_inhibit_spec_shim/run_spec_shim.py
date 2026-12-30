@@ -25,7 +25,8 @@ the realistic cases with the 2.39 ms preemption, whether an answer reached the w
 Since 2026-12-29 also page_test (page.txt, host_env.PAGE_BUILD_ARGS): spec 11 "A status reading
 is one snapshot", its spec 12.4 row's host half (user, Q165; its header). And arm_test
 (arm.txt, host_env.ARM_BUILD_ARGS; arm_autoarm.txt, with AUTOARM_ARGS too): spec 3, 3.2 and
-8.1 rows 1, 2 and 5, who owns the bus while an arm brings it up (its header).
+8.1 rows 1, 2 and 5, who owns the bus while an arm brings it up (its header). Since 2026-12-30, with
+--board wican_pro, also engmon_test (engmon.txt, host_env.ENGMON_BUILD_ARGS): engine-monitor SPEC M8.
 
     python3 -B run_spec_shim.py --local --out <run folder> --dbc-dir <reverse-it>/projects/vtrux
         [--base e3d9437] [--board wican_pro]   (on madhouse-debian: the run that counts)
@@ -74,6 +75,8 @@ BUILT = [MAIN + "/gen_inhibit.c"] + [MAIN + "/" + f for f in diag_host.CORE_C] +
 # the implementor's wican_ref.py), relative to its shared/ folder.
 SHARED_BUILT = ["can_port/can_port.c", "can_port/can_stock.c", "twai_port/twai_port.c",
                 "twai_port/test/twai_fake.c", "state_copy/state_copy.c"]
+# engmon_test's (2026-12-30), in the WiCAN Pro's configuration only
+ENGMON_BUILT = [MAIN + "/gi_engmon.c", MAIN + "/gi_engmon_page.c", MAIN + "/gi_engmon_web.c"]
 # build.sh's SPEC_BOARD, and the register file it compiles for it (2026-12-29)
 BOARDS = {"wican_v3": "twai_port/twai_port_ll_esp32c3.c", "wican_pro": "twai_port/twai_port_ll_esp32s3.c"}
 WICAN_REF = os.path.join(REPO, "test", "gen_inhibit_shim", "wican_ref.py")
@@ -188,7 +191,8 @@ def main():
              "modified": git("status", "--porcelain", "--", MAIN, "test/gen_inhibit_shim",
                              "test/gen_inhibit_sched"),
              "spec_shim_modified": git("status", "--porcelain", "--", "test/gen_inhibit_spec_shim"),
-             "md5": {f: hashlib.md5(open(os.path.join(REPO, f), "rb").read()).hexdigest() for f in BUILT},
+             "md5": {f: hashlib.md5(open(os.path.join(REPO, f), "rb").read()).hexdigest()
+                     for f in BUILT + (ENGMON_BUILT if a.board == "wican_pro" else [])},
              "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
     ident.update(host_env.host_identity(a.local))
     if host_env.missing(ident):
@@ -349,7 +353,11 @@ def main():
     # Since 2026-12-29 also arm_test.c with ARM_BUILD_ARGS (spec 3, 3.2 and 8.1 rows 1, 2 and 5:
     # who owns the bus while an arm brings it up), into arm.txt, and as the auto-arm build, into
     # arm_autoarm.txt.
-    for label, test, args in (("force", "force_test.c", host_env.FORCE_BUILD_ARGS),
+    # Since 2026-12-30, for --board wican_pro only, also engmon_test.c with ENGMON_BUILD_ARGS
+    # (engine-monitor SPEC M8, SPEC 8.1 and 9.3: the engine monitor module in the whole firmware;
+    # user, Q188), into engmon.txt. No WiCAN OBD image has the module.
+    engmon = (("engmon", "engmon_test.c", host_env.ENGMON_BUILD_ARGS),) if a.board == "wican_pro" else ()
+    for label, test, args in engmon + (("force", "force_test.c", host_env.FORCE_BUILD_ARGS),
                               ("force_plain", "force_test.c", ""), ("boot_sha", "boot_sha_test.c", ""),
                               ("failcount", "failcount_test.c", ""), ("hold", "hold_test.c", ""),
                               ("first_trip", "first_trip_test.c", ""),
@@ -418,6 +426,7 @@ def main():
                "and spec 7 the first trip's reason (first_trip_test), "
                "and spec 11 a status reading is one snapshot (page_test), "
                "and spec 3 and 8.1 who owns the bus during a bring-up (arm_test), "
+               "and, on the WiCAN Pro only, engine-monitor SPEC M8 (engmon_test), "
                "and the shortest truck gaps (gaps_sched_test, gaps_test), run %s"
                % ident["started"],
                "board: %s's configuration" % a.board,

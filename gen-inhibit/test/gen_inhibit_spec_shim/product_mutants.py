@@ -14,6 +14,7 @@ mutants of the shipped code, each run through the tester's probe cases.
     python3.13 -B product_mutants.py --firsttrip [--only X35] [--keep] (2026-12-28, first_trip_test.c)
     python3.13 -B product_mutants.py --page [--only X40] [--keep]      (2026-12-29, page_test.c)
     python3.13 -B product_mutants.py --arm [--only X59] [--keep]       (2026-12-29, arm_test.c, both builds)
+    SPEC_BOARD=wican_pro python3.13 -B product_mutants.py --engmon [--only X74] [--keep]  (2026-12-30, engmon_test.c)
 SPEC_BOARD in the environment names the board's configuration (build.sh; wican_v3 without it).
 
 --fixbatch (2026-12-09): the can-fail of fixbatch_test.c (the gate review fix batch's
@@ -361,6 +362,57 @@ ARM_TESTER_MUT = {
         "            if (s_release_bus)\n            {\n                s_release_bus = false;\n",
         "            static bool seen;\n            if (s_release_bus && !(seen = !seen))\n            {\n                s_release_bus = false;\n")]),
 }
+# --engmon (2026-12-30, engine-monitor SPEC M8, SPEC 8.1 and 9.3; user, Q188): the can-fail of
+# engmon_test.c, the tester's, against the implementor's fbf35787. What the module decides by itself
+# (M2 to M7) has its faults in ../../tools/engine_sim. X70 to X73 are --abort's.
+_WEB = "firmware/main/gi_engmon_web.c"
+_PAGE = "firmware/main/gi_engmon_page.c"
+_EM = "firmware/main/gi_engmon.c"
+_CORE_H = "firmware/main/gen_inhibit_core.h"
+ENGMON_TESTER_MUT = {
+    # M8.1, the requests and their answers
+    "X74_arm_is_a_get": (_WEB, [('.uri = "/engine_monitor_arm", .method = HTTP_POST,', '.uri = "/engine_monitor_arm", .method = HTTP_GET,')]),
+    "X75_any_mode_arms": (_WEB, [('        if (strcmp(val, "until_passed") == 0)\n', "        if (val[0])\n")]),
+    "X76_modes_exchanged": (_WEB, [("return apply(req, EM_DRY_RUN);", "return apply(req, EM_UNTIL_PASSED);")]),
+    "X77_no_403": (_WEB, [("    if (err == ESP_ERR_NOT_ALLOWED)\n", "    if (0)\n")]),
+    "X78_refused_is_400": (_WEB, [('"409 Conflict"', '"400 Bad Request"')]),
+    "X79_refused_without_a_reason": (_WEB, [('"409 Conflict", why)', '"409 Conflict", "")')]),
+    "X80_not_taken_is_200": (_WEB, [("    if (err != ESP_OK)      /*", "    if (0)      /*")]),
+    "X81_socket_closed_at_409": (_WEB, [('"409 Conflict", why);\n        return ESP_OK;', '"409 Conflict", why);\n        return ESP_FAIL;')]),
+    "X82_body_is_not_json": (_WEB, [('"application/json"', '"text/html"')]),
+    # M8.1's 403, M8.4, M8.5 and SPEC 8.1, in the worker
+    "X83_arms_during_an_update": (_GI, [(
+        "        return ESP_ERR_NOT_ALLOWED;                     /* spec 8.1 row 12 */\n    }\n    esp_err_t r = ESP_OK;\n",
+        "    }\n    esp_err_t r = ESP_OK;\n")]),
+    "X84_arms_in_observe": (_GI, [("    if (s_core.mode == GI_OBSERVE)\n    {\n        return GEN_INHIBIT_ERR_EM_OBSERVE;", "    if (0)\n    {\n        return GEN_INHIBIT_ERR_EM_OBSERVE;")]),
+    "X85_observe_while_armed": (_GI, [("    if (mode == GEN_INHIBIT_OBSERVE && gi_module_armed(&s_core))\n", "    if (0)\n")]),
+    "X86_bus_released_while_armed": (_CORE_H, [("    return st->mode != GI_OFF || gi_module_armed(st);\n", "    return st->mode != GI_OFF;\n")]),
+    "X87_bus_kept_after_disarm": (_GI, [("        s_release_bus = true;                           /* the OFF branch, next */\n", "        (void)0;\n")]),
+    "X88_bus_comes_up_listen_only": (_GI, [(
+        "    gi_fixed_bus_settings(false);       /* spec 3.2 */\n    s_we_enabled_bus = true;            /* before the call: see apply_mode() */\n    const esp_err_t up = can_port_stock_enable();",
+        "    gi_fixed_bus_settings(true);\n    s_we_enabled_bus = true;\n    const esp_err_t up = can_port_stock_enable();")]),
+    "X89_update_while_armed": (_GI, [(
+        "    if (s_wstate != GI_WORKER_IDLE)\n    {\n        return ESP_ERR_INVALID_STATE;   /* row 8",
+        "    if (s_wstate != GI_WORKER_IDLE && s_core.mode != GI_OFF)\n    {\n        return ESP_ERR_INVALID_STATE;   /* row 8")]),
+    # M2.3 and M8.6
+    "X90_one_monitor_is_both": (_EM, [("    if (mode == EM_UNTIL_PASSED && em_monitors_complete(&sig)\n", "    if (mode == EM_UNTIL_PASSED && (sig.bit_b5 || sig.bit_b7)\n")]),
+    "X91_arms_when_complete": (_EM, [("        return EM_REFUSED_PASSED;\n", "        (void)0;\n")]),
+    "X92_runs_beside_the_inhibit": (_EM, [("        .busy       = m->busy,\n", "        .busy       = false,\n"), ("    if (busy && m->run.on)\n", "    if (0)\n")]),
+    "X93_dry_run_sends": (_EM, [("    const bool sends = m->mode == EM_UNTIL_PASSED;\n", "    const bool sends = m->mode != EM_OFF;\n")]),
+    # M8.2, the status
+    "X94_no_off_reason": (_PAGE, [('m->mode == EM_OFF ? off_name(m->off_why) : ""', '""')]),
+    "X95_names_exchanged": (_PAGE, [('return "vcm_idle";', 'return "engine_speed";')]),
+    "X96_lost_names_exchanged": (_PAGE, [('return "lost_471";', 'return "lost_5a2";')]),
+    "X97_busy_has_no_name": (_PAGE, [('return "intercept_busy";', 'return "hold";')]),
+    "X98_no_intercept_reason": (_PAGE, [('m->trip == EM_TRIP_INTERCEPT ? ic_trip : ""', '""')]),
+    "X99_one_monitor_reads_2": (_PAGE, [('(s->bit_b5 || s->bit_b7) ? "1" : "0"', '(s->bit_b5 || s->bit_b7) ? "2" : "0"')]),
+    "X100_not_received_reads_0": (_PAGE, [('!s->monitors_seen.have ? "null"', '!s->monitors_seen.have ? "0"')]),
+    "X101_live_with_a_scan_tool": (_PAGE, [("    const bool live = !s->status_frozen && ", "    const bool live = ")]),
+    "X102_time_in_seconds": (_PAGE, [("m->running_us / 1000, done", "m->running_us / 1000000, done")]),
+    "X103_cap_at_a_fixed_speed": (_PAGE, [("NM_ARGS(em_cap_mnm(s->engine_rpm))", "NM_ARGS(em_cap_mnm(1800))")]),
+    "X104_torque_without_its_sign": (_PAGE, [("(int)s->engine_rpm, NM_ARGS(m->torque_mnm),", "(int)s->engine_rpm, NM_ARGS(m->torque_mnm / 2),")]),
+    "X105_time_limit_has_no_name": (_PAGE, [('return "time_limit";', 'return "request";')]),
+}
 BOOTSHA_TESTER_MUT = {
     # a failed read is not seen: the page carries the hash of whatever the buffer held (bs_read)
     "X15_boot_sha_read_err_ignored": ("firmware/main/gen_inhibit.c", [(
@@ -495,7 +547,13 @@ def main(argv):
         only = set(argv[argv.index("--only") + 1].split(","))
     fixbatch = "--fixbatch" in argv
     left = []
-    if "--arm" in argv:
+    if "--engmon" in argv:
+        if os.environ.get("SPEC_BOARD") != "wican_pro":
+            print("ERROR    --engmon needs SPEC_BOARD=wican_pro: only the WiCAN Pro has the module; nothing run")
+            return 2
+        muts, skipped = dict(ENGMON_TESTER_MUT), []
+        test, builds = "engmon_test.c", [host_env.ENGMON_BUILD_ARGS]
+    elif "--arm" in argv:
         muts, skipped = dict(ARM_TESTER_MUT), []
         test, builds = "arm_test.c", [host_env.ARM_BUILD_ARGS, host_env.ARM_BUILD_ARGS + " " + AUTOARM_ARGS]
     elif "--page" in argv:
