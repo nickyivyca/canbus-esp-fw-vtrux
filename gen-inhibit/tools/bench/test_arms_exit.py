@@ -158,12 +158,12 @@ def main():
             os.makedirs(d)
             open(os.path.join(d, name), "wb").write(b"\xe9")
 
-        def uc(step, fail_at=0, uc_rc=1):
+        def uc(step, fail_at=0, uc_rc=1, **extra):
             k = len(glob.glob(os.path.join(tmp, "uc*")))
             cnt, argf = os.path.join(tmp, "uc%d_count" % k), os.path.join(tmp, "uc%d_args" % k)
             rc, n, text = case(tmp, step, "baseline_b_hand.sh", [step], 0, GI_IMAGES=T.fw(os.path.join(tmp, "imgs")),
                                GI_PROD_DIR=T.fw(prod), FAKE_UC_COUNT=T.fw(cnt), FAKE_UC_ARGS=T.fw(argf),
-                               FAKE_UC_FAIL_AT=str(fail_at), FAKE_UC_RC=str(uc_rc))
+                               FAKE_UC_FAIL_AT=str(fail_at), FAKE_UC_RC=str(uc_rc), **extra)
             lines = open(argf).read().splitlines() if os.path.exists(argf) else []
             return rc, lines, text
         for step, kind, ats in (("C1r", "kill", ("0.5", "0.5")), ("C1", "powercut", ("0.25", "0.75"))):
@@ -182,6 +182,37 @@ def main():
                   and "exited non-zero" in text, (rc, lines, text))
             rc, lines, text = uc(step, fail_at=1, uc_rc=2)
             check("%s: run 1 refused (2) -> exit 1, no run 2" % step, rc == 1 and len(lines) == 1, (rc, lines, text))
+        # the images by the board (GI_WICAN_BOARD, 2026-12-29), both boards' builds in one tree: C1r's two and
+        # A4's auto-arm image, which has _auto in its name for _man
+        imgs = os.path.join(tmp, "imgs", "build")
+        for d, name in (("pro_man", "wican-fw_pro_man.bin"), ("pro_rt", "wican-fw_pro_man_rt.bin"),
+                        ("pro_autoarm", "wican-fw_pro_auto.bin"), ("autoarm", "wican-fw_obd_auto.bin")):
+            os.makedirs(os.path.join(imgs, d))
+            open(os.path.join(imgs, d, name), "wb").write(b"\xe9")
+        rc, lines, text = uc("C1r", GI_WICAN_BOARD="wican_pro")
+        check("C1r on the Pro: pro_man running, pro_rt uploaded", rc == 0 and len(lines) == 2 and all(
+              "--image %s " % T.fw(os.path.join(imgs, "pro_man", "wican-fw_pro_man.bin")) in l and
+              "--other %s " % T.fw(os.path.join(imgs, "pro_rt", "wican-fw_pro_man_rt.bin")) in l for l in lines),
+              (rc, lines, text))
+        rc, lines, text = uc("C1r", GI_WICAN_BOARD=None)
+        check("C1r with no board: exit 2, nothing uploaded, the variable named", rc == 2 and lines == []
+              and "GI_WICAN_BOARD" in text, (rc, lines, text))
+
+        def a4(board):
+            argf = os.path.join(tmp, "a4_%s" % board)
+            rc, n, text = case(tmp, "A4", "baseline_b_hand.sh", ["A4"], 0, GI_IMAGES=T.fw(os.path.join(tmp, "imgs")),
+                               FAKE_AS_ARGS=T.fw(argf), GI_WICAN_BOARD=board)
+            return rc, open(argf).read() if os.path.exists(argf) else "", text
+        for board, d, name in (("wican_v3", "autoarm", "wican-fw_obd_auto.bin"),
+                               ("wican_pro", "pro_autoarm", "wican-fw_pro_auto.bin")):
+            rc, args, text = a4(board)
+            check("A4 on %s: that board's auto-arm image" % board, rc == 0 and "--case A4 --bin %s " % T.fw(
+                  os.path.join(imgs, d, name)) in args, (rc, args, text))
+        open(os.path.join(imgs, "pro_autoarm", "wican-fw_pro_e3d9437_auto.bin"), "wb").write(b"\xe9")
+        for label, board in (("two auto-arm images", "wican_pro"), ("no board", None)):
+            rc, args, text = a4(board)
+            check("A4 with %s: exit 2, nothing run" % label, rc == 2 and args.count("--case") == (1 if board else 0),
+                  (rc, args, text))
         # A1, A2, A3 and B (2026-11-30): autoarm_supply_cases.py has no judge, so its exit is the script's;
         # A1r (2026-12-01, gen-inhibit reviewer) the same
         for step in ("A1", "A1r", "A2", "A3", "B"):

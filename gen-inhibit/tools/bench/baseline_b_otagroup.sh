@@ -6,6 +6,7 @@
 # 2026-10-16 (run by hand before; this records them).
 #
 #   GI_COMMIT=e3d9437 REVERSE_IT_DIR=<reverse-it root> GI_WICAN_SSID=... GI_WICAN_POWER=<how the WiCAN is powered> \
+#     GI_WICAN_BOARD=<wican_v3 or wican_pro: whose images (gi_board.py, 2026-12-29)> \
 #     bash baseline_b_otagroup.sh <worktree> <prod build dir> [step ...]
 #   steps: rt txabort abortwin forceinh forcereplay rxq rxq_page prod man   (default: all, in that order)
 #   forceinh (2026-12-13): B19 present on the forceinh image (GI_FORCE_INHIBIT, spec 6.5)
@@ -46,8 +47,9 @@ ota() {   # ota <label> <image>
   grep -q "VERDICT: (c) TOOK" "$stem.txt" || { echo "OTA $1 did not TOOK: the group stops here ($stem.txt)"; exit 1; }
 }
 . "$A/bench_images.sh"   # img_in: the image of $C, named with or without the commit (port step 0c)
-# each variant's image in build/<variant> of the WiCAN tree (shared/tools R31; port stage (b), 2026-11-28)
-img() { img_in "$W/build/$1"; }
+# each image in build/<variant> of the WiCAN tree (shared/tools R31; port stage (b), 2026-11-28), the
+# variant and the file's name the board's (GI_WICAN_BOARD, 2026-12-29)
+img() { img_in "$(img_dir "$1")"; }
 inert() { local tag=$1 expect=$2; shift 2
   $PY -B $A/test_only_inert.py --expect $expect "$@" --power "$PWR; image $tag" > "$D/B19_${expect}_$tag.txt" 2>&1
   echo "B19 $expect $tag exit $?"; tail -2 "$D/B19_${expect}_$tag.txt"; }
@@ -56,14 +58,29 @@ for s in $STEPS; do
   case $s in
     rt)
       ota rt "$(img rt)"
+      # The crash's core (2026-12-29; restart_guard G5, user, Q178). On the WiCAN Pro, each crash on each
+      # core: the restart stop first stalls the other core, so each is a case of its own. The OBD has
+      # one core and keeps its order of before. A core that the image does not have is refused.
+      case "${GI_WICAN_BOARD:-}" in
+        wican_v3)  CYCLES="reboot crash crash reboot reboot crash"; NO_CORE=1 ;;
+        wican_pro) CYCLES="reboot crash_illegal_core0 crash_illegal_core1 reboot crash_abort_core0 crash_abort_core1"; NO_CORE=2 ;;
+        *) echo "B12: GI_WICAN_BOARD is '${GI_WICAN_BOARD:-}', not wican_v3 or wican_pro: nothing run"; exit 2 ;;
+      esac
       k=0
-      for r in reboot crash crash reboot reboot crash; do
+      for r in $CYCLES; do
         k=$((k + 1))
-        extra=""; [ $r = crash ] && extra="--crash-path /gi_quiesce?crash=illegal"
-        $PY -B $A/restart_error_frames.py --condition live --cycles 1 --restart $r $extra \
+        case $r in
+          reboot) extra="--restart reboot" ;;
+          crash)  extra="--restart crash --crash-path /gi_quiesce?crash=illegal" ;;
+          *) kind=${r#crash_}; extra="--restart crash --crash-path /gi_quiesce?crash=${kind%_core?} --core ${r#*_core}" ;;
+        esac
+        $PY -B $A/restart_error_frames.py --condition live --cycles 1 $extra \
           --record-get /gi_quiesce --power "$PWR; image $C _man_rt" > "$D/B12_${k}_live_$r.txt" 2>&1
         echo "B12 $k live $r exit $?"
       done
+      $PY -B $A/restart_error_frames.py --condition off --restart crash --crash-path "/gi_quiesce?crash=illegal" \
+        --want-refused $NO_CORE --power "$PWR; image $C _man_rt" > "$D/B12_core_refused.txt" 2>&1
+      echo "B12 core $NO_CORE refused exit $?"
       $PY -B $A/restart_error_frames.py --condition off --cycles 1 --restart reboot \
         --record-get /gi_quiesce --power "$PWR; image $C _man_rt" > "$D/B12_7_off_reboot.txt" 2>&1
       echo "B12 7 off reboot exit $?"

@@ -4,9 +4,17 @@ run once on the right images (must PASS), then once per negative control, each o
 which must FAIL on the check it targets (a FAIL elsewhere does not count).
 Gen-inhibit tester, 2026-10-16 (adds the stock features and the AutoPID control).
 
-    GI_FW=<project folder> py -3.14 refusal_pairs_runs.py --tree <WiCAN tree with build/<variant>/> --sha e3d9437 --out <file>
+    GI_FW=<project folder> py -3.14 refusal_pairs_runs.py --board wican_v3 --tree <WiCAN tree with build/<variant>/> \\
+        --sha e3d9437 --out <file>
 
-Images are <tree>/build/<name>/wican-fw_obd_<sha>_man[_rt|_flt].bin, the variants
+--board (2026-12-29) is the WiCAN board whose rows are proved (spec 12.4 "Per board"), by its
+shared/boards name. The run is made in that board's own configuration: right after a build of
+one of its variants, since both boards' builds share the tree's managed_components/. For
+wican_pro every image that has a pro_* variant is that one (PRO), the product image among them.
+The Pro has no variants with a stock feature, s3probe or forcefb on: those ON images stay the
+OBD's, and the report says so.
+
+Images are <tree>/build/<name>/wican-fw_<obd|pro>_man[_rt|_flt].bin, the variants
 baseline_builds.py and .ps1 build through `vtrux_tools.py build <name>` since port stage
 (b) (2026-11-28; build-tester-<name>/ before). The no-ELF control copies the product
 image alone into the worktree's scratch/.
@@ -27,11 +35,12 @@ WICAN_FEATURE_STATION has its ON image, fstation, and two more negatives: the pr
 image as its ON (its project_row rule, the station row) and the fstation image as OFF.
 """
 import argparse
-import glob
+import functools
 import os
 import shutil
 import subprocess
 import sys
+import gi_board  # noqa: E402  the boards and their image names (2026-12-29)
 import gi_paths  # noqa: E402  SeaDrive paths (goal-20 move, 2026-10-22)
 
 FW = os.environ.get("GI_FW") or gi_paths.project_root()   # a project folder (gen-inhibit/ since port step 0d)
@@ -51,24 +60,36 @@ ON = {"RESTART_GUARD_TEST": "rt", "GI_INSTRUMENT_RXQ": "rxq", "TWAI_PORT_TXABORT
       "GI_INSTRUMENT_ERRTIME": "errtime",
       # spec 6.5 force-inhibit (Q91), variant forceinh (gen-inhibit/main 155d6986; gen-inhibit tester,
       # 2026-12-13)
-      "GI_FORCE_INHIBIT": "forceinh"}
+      "GI_FORCE_INHIBIT": "forceinh",
+      # the bench measurements of the WiCAN Pro's port (gen-inhibit/implementor 7efe7e02; gen-inhibit tester,
+      # 2026-12-29): the Pro's variant is the only one with it on, so it is both boards' ON image
+      "GI_INSTRUMENT_BENCH": "pro_meas"}
 CONTROL = {"WICAN_FEATURE_AUTOPID": "fmqttelm"}
 AP = "WICAN_FEATURE_AUTOPID"
+# the Pro's own variant of an image named here by the OBD's (2026-12-29); one not in it is the OBD's
+PRO = {"man": "pro_man", "rt": "pro_rt", "rxq": "pro_rxq", "txabort": "pro_uni_txabort", "abortwin": "pro_abortwin",
+       "flt": "pro_flt", "errtime": "pro_errtime", "forceinh": "pro_forceinh"}
+
+
+def own(board, name):
+    """The variant that stands for name in board's run."""
+    return PRO.get(name, name) if board == "wican_pro" else name
 
 
 def image(tree, name):
     """The one image of variant name: <tree>/build/<name>/ (shared/tools R31's dev build;
     port stage (b), 2026-11-28)."""
-    hits = glob.glob(os.path.join(tree, "build", name, "wican-fw_obd_*.bin"))
+    hits = gi_board.image_files(os.path.join(tree, "build", name))
     if len(hits) != 1:
         raise SystemExit("build/%s: %d images" % (name, len(hits)))
     return hits[0]
 
 
-def argv(tree, off="man", on=None, control=None, drop=()):
-    on = dict(ON, **(on or {}))
-    control = dict(CONTROL, **(control or {}))
-    a = ["--off", off if os.path.isabs(off) else image(tree, off)]
+def pair_args(tree, off="man", on=None, control=None, drop=(), board="wican_v3"):
+    """test_refusal_pairs.py's arguments for board, the images named as the OBD's variants."""
+    on = {sw: own(board, n) for sw, n in dict(ON, **(on or {})).items()}
+    control = {sw: own(board, n) for sw, n in dict(CONTROL, **(control or {})).items()}
+    a = ["--off", off if os.path.isabs(off) else image(tree, own(board, off))]
     for sw, n in sorted(on.items()):
         if sw not in drop:
             a += ["--on", "%s=%s" % (sw, image(tree, n))]
@@ -85,14 +106,16 @@ def run(a):
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--board", required=True, choices=sorted(gi_board.BOARDS))
     ap.add_argument("--tree", required=True)
     ap.add_argument("--sha", required=True)
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     t = args.tree
+    argv = functools.partial(pair_args, board=args.board)
     noelf = os.path.join(gi_paths.scratch("refusal_pairs"), "noelf")
     os.makedirs(noelf)
-    man = image(t, "man")
+    man = image(t, own(args.board, "man"))
     noelf_bin = os.path.join(noelf, os.path.basename(man))
     shutil.copy(man, noelf_bin)
     negatives = [
@@ -140,7 +163,10 @@ def main():
         ("the station image as OFF", argv(t, off="fstation"),
          "OFF: 'the Wi-Fi start reads no stored wifi_mode' passes"),
     ]
-    out = ["test_refusal_pairs.py on %s, tree %s (names relative to it)" % (args.sha, os.path.basename(t)), ""]
+    out = ["test_refusal_pairs.py on %s, tree %s (names relative to it), board %s"
+           % (args.sha, os.path.basename(t), args.board)]
+    other = sorted(sw for sw, n in ON.items() if own(args.board, n).startswith("pro_") != (args.board == "wican_pro"))
+    out += ["ON images that are the other board's (this one has no such variant): %s" % (", ".join(other) or "none"), ""]
     code, text = run(argv(t))
     ok_pos = code == 0 and text.rstrip().endswith("PASS")
     out += ["## positive: every image right (must PASS) -> %s" % ("PASS" if ok_pos else "FAIL"),

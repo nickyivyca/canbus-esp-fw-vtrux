@@ -51,7 +51,7 @@ that, a bridge on this transport would forward its own frames for ever.
 - **The buses carry the models' frames only.** The truck's carried many more, and the script
   forwarded them all.
 - **The bridge is not a real adapter.** Its delay is that of two UDP sockets and Python.
-- **The fuel, the cylinder mode and the driver's load come from the log.** The models do not
+- **The fuel, its state, the cylinder mode and the driver's load come from the log.** The models do not
   predict them.
 - The models' own limits are in `shared/models/engine/engine.md`, "Known gaps".
 
@@ -62,3 +62,7 @@ that, a bridge on this transport would forward its own frames for ever.
 - **What drives the engine:** a class with `at(t, bench)`, which gives the inputs to set.
   `Measured` replays a log, `Steps` makes sudden changes, `Random` changes at random from a
   seed, and `Worst` always works against a controller that holds a speed.
+- **The ECM's fuel state at a closed throttle has no default** (`extra_fuel`, from tag
+  `2026.12.29.2`). `GenSet`, `Worst` and the command line (`--fuel normal` or `--fuel extra`)
+  refuse a run without it. A run for a worst case needs both states: in the state with extra
+  fuel the engine brakes less, and a runaway is about 1520 rpm faster.

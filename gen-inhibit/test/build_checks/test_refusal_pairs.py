@@ -37,7 +37,7 @@ rule must FAIL, on --off and on its --control every rule must PASS. A project_ro
 must name a row this run produced, failing on the --on image (judge_rule asks only that
 it was produced). A switch whose only rows are its table's (WICAN_SLCAN_COMMANDS: no row
 of build_output.py names it; TWAI_PORT_S3_PROBE and TWAI_PORT_FORCE_FALLBACK since
-2026-12-04; GI_FORCE_INHIBIT since 2026-12-13) is in ROWS with no check function. A test-only switch or
+2026-12-04; GI_FORCE_INHIBIT since 2026-12-13; GI_INSTRUMENT_BENCH since 2026-12-29) is in ROWS with no check function. A test-only switch or
 stock feature with no rules in a table that lists it fails the run.
 """
 
@@ -89,6 +89,9 @@ ROWS = {
     # spec 6.5's force-inhibit (variant forceinh, 2026-12-13): no row of build_output.py
     # names it; its rows are the project table's rule, the spec's URI and page field
     "GI_FORCE_INHIBIT": (None, (), False),
+    # the bench plan's measurements (variants pro_meas and pro_uni_meas, 2026-12-29): the same,
+    # the project table's rules alone
+    "GI_INSTRUMENT_BENCH": (None, (), False),
 }
 # switch -> the switches its --control image must carry: their rows must FAIL on it,
 # naming them, so the product image (which passes AutoPID's rows too) cannot stand in.
@@ -98,13 +101,23 @@ NEEDS_CONTROL = {"WICAN_FEATURE_AUTOPID": ("WICAN_FEATURE_MQTT", "WICAN_FEATURE_
 def tables(off):
     """([(label, {switch: entry})] for the project's table and each shared component's
     that has one, from the copies the build of `off` downloaded; [problems]). An entry
-    is build_switches.load_table()'s (class, kind, reason, refusal rules)."""
+    is build_switches.load_table()'s (class, kind, reason, refusal rules). Of the two
+    boards' components only the build's own is read, whatever the project's list names, as
+    in build_output.shipping_sources(): the other's is not in managed_components/ (2026-12-29)."""
     out = [("project table", BS.SWITCHES)]
     problems = []
-    project = BO.project_path(os.path.dirname(os.path.abspath(off)))
+    build_dir = os.path.dirname(os.path.abspath(off))
+    project = BO.project_path(build_dir)
     shared = BO.shared_folders(project)
     if not shared:
         problems.append("%s names no shared component" % os.path.join(project, BO.BUILD_FILE))
+    board = BO.board_of_build(build_dir)
+    if board is None:
+        problems.append("the build's record names no WiCAN board's chip")
+    elif shared:
+        for b in BO.board_ref.BOARDS:
+            shared.pop(BO.board_ref.component(b), None)
+        shared[BO.board_ref.component(board)] = BO.board_ref.managed_folder(project, board)
     for name, folder in sorted(shared.items()):
         p = os.path.join(folder, os.path.basename(BS.TABLE_FILE))
         if not os.path.isdir(folder):
@@ -163,7 +176,7 @@ def image_facts(path):
     syms = None
     elf = os.path.splitext(path)[0] + ".elf"
     from elf_checks import find_nm
-    exe = find_nm()
+    exe = find_nm(elf)
     if exe and os.path.exists(elf):
         r = subprocess.run((exe, "--defined-only", elf), capture_output=True, text=True)
         if r.returncode == 0:

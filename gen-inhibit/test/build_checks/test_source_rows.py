@@ -103,9 +103,9 @@ NAMES = ("vtrux/wican_v3", "vtrux/wican", "vtrux/debug_logs", "vtrux/can_port", 
 
 
 def project(main=None, stock=None, port=None, can_port=None, mdns_call=False, names=NAMES,
-            build_file=True, web_ota=None):
+            build_file=True, web_ota=None, target="esp32c3"):
     """web_ota: vtrux/web_ota's files ({name: text}), written when given; the project
-    lists it only when names does."""
+    lists it only when names does. target: the chip the build's record names."""
     gi_paths.remove_tree(TMP)
     for d in (os.path.join(TMP, "main"), WICAN, MDNS, BUILD, BOARD, LOGS, TPORT, CPORT):
         os.makedirs(d)
@@ -131,7 +131,7 @@ def project(main=None, stock=None, port=None, can_port=None, mdns_call=False, na
         with open(os.path.join(TMP, "vtrux_build.json"), "w") as fh:
             json.dump({"project": "gen-inhibit", "shared_components": list(names)}, fh)
     with open(os.path.join(BUILD, "project_description.json"), "w") as fh:
-        json.dump({"project_path": TMP}, fh)
+        json.dump({"project_path": TMP, "target": target}, fh)
     with open(os.path.join(BUILD, "CMakeCache.txt"), "w") as fh:
         fh.write("CMAKE_MAKE_PROGRAM:FILEPATH=ninja\n")
     open(os.path.join(BUILD, "build.ninja"), "w").close()
@@ -223,7 +223,7 @@ def main():
          "(12: main/ 2, vtrux/wican 4, twai_port 3, can_port 1, board 1, logs 1)",
          "in 12 files" in r[OWNER][1], r[OWNER][1])
     case("product shape: the abort row names the port's C3 file and gen_inhibit.c's port call",
-         "C3 register file" in r[ABORT][1] and "twai_port_abort_if_awaiting (x1)" in r[ABORT][1], r[ABORT][1])
+         "twai_port_ll_esp32c3.c" in r[ABORT][1] and "twai_port_abort_if_awaiting (x1)" in r[ABORT][1], r[ABORT][1])
 
     # port step 1c: the probe build compiles twai_port's test_app/ probe, the one exempt file
     project(port=PORT_WITH_PROBE)
@@ -307,6 +307,11 @@ def main():
     r = both(deps(product_record()))
     case("... and so does the one abort moved out of the port into gen_inhibit.c (one site, the wrong file)",
          r[ABORT][0] is False and "main/gen_inhibit.c x1" in r[ABORT][1], r[ABORT][1])
+    project(main={"gen_inhibit.c": GI_C + PORT["twai_port_ll_esp32c3.c"]},
+            port={"twai_port_ll_esp32c3.c": "int nothing(void) { return 0; }\n"})
+    r = both(deps(product_record()))
+    case("... also when the function keeps its name there", r[ABORT][0] is False and "main/gen_inhibit.c x1" in r[ABORT][1],
+         r[ABORT][1])
     project(port={"twai_port_ll_esp32c3.c": "int twai_port_abort_if_awaiting(void) { return 0; }\n"})
     r = both(deps(product_record()))
     case("no abort in twai_port's C3 file fails the abort row (lost from the port)",
@@ -359,6 +364,85 @@ def main():
     r = both(deps([p for p in product_record() if not p.startswith(LOGS)]))
     case("a record with no file of one shared component (debug_logs): NO REF, naming it",
          r[OWNER][0] is None and "vtrux/debug_logs" in r[OWNER][1], r[OWNER][1])
+
+    # The two boards (2026-12-29, the port to the WiCAN Pro). vtrux_build.json lists the OBD's
+    # board only: a Pro build's scan has the Pro's in its place, and its private abort is in
+    # the ESP32-S3's register file.
+    S3_T8 = ("/* twai_ll_set_cmd_abort_tx() in here only */\nstatic IRAM_ATTR twai_port_buf_t abort_if_awaiting_raw(twai_dev_t *hw)\n{\n"
+             "    if (seen)\n    {\n        twai_ll_set_cmd_abort_tx(hw);\n    }\n    return seen;\n}\n"
+             "twai_port_buf_t twai_port_abort_if_awaiting(void)\n{\n    return abort_if_awaiting_raw(0);\n}\n")
+    S3_T17 = ("twai_port_buf_t twai_port_ll_%s(void)\n{\n    twai_ll_set_cmd_abort_tx(hw);\n    return seen;\n}\n")
+    S3_FILE = S3_T8 + S3_T17 % "abort" + S3_T17 % "reabort"
+    s3 = {"twai_port_ll_esp32c3.c": None, "twai_port_ll_esp32s3.c": S3_FILE}
+    pro_board = os.path.join(TMP, "managed_components", "vtrux__wican_pro", "board.h")
+
+    def pro(port=s3, board_text="#define BOARD 2\n", **kw):
+        """A Pro build's project (board_text None: its board's component taken out since), and
+        the files its compiles read."""
+        project(port=port, target="esp32s3", **kw)
+        if board_text is not None:
+            os.makedirs(os.path.dirname(pro_board))
+            with open(pro_board, "w") as fh:
+                fh.write(board_text)
+        return [p.replace("ll_esp32c3", "ll_esp32s3") for p in product_record() if not p.startswith(BOARD)] + [pro_board]
+
+    for label, names in (("the project's list names the OBD's board", NAMES), ("it names both boards", NAMES + ("vtrux/wican_pro",))):
+        r = both(deps(pro(names=names)))
+        case("a Pro build, %s: both rows pass, the Pro's board in the scan, the S3's register file" % label,
+             r[OWNER][0] is True and "in 12 files" in r[OWNER][1] and r[ABORT][0] is True
+             and "twai_port_ll_esp32s3.c" in r[ABORT][1], (r[OWNER][1], r[ABORT][1]))
+    project(names=NAMES + ("vtrux/wican_pro",))
+    r = both(deps(product_record()))
+    case("an OBD build, the list naming both boards: both rows pass", r[OWNER][0] is True and r[ABORT][0] is True,
+         r[OWNER][1])
+    r = both(deps(pro(board_text="static inline void t(void) { twai_transmit(0, 0); }\n")))
+    case("twai_transmit in the Pro's board component fails the owner row, naming it",
+         r[OWNER][0] is False and "vtrux__wican_pro/board.h" in r[OWNER][1], r[OWNER][1])
+    r = both(deps(pro(board_text=None)))
+    case("the Pro's board taken out of managed_components/ since the build: both rows NO REF, naming the file",
+         r[OWNER][0] is None and r[OWNER][2] and "vtrux__wican_pro/board.h" in r[OWNER][1] and r[ABORT][0] is None,
+         r[OWNER][1])
+    rec = pro(port={"twai_port_ll_esp32s3.c": "int twai_port_abort_if_awaiting(void) { return 0; }\n"})
+    r = both(deps(rec + [os.path.join(TPORT, "twai_port_ll_esp32c3.c")]))
+    case("a Pro build with the abort in the C3's register file only: the abort row fails",
+         r[ABORT][0] is False and "twai_port_ll_esp32c3.c x1" in r[ABORT][1], r[ABORT][1])
+    # The S3's two more sites, the kept-driver switch's (spec 12.4, user, 2026-12-29, Q179)
+    def s3_file(text):
+        return dict(s3, **{"twai_port_ll_esp32s3.c": text})
+    r = both(deps(pro()))
+    case("a Pro build: the row names T17's two sites and says that no source names the setting",
+         r[ABORT][0] is True and "twai_port_ll_abort and twai_port_ll_reabort" in r[ABORT][1]
+         and "no other source names kept_driver_switch" in r[ABORT][1], r[ABORT][1])
+    r = both(deps(pro(port=s3_file(S3_T8))))
+    case("a Pro build with T8's site only passes", r[ABORT][0] is True and "T17" not in r[ABORT][1], r[ABORT][1])
+    setting = "void port(void) {\n    c.kept_driver_switch = true;\n}\n"
+    r = both(deps(pro(main={"gen_inhibit.c": GI_C + setting})))
+    case("a Pro build, gen_inhibit.c setting kept_driver_switch: fails, naming the file and the sites",
+         r[ABORT][0] is False and "main/gen_inhibit.c names kept_driver_switch" in r[ABORT][1]
+         and "twai_port_ll_reabort" in r[ABORT][1], r[ABORT][1])
+    r = both(deps(pro(main={"gi_port.h": "#define PORT_INIT { .kept_driver_switch = true }\n"})))
+    case("... or a header of main/", r[ABORT][0] is False and "main/gi_port.h" in r[ABORT][1], r[ABORT][1])
+    r = both(deps(pro(main={"gen_inhibit.c": GI_C + "// c.kept_driver_switch = true;\n/* kept_driver_switch\n   is false */\n"})))
+    case("... a comment about it does not count", r[ABORT][0] is True, r[ABORT][1])
+    r = both(deps(pro(port=dict(s3, **{"twai_port.h": "int twai_port_send(void);\nbool kept_driver_switch;\n"}))))
+    case("... nor twai_port's own definition of it", r[ABORT][0] is True, r[ABORT][1])
+    for label, text, words in (
+            ("a fourth site, in another function of the S3's file", S3_FILE + S3_T17 % "other", "twai_port_ll_other"),
+            ("T17's abort twice in one function", S3_T8 + S3_T17 % "abort" + S3_T17 % "abort", "x3"),
+            ("T8's function twice", S3_T8 + S3_T8, "x2"),
+            ("T17's sites and not T8's", S3_T17 % "abort" + S3_T17 % "reabort", "abort_if_awaiting_raw"),
+            ("a site in a macro", S3_FILE + "#define ABORT(hw) twai_ll_set_cmd_abort_tx(hw)\n", "no function")):
+        r = both(deps(pro(port=s3_file(text))))
+        case("a Pro build, %s: fails" % label, r[ABORT][0] is False and words in r[ABORT][1], r[ABORT][1])
+    project(port={"twai_port_ll_esp32c3.c": PORT["twai_port_ll_esp32c3.c"] + S3_T17 % "abort"})
+    r = both(deps(product_record()))
+    case("an OBD build with a T17 site: fails, the OBD keeps one", r[ABORT][0] is False and "twai_port_ll_abort" in r[ABORT][1],
+         r[ABORT][1])
+    for target in ("esp32", None):
+        project(target=target)
+        r = both(deps(product_record()))
+        case("a build for chip %r: both rows NO REF" % target,
+             r[OWNER][0] is None and r[OWNER][2] and r[ABORT][0] is None, r[OWNER][1])
 
     project()
     ok, d, ref = wifi_row()

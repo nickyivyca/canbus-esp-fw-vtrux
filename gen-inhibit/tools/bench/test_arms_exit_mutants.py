@@ -20,7 +20,7 @@ import gi_paths  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST = os.path.join(HERE, "test_arms_exit.py")
 NOX2, B3, HAND = "baseline_b_noX2.sh", "baseline_b3_golive.sh", "baseline_b_hand.sh"
-FILES = (NOX2, B3, HAND, "bench_images.sh", "bench_host.sh")
+FILES = (NOX2, B3, HAND, "bench_images.sh", "bench_host.sh", "gi_board.py")   # gi_board.py: whose images (2026-12-29)
 COUNT = "[ $r -eq 0 ] || ARMS_FAILED=$((ARMS_FAILED + 1))"
 MUTANTS = [
     ("noX2: an e4 arm is not counted", NOX2, '  echo "  exit $r"\n  ' + COUNT, '  echo "  exit $r"\n  true'),
@@ -69,7 +69,7 @@ MUTANTS = [
     ("hand: a refused run does not stop the step", HAND, "[ $rc -ne 2 ] || break", "true"),
     ("hand: C1 uploads _man, not _rt", HAND, '--other "$P"', '--other "$M"'),
     # ruling (a), 2026-12-01: _rt from build/rt/, not the prod stand-in
-    ("hand: C1 uploads the prod stand-in again", HAND, 'P=$(img_in "$W/build/rt" "_rt")',
+    ("hand: C1 uploads the prod stand-in again", HAND, 'P=$(img_in "$(img_dir rt)" "_rt")',
      'P=$(img_in "${GI_PROD_DIR:?set GI_PROD_DIR}" "")'),
     # A1, A2, A3 and B (2026-11-30): autoarm_supply_cases.py's exit is the script's
     ("hand: an auto-arm case's exit dropped", HAND,
@@ -83,6 +83,12 @@ MUTANTS = [
     ("hand: the auto-arm cases all run A1", HAND, '--case "$s" --power "$PW_APP"', '--case A1 --power "$PW_APP"'),
     # A1r (2026-12-01, gen-inhibit reviewer)
     ("hand: no A1r step", HAND, '    A1|A1r|A2|A3|B)', '    A1|A2|A3|B)'),
+    # the images by the board (GI_WICAN_BOARD, 2026-12-29)
+    ("hand: C1 uploads the OBD's _rt on every board", HAND, 'P=$(img_in "$(img_dir rt)" "_rt")',
+     'P=$(img_in "$W/build/rt" "_rt")'),
+    ("hand: A4 takes the OBD's folder on every board", HAND, 'M=$(img_auto "$(img_dir autoarm)")',
+     'M=$(img_auto "$W/build/autoarm")'),
+    ("hand: A4 goes on with no single image", HAND, ' || { echo "A4: not one auto-arm image: $M"; exit 2; }', ""),
 ]
 
 

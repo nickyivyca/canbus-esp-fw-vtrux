@@ -202,6 +202,9 @@ CX="export CANRE_DIR=$HOST_CQ/canre/$CANRE_COMMIT && "
 # and --shim gives the shim's make WICANDIR there.
 # Before this, --shim had no wican headers on the remote at all (since 1a), and
 # the sync named main/can.c, which 1b deleted, so tar stopped the sync.
+# AND shared/state_copy since the port to the WiCAN Pro (2026-12-29): the shim's page_copy.c
+# includes it (spec 11, the status page's copy). It is pinned at the same tag and checked with
+# the others.
 WICAN_LOCAL="$(cd "$FW/test/gen_inhibit_shim" && $LOCAL_PY -B wican_ref.py)"
 [ -n "$WICAN_LOCAL" ] || { echo "no pinned vtrux/wican checkout (wican_ref.py above)" >&2; exit 1; }
 SHARED_ROOT="$(cd "$WICAN_LOCAL/../.." && pwd)"
@@ -265,7 +268,7 @@ tar --mode=u+w -C "$FW" -czf - \
     test/gen_inhibit_host/test_cfg_build_id.py \
     test/gen_inhibit_host/replay_stimulus_delta.py \
     test/gen_inhibit_host/golden \
-    -C "$SHARED_ROOT" shared/wican shared/can_port shared/twai_port \
+    -C "$SHARED_ROOT" shared/wican shared/can_port shared/twai_port shared/state_copy \
     -C "$DIAG_ROOT" shared/diag \
     -C "$EXPORT_PARENT" diag_schemas \
     -C "$EXPORT_PARENT/core" tools/bench/gi_scratch_core.py tools/bench/gi_scratch_core.json \
@@ -348,7 +351,7 @@ case "$mode" in
     on_host "${CX}$PY -B $HOST_CQ/tools/bench/canre_pin.py check"
     ;;
   shim)
-    on_host "${RX}${CX}$PY -B $HOST_CQ/tools/bench/canre_pin.py check && cd $HOST_CQ/test/gen_inhibit_shim && make -s clean && make -s WICANDIR=$HOST_CQ/shared/wican && ./shim_test"
+    on_host "${RX}${CX}$PY -B $HOST_CQ/tools/bench/canre_pin.py check && cd $HOST_CQ/test/gen_inhibit_shim && make -s clean && make -s WICANDIR=$HOST_CQ/shared/wican && ./shim_test && echo '--- the WiCAN Pro configuration (spec 12.4 Per board)' && ./shim_test_pro"
     ;;
   # The transmit-scheduler cases (spec 5.2 item 10's emulation half), against
   # fake_buf's calibrated buffer model. Needs main/gi_sched.c from the sync.

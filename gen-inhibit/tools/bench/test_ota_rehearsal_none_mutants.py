@@ -78,7 +78,15 @@ MUTANTS = [
     ("esptool's port a fixed tty, not from GI_WICAN_DEVICE", "    port = wican_port()\n    try:\n        info = esptool_info()",
      '    port = "/dev/ttyACM0"\n    try:\n        info = esptool_info()'),
     # esptool from gi_esptool (2026-11-12, the reviewer's Linux leftovers item 6)
-    ("a bare esptool.py again", '    cmd = info["argv"] + ["--chip", "esp32c3"', '    cmd = ["esptool.py"] + ["--chip", "esp32c3"'),
+    ("a bare esptool.py again", '    cmd = info["argv"] + ["--chip",', '    cmd = ["esptool.py"] + ["--chip",'),
+    # the board is a setting (2026-12-29)
+    ("esptool's --chip is always the OBD's", '["--chip", BOARD["esptool_chip"],', '["--chip", "esp32c3",'),
+    ("the slots are always the OBD's", 'BOARD["slots"].items()', 'GB.named("wican_v3")["slots"].items()'),
+    ("the board's offsets come before the capture's own table", "        m.setdefault(off, label)\n",
+     "        m = dict([(o, s) for o, s in m.items() if s != label] + [(off, label)])\n"),
+    ("no board named is the OBD", "        return GB.wican()\n",
+     '        return GB.named(os.environ.get("GI_WICAN_BOARD") or "wican_v3")\n'),
+    ("the run file names no board", '    record["wican_board"] = BOARD["board"]\n', ""),
     ("esptool's refusal not caught", '    except GE.Refused as e:\n        return {"ran": False, "cmd": None, "why": "esptool refused',
      '    except ():\n        return {"ran": False, "cmd": None, "why": "esptool refused'),
     ("the run file names no esptool version", '"esptool_version": info["version"]}', '"esptool_version": None}'),

@@ -49,6 +49,7 @@ RETIRED = ("no -dirty in the version", "git sha embedded", "working tree clean",
 
 def image(version, project):
     data = bytearray(b"\xe9" + b"\x00" * 0x1F)
+    data[12] = 5                    # the header's chip, the ESP32-C3 (test_board_rows.py has the boards' cases)
     d = bytearray(256)
     struct.pack_into("<I", d, 0, B.APP_DESC_MAGIC)
     d[0x10:0x10 + len(version)] = version.encode()

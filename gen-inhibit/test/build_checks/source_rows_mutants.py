@@ -80,8 +80,9 @@ MUTANTS = [
     ("m14_owner_limit_dropped", "build_output.py",
      "        if n > limit:", "        if False:", SR),
     ("m15_abort_site_anywhere", "build_output.py",
-     "    if not (len(hits) == 1 and hits[0][0] == TWAI_PORT_LL_C3 and hits[0][1] == 1):",
-     "    if not (len(hits) == 1 and hits[0][1] == 1):", SR),
+     "    in_ll = dict(hits).get(ll, [])\n", "    in_ll = hits[0][1] if hits else []\n", SR),
+    ("m15b_a_second_file_too", "build_output.py",
+     "    if not (len(hits) == 1 and in_ll.count(t8) == 1\n", "    if not (in_ll.count(t8) == 1\n", SR),
     ("m16_port_abort_call_not_required", "build_output.py",
      "    if wired and not port_calls:", "    if False:", SR),
     ("m17_rx_from_repo", "build_output.py",
@@ -109,6 +110,38 @@ MUTANTS = [
     ("m24_bus_both_ota_callers", "build_output.py",
      "    \"can_disable\": (\"apply_mode\", \"gen_inhibit_task\", \"wican_gate_begin\"),",
      "    \"can_disable\": (\"apply_mode\", \"gen_inhibit_task\", \"wican_gate_begin\", \"upload_post_handler\"),", SW),
+    # the two boards (the port to the WiCAN Pro, 2026-12-29)
+    ("m25_board_from_the_list", "build_output.py",
+     "    for b in board_ref.BOARDS:\n        shared.pop(board_ref.component(b), None)\n"
+     "    shared[board_ref.component(board)] = board_ref.managed_folder(project, board)\n", "", SR),
+    ("m26_other_board_kept", "build_output.py",
+     "    for b in board_ref.BOARDS:\n        shared.pop(board_ref.component(b), None)\n", "", SR),
+    ("m27_file_gone_passes", "build_output.py", "    if gone:\n", "    if False:\n", SR),
+    ("m28_abort_in_the_c3_file", "build_output.py",
+     "    ll = TWAI_PORT_LL % chip\n", "    ll = TWAI_PORT_LL % \"esp32c3\"\n", SR),
+    ("m29_unknown_chip_is_the_obd", "build_output.py",
+     "    board = board_of_build(build_dir)\n    if board is None:\n        return None,",
+     "    board = board_of_build(build_dir) or \"wican_v3\"\n    if board is None:\n        return None,", SR),
+    ("m30_far_calls_not_seen", "build_output.py",
+     "        if mnem == \"l32r\":", "        if False:", SW),
+    ("m31_near_xtensa_calls_not_seen", "build_output.py",
+     "                   \"call0\", \"call4\", \"call8\", \"call12\")", "                   )", SW),
+    ("m32_literals_own_place_counted", "build_output.py",
+     "            tgt = m.group(1) if m else None", "            tgt = re.findall(r\"<([^>]+)>\", ln)[0]", SW),
+    ("m33_port_enable_not_held", "build_output.py",
+     "    \"can_port_stock_enable\": (\"apply_mode\", \"can_enable\"),\n", "", SW),
+    ("m34_port_enable_at_boot_not_seen", "build_output.py",
+     "BUS_ENABLES = (\"can_enable\", \"can_port_stock_enable\", \"can_port_up\")", "BUS_ENABLES = (\"can_enable\",)", SW),
+    # the S3's two more abort sites (spec 12.4, user, 2026-12-29, Q179)
+    ("m35_kept_switch_not_looked_for", "build_output.py", "    if extra and keeps:\n", "    if False:\n", SR),
+    ("m36_kept_switch_in_a_comment_counts", "build_output.py",
+     "% KEPT_SWITCH, _code_of(files[rel])))", "% KEPT_SWITCH, open(files[rel]).read()))", SR),
+    ("m37_any_function_of_the_s3_file", "build_output.py", "and set(extra) <= set(t17)):", "and t17):", SR),
+    ("m38_a_t17_site_twice", "build_output.py", "            and len(set(extra)) == len(extra) and", "            and", SR),
+    ("m39_t8_site_may_be_missing", "build_output.py", "in_ll.count(t8) == 1\n", "in_ll.count(t8) <= 1\n", SR),
+    ("m40_t17_on_the_obd", "build_output.py", "T17_ABORTS = {\"esp32c3\": (),",
+     "T17_ABORTS = {\"esp32c3\": (\"twai_port_ll_abort\", \"twai_port_ll_reabort\"),", SR),
+    ("m41_twai_ports_own_name_counts", "build_output.py", "if not rel.startswith(TWAI_PORT_DIR)\n", "if True\n", SR),
 ]
 RT = "test_refusal_tables.py"
 MUTANTS += [
@@ -128,6 +161,13 @@ MUTANTS += [
      # stage both read (re-pointed 2026-10-31: e99236e moved the line from table_switches())
      "    out = [(\"project table\", BS.SWITCHES)]",
      "    out = []", RT),
+    # the two boards (2026-12-29)
+    ("r07_other_board_kept", "test_refusal_pairs.py",
+     "            shared.pop(BO.board_ref.component(b), None)\n", "            pass\n", RT),
+    ("r08_own_board_not_asked_for", "test_refusal_pairs.py",
+     "        shared[BO.board_ref.component(board)] = BO.board_ref.managed_folder(project, board)\n", "", RT),
+    ("r09_no_board_accepted", "test_refusal_pairs.py",
+     "        problems.append(\"the build's record names no WiCAN board's chip\")\n", "        pass\n", RT),
 ]
 TABLE_MUTANTS = [
     # the project's table as before the change: the stock switches are back in it

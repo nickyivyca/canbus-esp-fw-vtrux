@@ -31,7 +31,8 @@ What it checks:
   - every pin but shared/tools through the pinned shared/tools' check_component (2026-12-04,
     group (b) item 6): the made-up project pins shared/tools at the same checkout and has a
     manifest; shared/bench is refused when shared/tools' checkout is changed or its entry is
-    missing; the real board, stock code and diag entries pass; on the made-up project each
+    missing; the real entries of both boards, the stock code, diag and state_copy pass, and
+    the pairs are vtrux_tools.py's; on the made-up project each
     of them and twai_port passes, a manifest that names a PAIRED dependency at another tag,
     without it, or no manifest is refused for that component only, the inline form passes,
     a changed shared/diag file is refused while shared/wican passes, and the board's entry
@@ -158,7 +159,9 @@ def main():
     # the real board, stock code and diag entries (the implementor's; item 6)
     with open(os.path.join(wt, CP.PIN_REL), encoding="utf-8") as f:
         real_all = json.load(f)
-    for comp in ("shared/boards/wican_v3", "shared/wican", "shared/diag", "shared/can_port"):
+    # and, from the port to the WiCAN Pro (2026-12-29), that board and shared/state_copy
+    for comp in ("shared/boards/wican_v3", "shared/wican", "shared/diag", "shared/can_port",
+                 "shared/boards/wican_pro", "shared/state_copy"):
         r = refused(CP.check, None, comp)
         fresh()
         try:
@@ -167,6 +170,14 @@ def main():
             e = {"error": str(x)}
         check("item 6: the real %s pin passes, and entry %s gives its commit and digest" % (comp, real_all[comp]["tag"]),
               r is None and e == real_all[comp], (r, e))
+    # The same pairs as vtrux_tools.py's, which refuses a build while one differs: a pair in one
+    # list only would be checked by one of the two
+    vt = importlib.util.spec_from_file_location("vtrux_tools_pairs", os.path.join(wt, "gen-inhibit", "vtrux_tools.py"))
+    VT = importlib.util.module_from_spec(vt)
+    vt.loader.exec_module(VT)
+    check("the PAIRED components are vtrux_tools.py's, each with the same dependency",
+          CP.PAIRED == dict(VT.PAIRED) and len(VT.PAIRED) == len(CP.PAIRED),
+          sorted(set(CP.PAIRED.items()) ^ set(VT.PAIRED)))
     # shared/web_ota (2026-12-04, the web_ota move): refused, naming the missing entry, until
     # the implementor's pin move writes it; then it passes like the others
     WO = "shared/web_ota"

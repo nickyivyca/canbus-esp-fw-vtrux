@@ -12,7 +12,7 @@ the new path's images (R3).
 
 Variants: every name in the tree's own firmware/vtrux_build.json, or --names (each must be
 listed there). --old and --new are folder patterns; {tree} and {name} are filled in. Each
-folder must hold exactly one wican-fw_obd_*.bin.
+folder must hold exactly one wican-fw_obd_*.bin or wican-fw_pro_*.bin (either board's, 2026-12-29).
 
 Each image is read by the tree's own launcher, `<this python> -B gen-inhibit/vtrux_tools.py
 image <old> <new>`, run from the worktree's root (the pinned shared/tools' reader, R1 and
@@ -32,12 +32,12 @@ Exit: 0 PASS; 1 FAIL; 2 refused before any image was read (a --tree that is not 
 gen-inhibit/firmware folder, no launcher beside it, no variants, or an unknown --names).
 """
 import argparse
-import glob
 import json
 import os
 import subprocess
 import sys
 import time
+import gi_board  # noqa: E402  beside this file: the boards' image names
 
 VARIANTS_FILE = "vtrux_build.json"
 OLD = "{tree}/build-tester-{name}"
@@ -63,8 +63,8 @@ def variants(tree):
 
 
 def one_image(folder):
-    """(path, None) for the folder's one wican-fw_obd_*.bin, else (None, why)."""
-    got = sorted(glob.glob(os.path.join(folder, "wican-fw_obd_*.bin")))
+    """(path, None) for the folder's one WiCAN app image, either board's, else (None, why)."""
+    got = gi_board.image_files(folder)
     if len(got) != 1:
         return None, "%d images in %s (one wanted)" % (len(got), folder)
     return got[0], None

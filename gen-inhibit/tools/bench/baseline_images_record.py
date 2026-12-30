@@ -12,7 +12,6 @@ of the build's sdkconfig, and the prod record if one is beside the image. A
 directory with no image or with two is a FAIL row, not a guess. Paths are
 recorded as the directory's basename only.
 """
-import glob
 import hashlib
 import json
 import os
@@ -20,6 +19,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import gi_board                # noqa: E402
 import image_elf_sha as M      # noqa: E402
 
 
@@ -28,7 +28,7 @@ def sha256(path):
 
 
 def record(label, d):
-    bins = sorted(glob.glob(os.path.join(d, "wican-fw_obd_*.bin")))
+    bins = gi_board.image_files(d)      # either board's (2026-12-29)
     if len(bins) != 1:
         return {"label": label, "dir": os.path.basename(d), "ok": False,
                 "why": "%d images in the directory" % len(bins)}

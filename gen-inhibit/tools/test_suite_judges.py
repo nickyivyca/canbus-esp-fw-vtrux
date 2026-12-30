@@ -355,6 +355,12 @@ EDITS = [
     ("B12", "bench", r"restart_error_frames_live_20261016T233957\.json", r'^  "last_restart": \{', '  "last_restart_x": {', "FAIL"),
     ("B12", "bench", r"B12_3_live_crash\.txt", r"wrote restart_error_frames_live_crash_20261016T233821\.json",
      "wrote restart_error_frames_live_crash_20261016T999999.json", "FAIL"),
+    # a crash for a core that the image does not have (2026-12-29, restart_guard G5)
+    ("B12", "bench", "+B12_core_refused.txt", "",
+     "REFUSED CORE: asked illegal core 1, HTTP 400, uptime 5000 -> 8100 ms: as specified\n", "PASS"),
+    ("B12", "bench", "+B12_core_refused.txt", "",
+     "REFUSED CORE: asked illegal core 1, HTTP 200, uptime 5000 -> 900 ms: NOT as specified (want 400 and no restart)\n", "FAIL"),
+    ("B12", "bench", "+B12_core_refused.txt", "", "Traceback\n", "FAIL"),
     ("B13", "bench", r"B13_passive_analysis\.txt", r'(_arm7\.json", "mode": "passive", "diag_modes": \[4\], "provenance": )"as specified"', r'\g<1>"late"', "FAIL"),
     ("B13", "bench", r"B13_passive_analysis\.txt", r'(_arm7\.json".*?"device_0x051": )0', r"\g<1>3", "FAIL"),
     ("B13", "bench", r"B13_respond_booking_check\.txt", r"^\[PASS        \](   balance: unbooked 7)", r"[FAIL        ]\g<1>", "FAIL"),
@@ -919,6 +925,54 @@ B21_THEN = ("spec 5.1 item 3 holds on the device: every flash writer is refused 
 B21_NOW = B21_THEN[:-1] + "; " + J.B21_UNREGISTERED
 
 
+def b12_pro_checks(real, scratch, index):
+    """B12's judge on a run of the Pro's rt step, made from the baseline's OBD files."""
+    d = os.path.join(scratch, "b12_pro", "bench")
+    os.makedirs(d)
+    src = os.path.join(real, "bench")
+    for n in os.listdir(src):
+        if n.startswith("restart_error_frames_"):
+            shutil.copy(os.path.join(src, n), d)
+
+    def body(name):
+        return open(os.path.join(src, name), encoding="utf-8").read()
+
+    def answer(kind, core, got_kind=None, got=None, http=200, ok=True):
+        return "CRASH ANSWER: asked %s core %s, HTTP %s, answered %s core %s: %s\n" % (
+            kind, core, http, got_kind or kind, core if got is None else got, "as asked" if ok else "NOT as asked")
+    crash = body("B12_2_live_crash.txt")
+    files = {"B12_1_live_reboot.txt": body("B12_1_live_reboot.txt"), "B12_4_live_reboot.txt": body("B12_4_live_reboot.txt"),
+             "B12_7_off_reboot.txt": body("B12_7_off_reboot.txt"),
+             "B12_core_refused.txt": "REFUSED CORE: asked illegal core 2, HTTP 400, uptime 5000 -> 8100 ms: as specified\n"}
+    for k, kind, core in ((2, "illegal", 0), (3, "illegal", 1), (5, "abort", 0), (6, "abort", 1)):
+        files["B12_%d_live_crash_%s_core%d.txt" % (k, kind, core)] = crash + answer(kind, core)
+    one = "B12_3_live_crash_illegal_core1.txt"
+    gone = {k: v for k, v in files.items() if k != "B12_core_refused.txt"}
+    twice = {k: v for k, v in files.items() if k != one}
+    twice["B12_3_live_crash_illegal_core0.txt"] = crash + answer("illegal", 0)
+    for label, fs, want, words in (
+            ("each crash on each core, as asked", files, "PASS", "each crash on each core"),
+            ("the answer names the other core", dict(files, **{one: crash + answer("illegal", 1, got=0, ok=False)}), "FAIL", one),
+            ("the answer names the other core and says as asked", dict(files, **{one: crash + answer("illegal", 1, got=0)}),
+             "FAIL", one),
+            ("the answer names the other crash", dict(files, **{one: crash + answer("illegal", 1, "abort", ok=False)}), "FAIL", one),
+            ("the crash refused", dict(files, **{one: crash + answer("illegal", 1, http=400, ok=False)}), "FAIL", one),
+            ("no answer line", dict(files, **{one: crash}), "FAIL", "no CRASH ANSWER line"),
+            ("one crash twice on core 0", twice, "FAIL", "no crash cycle for illegal on core 1"),
+            ("nothing shown of the core it has not", gone, "FAIL", "no B12_core_refused.txt"),
+            ("a crash cycle with error frames", dict(files, **{one: re.sub(r"(after POST, )errors 0", r"\g<1>errors 2", crash)
+                                                               + answer("illegal", 1)}), "FAIL", "errors 2")):
+        for n in os.listdir(d):
+            if n.startswith("B12_"):
+                os.remove(os.path.join(d, n))
+        for n, s in fs.items():
+            with open(os.path.join(d, n), "w", encoding="utf-8") as fh:
+                fh.write(s)
+        r = judge_all(os.path.dirname(d))["B12"]
+        check("B12 on the Pro: %s -> %s" % (label, want),
+              lambda: [x["verdict"] for x in r] == [want] and words in r[0]["detail"], (r[0]["verdict"], r[0]["detail"]))
+
+
 def b21_now(dest):
     """B21's flash guard file in dest/bench in its 2026-11-16 form (B21_NOW); False if the
     baseline's line was not there once."""
@@ -1069,6 +1123,10 @@ def main():
         check("edit %d: %s reads %s after %r -> %r" % (n, cid, want, old[:40], new[:30]),
               lambda: v == [want] and not moved, (v, after[cid][0]["detail"], moved))
         gi_paths.remove_tree(d)
+
+    # 2-pro. B12 on the WiCAN Pro (2026-12-29; restart_guard G5, user, Q178): the same seven cycles, with
+    #     each crash on each core by the files' names, and the core that the image does not have.
+    b12_pro_checks(real, scratch, index)
 
     # 2a. B3's void arm counted once (2026-11-19): one arm void in both desk files, as the desk tools
     #     write a window the witness left short, is one void arm, not two (the figure counted it twice).

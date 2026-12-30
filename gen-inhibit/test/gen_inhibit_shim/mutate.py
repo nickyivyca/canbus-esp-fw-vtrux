@@ -91,6 +91,9 @@ exact defect it was written to catch.
       2026-12-16): see their entries. Cases 101-107 kill them
   E54-E55 spec 7's first trip's reason (user, 2026-12-28, Q148): see their
       entries. Case 108 kills them
+  P01-P11 the worker's copy for the page, and two cores (user, 2026-12-29,
+      Q165): see their entries. Cases 109 to 114 kill them, in shim_test or
+      in shim_test_pro, the two-core build, which score() runs too
   K06 an explicit re-arm no longer clears the section 7 abort latch
   K08 the key-on clear no longer resets rpm_ever -- the BUG 2 class
   K17 the SoC threshold becomes <=, moving the 21.00 % boundary by one count
@@ -154,16 +157,21 @@ Usage, with BASE the project folder, gen-inhibit/, of a git worktree, which
 holds firmware/main/ and test/:
     BASE=<worktree>/gen-inhibit python3.13 -B mutate.py
 BASE has no default, and the run refuses without it. To mutate a commit other
-than the one checked out, make a detached worktree of it under this worktree's
-scratch/, such as scratch/gen-inhibit-mutants/base, and remove it when the
-run is done. Until 2026-12-18 BASE defaulted to ~/gi_review, in the home
-folder (AGENTS.md "Files and folders", user, 2026-12-17).
+than the one checked out, make a detached worktree of it beside this one, such
+as ../gen-inhibit-implementor-mutants, and remove it when the run is done. It
+cannot be under scratch/: the diag_schemas/ export looks for the pinned
+shared-<tag>/ checkouts beside BASE's worktree. Until 2026-12-18 BASE
+defaulted to ~/gi_review, in the home folder (AGENTS.md "Files and folders",
+user, 2026-12-17).
 WICANDIR is found from BASE with wican_ref.py unless given, and the pinned
 shared/diag beside it goes into each copy, with gi_diag.py's diag_schemas/
 export, written from BASE's git (so BASE must be a worktree). BASE's
 test/gen_inhibit_host needs
 its replay scenarios (that folder's README, "Running it"), or the baseline is
 red.
+    ... mutate.py E1 P
+runs only the mutants named: E1, and every P. With no names it runs all. Each
+run has its own scratch folder, so parts can run side by side.
 """
 
 import subprocess, shutil, sys, os, re, stat
@@ -719,7 +727,62 @@ MUT = {
   "    if (!inh->abort_latched)\n    {\n        inh->abort_reason = why;\n    }\n",
   "    if (inh->abort_latched)\n    {\n        return;\n    }\n"
   "    inh->abort_reason = why;\n")]),
+ # The worker's copy for the page (spec 11) and two cores (spec 3, 7 trip 6;
+ # user, 2026-12-29, Q165), cases 109 to 114. P01 the worker never serves it,
+ # P02 only while armed, P03 the page does not wake it (case 109); P04 the wait
+ # is 2 s, P05 the unanswered page has the last copy's uptime_ms, P06 it says it
+ # was answered (case 110); P07 the stock receive asks nobody (case 111); P08 ownership ends
+ # before the teardown and P09 it ignores the driver we brought up (case 112);
+ # P10 the worker on the network core, which fails in the two-core build only
+ # (case 113); P11 the interrupt takes no lock (case 114).
+ "P01_page_never_served": ("firmware/main/gen_inhibit.c", [(
+  "            (void)state_copy_serve(s_page_copy);\n", "")]),
+ "P02_page_served_only_armed": ("firmware/main/gen_inhibit.c", [(
+  "            (void)state_copy_serve(s_page_copy);\n",
+  "            if (s_core.mode != GI_OFF) (void)state_copy_serve(s_page_copy);\n")]),
+ "P03_page_does_not_wake": ("firmware/main/gen_inhibit.c", [(
+  "    (void)ctx;\n    worker_wake();\n", "    (void)ctx;\n")]),
+ "P04_page_waits_2s": ("firmware/main/gen_inhibit.c", [(
+  "#define GI_PAGE_WAIT_MS 1000\n", "#define GI_PAGE_WAIT_MS 2000\n")]),
+ "P05_unanswered_page_old_uptime": ("firmware/main/gen_inhibit.c", [(
+  "page_own_json(esp_timer_get_time(), buf + m,", "page_own_json(s_page.t_now, buf + m,")]),
+ "P06_unanswered_page_says_true": ("firmware/main/gen_inhibit.c", [(
+  "{\\\"worker_answered\\\":false,", "{\\\"worker_answered\\\":true,")]),
+ "P07_stock_receive_not_refused": ("firmware/main/gen_inhibit.c", [(
+  "    ops.receive = stock_receive;\n", "    (void)stock_receive;\n")]),
+ "P08_ownership_ends_before_teardown": ("firmware/main/gen_inhibit.c", [(
+  "                worker_teardown();      /* spec 8.1 rows 6 and 7 */\n",
+  "                s_we_enabled_bus = false;\n"
+  "                worker_teardown();      /* spec 8.1 rows 6 and 7 */\n")]),
+ "P09_ownership_ignores_our_driver": ("firmware/main/gen_inhibit.c", [(
+  " || s_wstate != GI_WORKER_IDLE || s_we_enabled_bus;", " || s_wstate != GI_WORKER_IDLE;")]),
+ "P10_worker_on_the_network_core": ("firmware/main/gen_inhibit.c", [(
+  "                            BOARD_CORE_CAN);\n", "                            BOARD_CORE_NET);\n")]),
+ "P11_error_interrupt_without_the_lock": ("firmware/main/gen_inhibit.c", [
+  ("    taskENTER_CRITICAL_ISR(&s_errev_lock);\n", ""),
+  ("    taskEXIT_CRITICAL_ISR(&s_errev_lock);\n", "")]),
 }
+
+
+def chosen(args):
+    """The mutants that `args` name: a label (E1), or a letter for its group (P).
+    A name that matches nothing is refused, or a typing error would read as a
+    run with nothing wrong."""
+    out = {}
+    for a in args:
+        hit = {n: m for n, m in MUT.items()
+               if a in (n.split("_")[0], n.split("_")[0].rstrip("0123456789"))}
+        if not hit:
+            sys.exit("refused: no mutant is named %s" % a)
+        out.update(hit)
+    return out
+
+
+if sys.argv[1:]:
+    _all = len(MUT)
+    MUT = chosen(sys.argv[1:])
+    print("%d of %d mutants: %s" % (len(MUT), _all,
+                                    " ".join(n.split("_")[0] for n in MUT)))
 # THE COPY HAS NO PINNED CHECKOUT BESIDE IT. The shim finds vtrux/wican through
 # wican_ref.py, and the host build finds shared/diag through diag_host.py, both
 # relative to the worktree root, which a copy in scratch/ does not have. Until
@@ -779,6 +842,13 @@ def score(d):
                        text=True, timeout=300, env=ENV)
     out += f.stdout + f.stderr
     rc = rc or f.returncode
+    # The same cases with two cores, the WiCAN Pro's configuration: only if the
+    # others passed, because it takes as long as shim_test does.
+    if not rc:
+        q = subprocess.run(["./shim_test_pro"], cwd=t, capture_output=True,
+                           text=True, timeout=300, env=ENV)
+        out += q.stdout + q.stderr
+        rc = q.returncode
     # THE CORE IS WHERE MOST OF THE LOGIC LIVES, so a mutation control that
     # only runs E1 scores the wrong thing. Round 3 mutated the core and found
     # that 15 of 15 caught mutations were caught by the GOLDENS alone -- never

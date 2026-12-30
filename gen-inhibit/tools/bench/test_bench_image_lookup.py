@@ -10,8 +10,11 @@ bash, in fake folders (C=abc1234):
     with no suffix the variant's own (_rt); ota_data_initial.bin and another commit's
     image never;
   - both forms, or none: refused (exit 1, the count on stderr, a NO-SINGLE-IMAGE path);
+  - the board (GI_WICAN_BOARD, 2026-12-29): each board's own names with both boards' images in
+    the folder, its own auto-arm image (img_auto) and its own variant's folder (img_dir); no
+    board, or an image that is not the suite's, is refused;
   - baseline_b_otagroup.sh's ota() stops on a missing image before ota_pcap.sh runs;
-  - neither script names an image file by the commit any more, and both source the
+  - neither script names an image file or a variant's folder itself, and both source the
     helper.
 
     py -3.14 -B gen-inhibit/tools/bench/test_bench_image_lookup.py [--mutants]
@@ -50,12 +53,20 @@ def folder(base, name, files):
     return d
 
 
-def img_in(helper_dir, d, *suffix):
-    args = " ".join('"%s"' % a for a in suffix)
-    r = subprocess.run([BASH, "-c", 'C=abc1234; . "%s"; img_in "%s" %s' % (fw(os.path.join(helper_dir, HELPER)),
-                                                                          fw(d), args)],
-                       capture_output=True, text=True, timeout=60)
+def call(helper_dir, fn, *args, board="wican_v3", w=""):
+    """(exit, stdout, stderr) of one of the helper's functions, as the scripts call it: under their
+    `set -u`, with their $PY, $A, $C and $W; board: GI_WICAN_BOARD, None unset."""
+    env = {k: v for k, v in os.environ.items() if k != "GI_WICAN_BOARD"}
+    if board is not None:
+        env["GI_WICAN_BOARD"] = board
+    r = subprocess.run([BASH, "-c", 'set -u; PY="%s"; A="%s"; W="%s"; C=abc1234; . "$A/%s"; %s %s'
+                        % (fw(sys.executable), fw(helper_dir), fw(w), HELPER, fn, " ".join('"%s"' % a for a in args))],
+                       capture_output=True, text=True, timeout=60, env=env)
     return r.returncode, r.stdout.strip(), r.stderr.strip()
+
+
+def img_in(helper_dir, d, *suffix, board="wican_v3"):
+    return call(helper_dir, "img_in", fw(d), *suffix, board=board)
 
 
 def ota_fn(src):
@@ -87,6 +98,35 @@ def checks(helper_dir, script_dir):
             rc, out, err = img_in(helper_dir, d, "")
             check("refused: %s" % label, rc == 1 and out.endswith("NO-SINGLE-IMAGE") and "img_in: " in err,
                   (rc, out, err))
+        # the board (GI_WICAN_BOARD, 2026-12-29): its own names, and its own variant's folder
+        mix = folder(t, "mix", ["wican-fw_obd_man.bin", "wican-fw_pro_man.bin", "wican-fw_pro_man_uni.bin"])
+        for board, want in (("wican_v3", "wican-fw_obd_man.bin"), ("wican_pro", "wican-fw_pro_man.bin")):
+            rc, out, err = img_in(helper_dir, mix, "", board=board)
+            check("%s: its own image, with both boards' in the folder" % board,
+                  rc == 0 and out == fw(os.path.join(mix, want)), (rc, out, err))
+        rc, out, err = img_in(helper_dir, new, board="wican_pro")
+        check("the Pro: the OBD's image is not taken", rc == 1 and out.endswith("NO-SINGLE-IMAGE")
+              and "wican-fw_pro_man" in err, (rc, out, err))
+        auto = folder(t, "auto", ["wican-fw_obd_auto.bin", "wican-fw_pro_auto.bin", "wican-fw_pro_man.bin"])
+        for board, want in (("wican_v3", "wican-fw_obd_auto.bin"), ("wican_pro", "wican-fw_pro_auto.bin")):
+            rc, out, err = call(helper_dir, "img_auto", fw(auto), board=board)
+            check("%s: its own auto-arm image" % board, rc == 0 and out == fw(os.path.join(auto, want)), (rc, out, err))
+        rc, out, err = call(helper_dir, "img_auto", fw(mix))
+        check("img_auto: no auto-arm image is refused", rc == 1 and out.endswith("NO-SINGLE-IMAGE")
+              and "img_auto: " in err, (rc, out, err))
+        for board, img, want in (("wican_v3", "man", "man"), ("wican_pro", "man", "pro_man"),
+                                 ("wican_pro", "txabort", "pro_uni_txabort")):
+            rc, out, err = call(helper_dir, "img_dir", img, board=board, w=t)
+            check("img_dir %s on %s: build/%s of the tree" % (img, board, want),
+                  rc == 0 and out == fw(os.path.join(t, "build", want)), (rc, out, err))
+        rc, out, err = call(helper_dir, "img_dir", "nosuch", w=t)
+        check("img_dir: an image that is not the suite's is refused", rc == 1 and out.endswith("NO-VARIANT")
+              and "REFUSED" in err, (rc, out, err))
+        for fn, arg, last in (("img_in", fw(new), "NO-SINGLE-IMAGE"), ("img_auto", fw(auto), "NO-SINGLE-IMAGE"),
+                              ("img_dir", "man", "NO-VARIANT")):
+            rc, out, err = call(helper_dir, fn, arg, board=None, w=t)
+            check("%s with no board: refused, naming the variable" % fn, rc == 1 and out.endswith("/" + last)
+                  and "GI_WICAN_BOARD" in err, (rc, out, err))
         # ota() stops on a missing image, before ota_pcap.sh
         src = open(os.path.join(script_dir, "baseline_b_otagroup.sh"), encoding="utf-8").read()
         fn = ota_fn(src)
@@ -107,18 +147,30 @@ def checks(helper_dir, script_dir):
               (r.returncode, r.stdout, r.stderr))
     for s in ("baseline_b_hand.sh", "baseline_b_otagroup.sh"):
         src = open(os.path.join(script_dir, s), encoding="utf-8").read()
-        check("%s names no image file by the commit" % s, "wican-fw_obd_${C}" not in src,
-              [ln for ln in src.splitlines() if "wican-fw_obd_${C}" in ln])
+        named = [ln for ln in src.splitlines() if not ln.lstrip().startswith("#")
+                 and ("wican-fw_" in ln or re.search(r"\$W\"?/build/", ln))]
+        check("%s names no image file and no variant's folder itself (the helper does)" % s, not named, named)
         check("%s sources bench_images.sh" % s, '. "$A/bench_images.sh"' in src, "")
 
 
 MUTANTS = [   # (file, label, old, new)
-    (HELPER, "the new form not looked for", ' "$d/wican-fw_obd_man$sfx.bin"\n', '\n'),
-    (HELPER, "the old form not looked for", 'set -- "$d/wican-fw_obd_${C}_man$sfx.bin" ', 'set -- '),
+    (HELPER, "the new form not looked for", ' "$d/${pre}man$sfx.bin"\n', '\n'),
+    (HELPER, "the old form not looked for", 'set -- "$d/$pre${C}_man$sfx.bin" ', 'set -- '),
     (HELPER, "more than one accepted", 'if [ "$n" != 1 ]; then', 'if [ "$n" = 0 ]; then'),
-    (HELPER, "no suffix means plain _man only", 'set -- "$d"/wican-fw_obd_${C}_man*.bin "$d"/wican-fw_obd_man*.bin',
-     'set -- "$d"/wican-fw_obd_${C}_man.bin "$d"/wican-fw_obd_man.bin'),
+    (HELPER, "no suffix means plain _man only", 'set -- "$d/$pre${C}"_man*.bin "$d/$pre"man*.bin',
+     'set -- "$d/$pre${C}"_man.bin "$d/$pre"man.bin'),
     (HELPER, "a refusal returns 0", '    return 1\n', '    return 0\n'),
+    # the board (2026-12-29)
+    (HELPER, "the names are always the OBD's", '  $PY -B "$A/gi_board.py" image_prefix ||', '  echo wican-fw_obd_ ||'),
+    (HELPER, "with no board, the OBD's names", 'image_prefix || { echo "$1/NO-SINGLE-IMAGE"; return 1; }',
+     'image_prefix || echo wican-fw_obd_'),
+    (HELPER, "the folder is always the OBD's variant's", 'echo "$W/build/$v"', 'echo "$W/build/$1"'),
+    (HELPER, "with no board, the OBD's variant", '|| { echo "$W/build/NO-VARIANT"; return 1; }', '|| v=$1'),
+    (HELPER, "img_auto takes the plain image too", '"$d/$pre"*auto*.bin', '"$d/$pre"*.bin'),
+    ("baseline_b_otagroup.sh", "the OTA group takes the OBD's folders", 'img() { img_in "$(img_dir "$1")"; }',
+     'img() { img_in "$W/build/$1"; }'),
+    ("baseline_b_hand.sh", "B18 takes the OBD's folder", 'M=$(img_in "$(img_dir man)" "") || exit 2',
+     'M=$(img_in "$W/build/man" "") || exit 2'),
     ("baseline_b_otagroup.sh", "ota() runs on a missing image",
      '  [ -f "$2" ] || { echo "OTA $1: no image $2: the group stops here"; exit 1; }\n', ''),
 ]
@@ -133,7 +185,7 @@ def main():
     for i, (f, label, old, new) in enumerate(MUTANTS, 1):
         os.makedirs(SCRATCH, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="img-lookup-m%d-" % i, dir=SCRATCH) as tmp:
-            for g in (HELPER, "baseline_b_hand.sh", "baseline_b_otagroup.sh"):
+            for g in (HELPER, "baseline_b_hand.sh", "baseline_b_otagroup.sh", "gi_board.py"):
                 shutil.copy(os.path.join(HERE, g), tmp)
             src = open(os.path.join(tmp, f), encoding="utf-8", newline="").read()
             if src.count(old) != 1:

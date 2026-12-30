@@ -86,7 +86,7 @@ def make_fake_nm(folder):
 def use_nm(exe):
     """Make build_output's elf_symbols_beside() find `exe` (None: no nm at all)."""
     import elf_checks
-    elf_checks.find_nm = lambda: exe
+    elf_checks.find_nm = lambda elf: exe
 
 
 def image(project="wican-fw_obd_man"):

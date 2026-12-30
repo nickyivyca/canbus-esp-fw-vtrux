@@ -14,10 +14,11 @@ Checks:
   - the names are the tree's vtrux_build.json variants: a name only in the fake tree's file
     builds, a real variant missing from it is refused; a tree with no variants file is
     refused;
-  - --bench is exactly the bench suite's WiCAN images (suite_gen_inhibit.WICAN_BUILDS'
-    variants, read from the suite's source), built in that order, each a variant of the
-    real firmware/vtrux_build.json; the suite's settings example names each one's
-    build/<variant>/ in its gi_images text (since 2026-12-04, with autoarm);
+  - --bench <board> is exactly that WiCAN board's bench images, written out here, built in the
+    suite's order (test_suite_gen_inhibit.py holds the suite to the same lists), each a variant
+    of the real firmware/vtrux_build.json; no board, or another name, is refused; the suite's
+    settings example names each one's build/<variant>/ in its gi_images text, for both boards
+    (since 2026-12-04, with autoarm; the WiCAN Pro since 2026-12-29);
   - the .ps1 reads the same file and calls the launcher's build, with no defines table of
     its own (read from its text; its own test runs on Windows only), and each edit of its
     Windows mutant runner (test_baseline_builds_mutants.py) matches it exactly once;
@@ -42,10 +43,10 @@ Checks:
 edit, run through GI_BLB_DIR; a check must fail on each, and the unmutated copy, the control,
 must pass. A crash is not a kill.
 """
-import ast
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -62,8 +63,12 @@ SCRIPT = os.path.join(SRC, "baseline_builds.py")
 REAL_VARIANTS = os.path.join(os.path.dirname(os.path.dirname(HERE)), "firmware", "vtrux_build.json")
 SETTINGS_EXAMPLE = os.path.join(os.path.dirname(HERE), "suite_gen_inhibit.settings.example.json")
 RESULTS = []
-# the fake tree's variants: the bench six, fall, and one name no real file has
-FAKE_VARIANTS = {"man": {}, "rt": {"RESTART_GUARD_TEST": "1"}, "txabort": {"TWAI_PORT_TXABORT_PROBE": "1"},
+# each board's bench images' variants, in the suite's order
+BENCH = {"wican_v3": ["man", "rt", "txabort", "abortwin", "rxq", "forceinh", "autoarm"],
+         "wican_pro": ["pro_man", "pro_rt", "pro_uni_txabort", "pro_abortwin", "pro_rxq", "pro_forceinh", "pro_autoarm"]}
+# the fake tree's variants: the bench images' of both boards, fall, and one name no real file has
+FAKE_VARIANTS = {**{n: {"GI_BOARD": "wican_pro"} for n in BENCH["wican_pro"]},
+                 "man": {}, "rt": {"RESTART_GUARD_TEST": "1"}, "txabort": {"TWAI_PORT_TXABORT_PROBE": "1"},
                  "abortwin": {"GI_INSTRUMENT_ABORTWIN": "1"}, "rxq": {"GI_INSTRUMENT_RXQ": "1"},
                  "forceinh": {"GI_FORCE_INHIBIT": "1"},
                  "autoarm": {"GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_INHIBIT"},
@@ -163,15 +168,6 @@ def built(r, name):
     return os.path.isdir(os.path.join(r["tree"], "build", name))
 
 
-def suite_builds():
-    """suite_gen_inhibit.WICAN_BUILDS' variants, in order, read from the suite's source."""
-    tree = ast.parse(open(os.path.join(os.path.dirname(HERE), "suite_gen_inhibit.py"), encoding="utf-8").read())
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "WICAN_BUILDS" for t in node.targets):
-            return [v.value for v in node.value.values]
-    return None
-
-
 def unnamed_builds(text, names):
     """The names whose build/<name>/ the settings example's gi_images text does not name."""
     return [n for n in names if "build/%s/" % n not in text]
@@ -190,8 +186,6 @@ def refused(label, r, names, launcher_calls):
 
 
 def cases(d):
-    sys.path.insert(0, SRC)
-    import baseline_builds as B
     with open(REAL_VARIANTS, encoding="utf-8") as f:
         real = list(json.load(f)["variants"])
     # 17 since the implementor's s3probe and forcefb (twai_port pin 2026.12.04.4, 2026-12-04);
@@ -199,21 +193,22 @@ def cases(d):
     # 19 since autopassive (the parked truck steps, user Q53; gen-inhibit/main 7c593a3b, 2026-12-10);
     # 21 since errtime and errtimeap (trip 6's W measurement, Q58; gen-inhibit/main b5917a46 and c5203a16,
     # 2026-12-10); 22 since forceinh (spec 6.5 force-inhibit, Q91; gen-inhibit/implementor ac625397, 2026-12-13:
-    # this branch merges with or after it)
-    check("names: the real vtrux_build.json was read (22 variants)", len(real) == 22, real)
-    sb = suite_builds()
-    check("--bench: exactly the bench suite's WiCAN images, in order", sb is not None and list(B.BENCH) == sb,
-          (B.BENCH, sb))
-    check("--bench: each one a variant of the real vtrux_build.json", set(B.BENCH) <= set(real),
-          sorted(set(B.BENCH) - set(real)))
+    # this branch merges with or after it); 35 since the WiCAN Pro's 13 pro_* variants (gen-inhibit/implementor
+    # 7efe7e02 and b6a2dbac, 2026-12-29)
+    check("names: the real vtrux_build.json was read (22 variants of the OBD, 13 of the Pro)",
+          (len([n for n in real if not n.startswith("pro_")]), len([n for n in real if n.startswith("pro_")])) == (22, 13),
+          real)
     with open(SETTINGS_EXAMPLE, encoding="utf-8") as f:
         gi_images = json.load(f).get("gi_images", "")
-    check("settings example: gi_images names build/<variant>/ for each --bench variant",
-          not unnamed_builds(gi_images, B.BENCH), unnamed_builds(gi_images, B.BENCH))
+    for board, names in BENCH.items():
+        check("--bench %s: each one a variant of the real vtrux_build.json" % board, set(names) <= set(real),
+              sorted(set(names) - set(real)))
+        check("settings example: gi_images names build/<variant>/ for each --bench %s variant" % board,
+              not unnamed_builds(gi_images, names), unnamed_builds(gi_images, names))
     # the same check on the text as it was before 2026-12-04, which it must fail
+    without = gi_images.replace("build/autoarm/", "")
     check("broken: a gi_images text without build/autoarm/ is caught",
-          unnamed_builds(gi_images.replace("build/autoarm/", ""), B.BENCH) == ["autoarm"],
-          unnamed_builds(gi_images.replace("build/autoarm/", ""), B.BENCH))
+          unnamed_builds(without, BENCH["wican_v3"]) == ["autoarm"], unnamed_builds(without, BENCH["wican_v3"]))
     ps1 =open(os.path.join(HERE, "baseline_builds.ps1"), encoding="utf-8").read()
     check(".ps1: reads the tree's vtrux_build.json and has no defines table of its own",
           "vtrux_build.json" in ps1 and "$defs" not in ps1 and re.search(r"-D[A-Z_]+=", ps1) is None, "")
@@ -254,9 +249,15 @@ def cases(d):
               "fake build: built" in lg and "start: " in lg and "seconds " in lg and "build exit: 0" in lg
               and "git status after: []" in lg, lg)
 
-    r = run(os.path.join(d, "bench"), ["--bench"])
-    check("--bench: builds the bench set in order",
-          [x["argv"][1] for x in r["ran"] if x["who"] == "build"] == (sb or []) and r["rc"] == 0, (r["rc"], who(r)))
+    for board, names in BENCH.items():
+        r = run(os.path.join(d, "bench_" + board), ["--bench", board])
+        check("--bench %s: builds that board's bench set in order, nothing else" % board,
+              [x["argv"][1] for x in r["ran"] if x["who"] == "build"] == names and r["rc"] == 0,
+              (r["rc"], [x["argv"] for x in r["ran"]], r["out"]))
+    for label, args in (("no board", ["--bench"]), ("another name", ["--bench", "wican_obd"])):
+        r = run(os.path.join(d, "bench_" + label.replace(" ", "_")), args)
+        check("--bench with %s: exit 2, nothing run at all" % label, r["rc"] == 2 and r["ran"] == [] and not r["logs"],
+              (r["rc"], who(r), r["out"]))
     r = run(os.path.join(d, "onlyhere"), ["--builds", "onlyhere"])
     check("names: a variant only in the tree's file builds (the file is read, not a table)",
           r["rc"] == 0 and [x["argv"] for x in r["ran"] if x["who"] == "build"] == [["build", "onlyhere"]],
@@ -329,14 +330,12 @@ MUTANTS = [
      ' "fmqttelm", "fautopid", "frealdash", "fall", "fslcan"]\n'),
     ("a tree without variants accepted", '        raise ValueError("no variants in %s (%s: %s)" % (path, type(e).__name__, e))\n',
      "        v = {'man': {}}\n"),
-    ("--bench misses one", 'BENCH = ("man", "rt", "txabort", "abortwin", "rxq", "forceinh", "autoarm")',
-     'BENCH = ("man", "rt", "txabort", "rxq", "forceinh", "autoarm")'),
-    # BENCH as it was from 2026-11-30 (4d23ff41, the suite's wican_autoarm) to 2026-12-04
-    ("--bench misses autoarm", 'BENCH = ("man", "rt", "txabort", "abortwin", "rxq", "forceinh", "autoarm")',
-     'BENCH = ("man", "rt", "txabort", "abortwin", "rxq", "forceinh")'),
-    # BENCH as it was until 2026-12-13 (spec 6.5's forceinh)
-    ("--bench misses forceinh", 'BENCH = ("man", "rt", "txabort", "abortwin", "rxq", "forceinh", "autoarm")',
-     'BENCH = ("man", "rt", "txabort", "abortwin", "rxq", "autoarm")'),
+    # the list itself is gi_board.py's since 2026-12-29: its mutants are test_gi_board.py's
+    ("--bench misses the last one", 'list(gi_board.named(a.bench)["builds"].values()) if a.bench',
+     'list(gi_board.named(a.bench)["builds"].values())[:-1] if a.bench'),
+    ("--bench is always the OBD's", 'gi_board.named(a.bench)["builds"]', 'gi_board.named("wican_v3")["builds"]'),
+    ("--bench builds by the images' names, not the variants'", '["builds"].values()) if a.bench', '["builds"]) if a.bench'),
+    ("--bench with no board is the OBD's", 'metavar="BOARD", help=', 'metavar="BOARD", nargs="?", const="wican_v3", help='),
     ("a failed build exits 0", "    return 0 if code == 0 else FAILED\n", "    return 0\n"),
     ("a failure hides a refusal", "    for rc in (REFUSED_ENV, REFUSED, FAILED):\n", "    for rc in (FAILED, REFUSED_ENV, REFUSED):\n"),
     ("a failure hides an existing folder", "    for rc in (REFUSED_ENV, REFUSED, FAILED):\n",
@@ -365,6 +364,7 @@ def mutants():
         os.makedirs(d)
         with open(os.path.join(d, "baseline_builds.py"), "w", encoding="utf-8", newline="\n") as f:
             f.write(src if old is None else src.replace(old, new))
+        shutil.copy(os.path.join(HERE, "gi_board.py"), d)       # the script reads the one beside it
         r = subprocess.run([sys.executable, "-B", os.path.abspath(__file__)], capture_output=True, text=True,
                            env=dict(os.environ, GI_BLB_DIR=d), timeout=600)
         fails = [ln.strip() for ln in r.stdout.splitlines() if ln.strip().startswith("FAIL")]

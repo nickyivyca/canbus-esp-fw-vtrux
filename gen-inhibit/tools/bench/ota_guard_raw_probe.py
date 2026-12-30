@@ -40,6 +40,7 @@ import sys
 import threading
 import time
 import gi_paths  # noqa: E402  SeaDrive paths (goal-20 move, 2026-10-22)
+import page_answer as PA  # noqa: E402  a page without the worker's values (spec 11, 2026-12-29)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, gi_paths.fw_tools())
@@ -190,6 +191,8 @@ def page_read(host=None):
     other field of the page is kept."""
     t0 = time.time()
     pg, err = G.gi_status(host or HOST)
+    if not PA.worker_answered(pg):
+        pg, err = None, PA.WHY
     out = {"epoch_sent": t0, "epoch_answered": time.time(), "error": None if pg else err}
     out.update({k: (pg or {}).get(k) for k in PAGE_KEEP})
     return out

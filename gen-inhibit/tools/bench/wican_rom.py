@@ -15,14 +15,19 @@ start hook (wican_reboot.py) fails "no page". On 2026-12-05 (n13_2026.12.04.5/be
 So the watchdog reset is the release. It needs no supply, so it works in every bench state
 where the WiCAN's USB data lines are connected.
 
+That was the WiCAN OBD. From 2026-12-29 the board is a setting (GI_WICAN_BOARD, gi_board.py),
+and it gives the chip that must answer and the reset that releases it: the watchdog reset on the
+OBD (ESP32-C3), the hard reset on the WiCAN Pro (ESP32-S3), whose USB bridge drives the chip's
+reset line. The release on the Pro has not run through this tool yet.
+
     python3.13 -B wican_rom.py check|release --out <record.json>
 
   check    the ROM check only: CHECK, on the WiCAN's port. Nothing resets the chip and no
            stub loads, so it answers only if the chip is in its ROM loader (the
            charge-interposer's own release check). An app that runs takes no input on the
            port, and esptool fails.
-  release  the ROM check; if the chip answers as an ESP32-C3, RELEASE (the watchdog reset),
-           SETTLE_S, then the ROM check again, which must get no answer.
+  release  the ROM check; if the chip answers as the board's, the board's release
+           (release_opts), SETTLE_S, then the ROM check again, which must get no answer.
 
 The port is the WiCAN's by-id link, resolved from GI_WICAN_DEVICE (its USB IDs) through
 gi_serial with esptool=True. No device matching the IDs is "not on USB": nothing to release.
@@ -30,9 +35,9 @@ esptool is GI_ESPTOOL_ARGV at the pinned version (gi_esptool). The record keeps 
 options, exit and output, with MACs masked. It is written for every outcome but a usage error.
 
 Exit 0: not held (no answer, or not on USB), or held and released. 1: held, and still in
-the ROM loader after RELEASE (or RELEASE failed). 2: refused, nothing reset: esptool not
-usable, the WiCAN's IDs wrong or several devices matching, or a chip that answered but is
-not an ESP32-C3.
+the ROM loader after the release (or the release failed). 2: refused, nothing reset: no board
+named, esptool not usable, the WiCAN's IDs wrong or several devices matching, or a chip that
+answered but is not the board's.
 
 Tested by test_wican_rom.py against the stand-in esptool (_fake_esptool.py, its
 FAKE_ESPTOOL_STATE) and the made-up serial devices (_fake_serial.py).
@@ -47,13 +52,11 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import gi_board as GB    # noqa: E402
 import gi_esptool as GE  # noqa: E402
 import gi_serial as GS   # noqa: E402
 
-CHIP = "ESP32-C3"
 CHECK = ["--before", "no_reset", "--after", "no_reset", "--no-stub", "--connect-attempts", "1", "chip_id"]
-RELEASE = ["--before", "no_reset", "--after", "watchdog_reset", "--no-stub", "chip_id"]
-WATCHDOG_LINE = "Hard resetting with a watchdog"
 SETTLE_S = 3.0
 CALL_TIMEOUT_S = 60
 CHIP_RX = re.compile(r"^Chip is (\S+)", re.M)
@@ -82,22 +85,29 @@ def chip_of(c):
     return m.group(1) if m else None
 
 
+def release_opts(board):
+    """esptool's options for the board's release (gi_board's facts)."""
+    return ["--before", "no_reset", "--after", board["release"], "--no-stub", "chip_id"]
+
+
 def run(op, environ=None, sleep=time.sleep):
     """(exit, record) of check or release."""
     environ = os.environ if environ is None else environ
     rec = {"tool": "wican_rom.py", "op": op, "when": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "calls": [],
-           "held": None, "released": None}
+           "board": None, "held": None, "released": None}
 
     def done(code, detail):
         rec.update(exit=code, detail=detail)
         return code, rec
     try:
+        board = GB.wican(environ)
+        rec["board"] = board["board"]
         rec["esptool"] = GE.checked(environ)
         if not GS.present("wican", environ):
             rec["held"] = False
             return done(0, "the WiCAN is not on USB (no device matches GI_WICAN_DEVICE): nothing to release")
         port = GS.port("wican", environ, esptool=True)
-    except (GE.Refused, GS.Refused) as e:
+    except (GB.Refused, GE.Refused, GS.Refused) as e:
         return done(2, "refused, nothing sent to the WiCAN: %s" % e)
     argv = rec["esptool"]["argv"]
     first = call(argv, port, CHECK, environ)
@@ -106,28 +116,31 @@ def run(op, environ=None, sleep=time.sleep):
     if chip is None:
         rec["held"] = False
         return done(0, "not in its ROM loader: the ROM check got no answer (esptool exit %s)" % first["rc"])
-    if chip != CHIP:
-        return done(2, "refused: the chip on the WiCAN's port answered as %s, not %s: nothing reset" % (chip, CHIP))
+    if chip != board["chip"]:
+        return done(2, "refused: the chip on the WiCAN's port answered as %s, not %s (%s): nothing reset"
+                    % (chip, board["chip"], board["board"]))
     rec["held"] = True
     if op == "check":
         return done(0, "held: the chip (%s) answered its ROM loader with no reset and no stub" % chip)
-    rel = call(argv, port, RELEASE, environ)
+    how = board["release"].replace("_", " ")
+    rel = call(argv, port, release_opts(board), environ)
     rec["calls"].append(dict(rel, what="release"))
-    if rel["rc"] != 0 or WATCHDOG_LINE not in rel["out"]:
+    seen = board["release_line"] in rel["out"]
+    if rel["rc"] != 0 or not seen:
         rec["released"] = False
-        return done(1, "held, and the watchdog reset failed (esptool exit %s, watchdog line %s)"
-                    % (rel["rc"], "seen" if WATCHDOG_LINE in rel["out"] else "not seen"))
+        return done(1, "held, and the %s failed (esptool exit %s, its line %r %s)"
+                    % (how, rel["rc"], board["release_line"], "seen" if seen else "not seen"))
     sleep(SETTLE_S)
     after = call(argv, port, CHECK, environ)
     rec["calls"].append(dict(after, what="check after"))
     if chip_of(after) is not None:
         rec["released"] = False
-        return done(1, "held, and still in its ROM loader after the watchdog reset: the ROM check "
-                    "%.0f s after it got an answer" % SETTLE_S)
+        return done(1, "held, and still in its ROM loader after the %s: the ROM check "
+                    "%.0f s after it got an answer" % (how, SETTLE_S))
     rec["released"] = True
     return done(0, "held in its ROM loader (%s answered with no reset and no stub); released by an esptool "
-                "watchdog reset; the ROM check %.0f s after it got no answer (esptool exit %s)"
-                % (chip, SETTLE_S, after["rc"]))
+                "%s; the ROM check %.0f s after it got no answer (esptool exit %s)"
+                % (chip, how, SETTLE_S, after["rc"]))
 
 
 def main(argv=None):

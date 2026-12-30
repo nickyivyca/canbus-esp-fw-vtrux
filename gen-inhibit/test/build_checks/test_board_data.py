@@ -21,6 +21,11 @@ Since the gen-inhibit reviewer's batch of 2026-12-03, group (b) item 6, board_re
 board's checkout from firmware/shared_pins.json's "shared/boards/wican_v3" pin through
 gi_core_pin (the pinned shared/tools' check_component, and the manifest at the same tag). This
 checks that pinned_folder() gives gi_core_pin's checked folder and passes on its refusal.
+
+Two boards since 2026-12-29 (the port to the WiCAN Pro): spec 2's facts of each, against its
+board.json, its reference table, its committed sdkconfig and board_ref.BOARDS. The Pro's
+required settings are not held to a release profile: it has none, because no release build is
+made for it yet (spec 12.3 item 3).
 """
 
 import json
@@ -35,8 +40,12 @@ sys.path.insert(0, HERE)
 import board_ref as R  # noqa: E402
 
 REPO = R.REPO
-SLOT = 1781760          # spec 12.3 item 3
-FLASH = "4MB"           # spec section 2: "ESP32-C3, 4 MB flash"
+SLOT = 1781760          # spec section 2: 1740 K
+FLASH = "4MB"           # spec section 2
+# Spec section 2, per board: the chip, the flash, the slot (1740 K and 5048 K); and the
+# project's committed configuration for it.
+SPEC2 = {"wican_v3": ("esp32c3", FLASH, SLOT, "sdkconfig"),
+         "wican_pro": ("esp32s3", "16MB", 5169152, "sdkconfig.wican_pro")}
 _TARGET = re.compile(r'^CONFIG_IDF_TARGET="([^"]+)"\s*$', re.M)
 _FLASHSIZE = re.compile(r'^CONFIG_ESPTOOLPY_FLASHSIZE="([^"]+)"\s*$', re.M)
 KEYS = ("target", "flash_size", "partition_table", "required")
@@ -70,17 +79,21 @@ def judge_required(required, profile):
     return bad
 
 
-def judge(board, sdkconfig, table, tracked, profile):
+def judge(board, sdkconfig, table, tracked, profile, name="wican_v3"):
     """[failure] for board.json, the committed sdkconfig's text, the reference's bytes (None if
-    missing), whether git tracks the reference, and the release profile."""
+    missing), whether git tracks the reference, and the release profile (None: the board has
+    none yet), against spec 2's facts of the board `name`."""
     bad = []
+    chip, flash, slot, _sdk = SPEC2[name]
     if not isinstance(board, dict) or not all(k in board for k in KEYS):
         return ["board.json is not an object with %s: %r" % (", ".join(KEYS), board)]
     m = _TARGET.findall(sdkconfig)
     if m != [board["target"]]:
         bad.append("target %r, sdkconfig's CONFIG_IDF_TARGET %s" % (board["target"], m))
-    if board["flash_size"] != FLASH:
-        bad.append("flash_size %r, the spec's %s" % (board["flash_size"], FLASH))
+    elif board["target"] != chip:
+        bad.append("target %r, the spec's chip %s" % (board["target"], chip))
+    if board["flash_size"] != flash:
+        bad.append("flash_size %r, the spec's %s" % (board["flash_size"], flash))
     fs = _FLASHSIZE.findall(sdkconfig)
     if fs != [board["flash_size"]]:
         bad.append("flash_size %r, sdkconfig's CONFIG_ESPTOOLPY_FLASHSIZE %s" % (board["flash_size"], fs))
@@ -88,25 +101,27 @@ def judge(board, sdkconfig, table, tracked, profile):
         bad.append("no file at %s" % board["partition_table"])
     else:
         sizes = app_sizes(table)
-        if not sizes or min(sizes) != SLOT:
-            bad.append("the reference's smallest app partition is %s, the spec's slot %d" % (min(sizes) if sizes else None, SLOT))
+        if not sizes or min(sizes) != slot:
+            bad.append("the reference's smallest app partition is %s, the spec's slot %d" % (min(sizes) if sizes else None, slot))
     if not tracked:
         bad.append("%s is not tracked by git" % board["partition_table"])
     if not isinstance(board["required"], list):
         bad.append("required is not a list: %r" % (board["required"],))
-    else:
+    elif profile is not None:
         bad += judge_required(board["required"], profile)
     return bad
 
 
-def real():
+def real(name="wican_v3"):
     """judge()'s inputs from the pinned board's checkout and the project. Raises R.BoardRefError."""
-    tag, folder = R.pinned_folder()
+    tag, folder = R.pinned_folder(board=name)
     board, table_path = R.read(folder)
-    with open(os.path.join(REPO, "sdkconfig"), encoding="utf-8") as f:
+    with open(os.path.join(REPO, SPEC2[name][3]), encoding="utf-8") as f:
         sdk = f.read()
     with open(os.path.join(REPO, "vtrux_checks.json"), encoding="utf-8") as f:
         profile = json.load(f).get("release_profile") or {}
+    if name != "wican_v3":
+        profile = None
     table = open(table_path, "rb").read() if os.path.isfile(table_path) else None
     tracked = subprocess.run(["git", "-C", folder, "ls-files", "--error-unmatch", "--", board["partition_table"]],
                              capture_output=True).returncode == 0
@@ -160,24 +175,48 @@ def main():
             ("a name ending so", "dependencies:\n  other_vtrux/wican_v3:\n    version: 1\n", None)):
         got = R.parse_pin(text)
         checks.append(("the pin, %s: %s" % (label, got), got == want))
-    try:
-        tag, inputs = real()
-        got = judge(*inputs)
-        checks.append(("gen-inhibit's board at %s: %s" % (tag, "; ".join(got) or "target, flash size %s, tracked reference, "
-                                                          "slot %d, every required setting named" % (FLASH, SLOT)), got == []))
-    except R.BoardRefError as e:
-        checks.append(("gen-inhibit's board: %s" % e, False))
+    # the two boards against each other: one board's sound data fails as the other's
+    real_in = {}
+    for name in sorted(SPEC2):
+        try:
+            tag, inputs = real(name)
+        except R.BoardRefError as e:
+            checks.append(("gen-inhibit's board %s: %s" % (name, e), False))
+            continue
+        real_in[name] = inputs
+        got = judge(*inputs, name=name)
+        checks.append(("%s at %s: %s" % (name, tag, "; ".join(got) or "target %s, flash size %s, tracked reference, slot %d%s"
+                                         % (SPEC2[name][:3] + (", every required setting named" if inputs[4] is not None
+                                                               else "; no release profile yet",))), got == []))
+        f = R.BOARDS.get(name, {})
+        checks.append(("board_ref.BOARDS has spec 2's facts of %s" % name,
+                       (f.get("target"), f.get("slot")) == (SPEC2[name][0], SPEC2[name][2])))
+    checks.append(("board_ref.BOARDS has those two boards only", sorted(R.BOARDS) == sorted(SPEC2)))
+    for name, other in (("wican_v3", "wican_pro"), ("wican_pro", "wican_v3")):
+        if other in real_in:
+            checks.append(("%s's data as %s's fails on chip, flash size and slot" % (other, name),
+                           len(judge(*(real_in[other][:4] + (None,)), name=name)) == 3))
     # pinned_folder() through gi_core_pin (batch 2026-12-03, group (b) item 6): its checked
-    # "shared/boards/wican_v3" pin, and its refusal (gi_core_pin's own tests plant the faults)
+    # "shared/boards/<board>" pin, and its refusal (gi_core_pin's own tests plant the faults)
     CP = R.core_pin()
-    try:
-        c = CP.check(REPO, R.PATH)
-        tag, folder = R.pinned_folder()
-        checks.append(("pinned_folder() is gi_core_pin's checked %s pin (%s)" % (R.PATH, c["tag"]),
-                       (tag, os.path.realpath(folder)) == (c["tag"], os.path.realpath(c["folder"]))
-                       and c["tag"] == R.pinned_tag()))
-    except (CP.Refused, R.BoardRefError) as e:
-        checks.append(("pinned_folder() and gi_core_pin: %s" % e, False))
+    for name in sorted(SPEC2):
+        path = "shared/boards/" + name
+        try:
+            c = CP.check(REPO, path)
+            tag, folder = R.pinned_folder(board=name)
+            checks.append(("pinned_folder() is gi_core_pin's checked %s pin (%s)" % (path, c["tag"]),
+                           (tag, os.path.realpath(folder)) == (c["tag"], os.path.realpath(c["folder"]))
+                           and os.path.basename(folder) == name and c["tag"] == R.pinned_tag(board=name)))
+        except (CP.Refused, R.BoardRefError) as e:
+            checks.append(("pinned_folder(%s) and gi_core_pin: %s" % (name, e), False))
+        checks.append(("managed_folder() of %s" % name, R.managed_folder("p", name)
+                       == os.path.join("p", "managed_components", "vtrux__" + name)))
+    for fn in (R.pinned_folder, R.pinned_tag):
+        try:
+            fn(board="x2")
+            checks.append(("%s: a board that is no WiCAN is refused: not refused" % fn.__name__, False))
+        except R.BoardRefError as e:
+            checks.append(("%s: a board that is no WiCAN is refused" % fn.__name__, "no WiCAN board 'x2'" in str(e)))
     saved_rel, saved_done = CP.PIN_REL, dict(CP._DONE)
     CP.PIN_REL, CP._DONE = os.path.join("gen-inhibit", "firmware", "no_such_pins.json"), {}
     try:

@@ -86,8 +86,9 @@ is R23's last sentence: the same checks, for any pinned component. In order:
   2. the "shared/tools" pin passes the six checks;
   3. check_component(gen-inhibit/firmware, component) passes;
   4. if the component is one the firmware also takes from main/idf_component.yml
-     (PAIRED: shared/twai_port, shared/can_port, shared/boards/wican_v3, shared/wican,
-     shared/diag and shared/web_ota),
+     (PAIRED: shared/twai_port, shared/can_port, shared/boards/wican_v3,
+     shared/boards/wican_pro, shared/wican, shared/diag, shared/web_ota and
+     shared/state_copy),
      the manifest names that dependency at the pin's tag. The firmware builds from the
      manifest's version and the harness checks the pin's checkout, so the two must be
      one tag. vtrux_tools.py makes the same check before a build.
@@ -97,14 +98,18 @@ wican_ref.py, gi_host_run.sh), the board, the stock code, diag and, from its pin
 gen-inhibit/main 06fb3c7c (2026-12-04), the stock CAN code shared/can_port; and, for the
 OTA host tests (../../test/wican_ota_host/, ../../test/wican_upload_host/, through
 run_ota_host.pinned_web_ota()), shared/web_ota, the web server, OTA upload and health gate
-moved out of shared/wican (shared/web_ota SPEC N1-N10, 2026-12-04). Until
-firmware/shared_pins.json has its entry, its check is refused for that:
+moved out of shared/wican (shared/web_ota SPEC N1-N10, 2026-12-04). From 2026-12-29, the
+port to the WiCAN Pro, they are also shared/boards/wican_pro, that board, and
+shared/state_copy, which the shim's host builds compile (spec 11). Until
+firmware/shared_pins.json has a component's entry, its check is refused for that:
 
     python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/boards/wican_v3
     python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/wican
     python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/diag
     python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/can_port
     python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/web_ota
+    python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/boards/wican_pro
+    python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/state_copy
 
 SHARED/MODELS FOR THE HARNESS (the gen-inhibit reviewer's batch of 2026-12-28, item 2a;
 file map "Modeler", user 2026-12-28). The models of what gen-inhibit works with (the GENE
@@ -136,11 +141,13 @@ TOOLS = "shared/tools"
 # The components this file checks, and for those the firmware also takes from the
 # manifest, the dependency each pairs with (item 6; vtrux_tools.py's PAIRED).
 PAIRED = {"shared/twai_port": "vtrux/twai_port", "shared/can_port": "vtrux/can_port",
-          "shared/boards/wican_v3": "vtrux/wican_v3", "shared/wican": "vtrux/wican",
-          "shared/diag": "vtrux/diag", "shared/web_ota": "vtrux/web_ota"}
+          "shared/boards/wican_v3": "vtrux/wican_v3", "shared/boards/wican_pro": "vtrux/wican_pro",
+          "shared/wican": "vtrux/wican", "shared/diag": "vtrux/diag",
+          "shared/web_ota": "vtrux/web_ota", "shared/state_copy": "vtrux/state_copy"}
 MODELS = "shared/models"
 COMPONENTS = (COMPONENT, "shared/twai_port", TOOLS, "shared/can_port", "shared/boards/wican_v3",
-              "shared/wican", "shared/diag", "shared/web_ota", MODELS)
+              "shared/boards/wican_pro", "shared/wican", "shared/diag", "shared/web_ota",
+              "shared/state_copy", MODELS)
 MODELS_DIR = "python"                            # under shared/models: the package's folder
 MODELS_PACKAGE = "vtrux_models"
 MANIFEST_REL = os.path.join("gen-inhibit", "firmware", "main", "idf_component.yml")

@@ -42,6 +42,10 @@ Made-up identities and images only, in this worktree's scratch/:
                   bare esptool.py, reading the right span, the run file naming its argv
                   and version, and with GI_ESPTOOL_ARGV unset each phase is NOT_RUN,
                   exit 2, naming it, with nothing run (2026-11-12, Linux leftovers item 6)
+  board           (2026-12-29) the board is GI_WICAN_BOARD's (gi_board): unset, the module
+                  refuses to load; esptool's --chip and the slots a capture does not name
+                  are the board's, the OBD's or the Pro's; a capture's own partition table
+                  comes first; the run file names the board
 
     python3.13 -B gen-inhibit/tools/bench/test_ota_rehearsal_none.py
 Mutants: test_ota_rehearsal_none_mutants.py (REHEARSAL_DIR runs another copy).
@@ -75,11 +79,14 @@ def check(name, ok, detail=""):
         FAILS.append(name)
 
 
-def load():
+def load(board="wican_v3"):
     os.makedirs(SCRATCH, exist_ok=True)
     path = os.path.join(SCRATCH, "chain_settings_fake.json")
     json.dump({"wican": {"base_mac": BASE_MAC, "device_id": DEVICE_ID}}, open(path, "w", encoding="utf-8"))
     os.environ["GI_CHAIN_SETTINGS"] = path
+    os.environ.pop("GI_WICAN_BOARD", None)
+    if board:
+        os.environ["GI_WICAN_BOARD"] = board
     spec = importlib.util.spec_from_file_location("orr_none", os.path.join(SRC, "ota_rollback_rehearsal.py"))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
@@ -564,6 +571,55 @@ def mac_cases(R):
                 os.environ[k] = v
 
 
+def board_cases(R):
+    """The board is a setting (2026-12-29): two modules, one loaded for each board."""
+    saved = os.environ.get("GI_WICAN_BOARD")
+    try:
+        try:
+            load(board=None)
+            out = "loaded"
+        except SystemExit as e:
+            out = "SystemExit: %s" % e
+        check("board: GI_WICAN_BOARD unset: the module refuses to load, naming it",
+              out.startswith("SystemExit: REFUSED") and "GI_WICAN_BOARD" in out, out)
+        pro = load(board="wican_pro")
+    finally:
+        os.environ.pop("GI_WICAN_BOARD", None)
+        if saved is not None:
+            os.environ["GI_WICAN_BOARD"] = saved
+    loaded = "I (60) boot: Loaded app from partition at offset 0x%x"
+    for label, M_, name, chip, off in (("OBD", R, "wican_v3", "esp32c3", 0x1d0000),
+                                       ("Pro", pro, "wican_pro", "esp32s3", 0x500000)):
+        got = M_.slot_map([])
+        check("board, %s: the slots a capture does not name are the board's" % label,
+              got == {0x10000: "ota_0", off: "ota_1"}, got)
+        b = M_.boots(M_.console_events(timed((10.0, ROM + [loaded % off]))))
+        check("board, %s: a boot from 0x%x with no table in the capture is ota_1" % (label, off),
+              len(b) == 1 and b[0]["slot"] == "ota_1", b)
+        cmds, real = [], (M_.subprocess, M_.wican_port, M_.RUNS, M_.log)
+        M_._ET.clear()
+        M_._ET.update(argv=["made-up-python", "-m", "esptool"], version=M_.GE.PINNED)
+        runs = os.path.join(SCRATCH, "runs_board_%s" % name)
+        try:
+            M_.subprocess = types.SimpleNamespace(SubprocessError=Exception, run=lambda cmd, **kw: (
+                cmds.append(cmd), types.SimpleNamespace(returncode=0, stdout="", stderr=""))[1])
+            M_.wican_port = lambda: "made-up-port"
+            M_.RUNS, M_.log = runs, lambda s: None
+            M_.esptool_read("0x0", "0x10", "out.bin", 1)
+            M_.save("board", {})
+        finally:
+            M_.subprocess, M_.wican_port, M_.RUNS, M_.log = real
+            M_._ET.clear()
+        check("board, %s: esptool's --chip is %s" % (label, chip),
+              len(cmds) == 1 and cmds[0][cmds[0].index("--chip") + 1] == chip, cmds)
+        with open(os.path.join(runs, "rollback_board.json"), encoding="utf-8") as fh:
+            rec = json.load(fh)
+        check("board, %s: the run file names the board" % label, rec.get("wican_board") == name, rec)
+    own = pro.slot_map([(0.0, x) for x in BOOTLOADER])
+    check("board: a capture's own partition table comes before the board's offsets",
+          own.get(0x1d0000) == "ota_1" and own.get(0x10000) == "ota_0", own)
+
+
 def main():
     gi_paths.remove_tree(SCRATCH)
     try:
@@ -572,7 +628,8 @@ def main():
         check("the module loads", False, "%s: %s" % (type(e).__name__, e))
         print("\nFAIL, %d FAIL" % len(FAILS))
         return 1
-    for part in (boot_cases, control_cases, fault_cases, wiring_cases, bootloader_cases, stop_cases, mac_cases):
+    for part in (boot_cases, control_cases, fault_cases, wiring_cases, bootloader_cases, stop_cases, mac_cases,
+                 board_cases):
         try:
             part(R)
         except Exception as e:      # noqa: BLE001  a crash is this part's FAIL

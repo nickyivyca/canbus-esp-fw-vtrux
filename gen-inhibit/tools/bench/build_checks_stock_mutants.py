@@ -67,7 +67,7 @@ MUTANTS = [
     ("build_output.py", "a function's jump to itself counted as a call site",
      "        if tgt in out and fn is not None and fn != tgt:", "        if tgt in out and fn is not None:"),
     ("build_output.py", "any instruction naming the target counted as a call",
-     "        if mnem not in _CALL_MNEMONICS:", "        if False:"),
+     "        elif mnem in _CALL_MNEMONICS and ln.rstrip().endswith(\">\"):", "        elif ln.rstrip().endswith(\">\"):"),
     ("build_output.py", "the raw-instruction line shape misread",
      "        mnem = parts[-2].strip() if len(parts) >= 4 else parts[1].strip()", "        mnem = parts[1].strip()"),
     ("build_output.py", "stock features' refusal rows not required to have run",
@@ -145,7 +145,7 @@ def main():
         pairs = sys.argv[sys.argv.index("--pairs") + 1:]
     elif "--tree" in sys.argv[:-1]:
         import refusal_pairs_runs as RP
-        pairs = RP.argv(sys.argv[sys.argv.index("--tree") + 1])
+        pairs = RP.pair_args(sys.argv[sys.argv.index("--tree") + 1])     # the OBD's: the tree's last build is one of its
     else:
         pairs = []
     if not pairs:

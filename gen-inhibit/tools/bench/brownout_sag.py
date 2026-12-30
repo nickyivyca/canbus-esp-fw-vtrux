@@ -23,8 +23,11 @@ One segment (CAN1). The X2 is held in ROM before this runs (x2_hold.py); canmain
   console   the WiCAN's USB-Serial-JTAG console (console_capture.ConsoleCapture, opened without a reset,
             reopened after each drop). The USB device resets with the chip, so its "lost" and "reopened"
             events mark resets. Only the port events and the ROM banner lines (redacted) go into the
-            record. Nothing from the console is printed.
-  page      /gen_inhibit back to back with a short timeout (PAGE_TIMEOUT_S): mode, inhibit_live, tx_ok,
+            record. Nothing from the console is printed. That is the WiCAN OBD. The WiCAN Pro's port is a
+            USB bridge's (gi_board, 2026-12-29): it stays while the chip resets, and drops when the bridge
+            loses its supply. So on the Pro a "lost" is not a reset: a dip's reset is read from the
+            page's uptime alone, and a sag is run with --to-floor.
+  page     /gen_inhibit back to back with a short timeout (PAGE_TIMEOUT_S): mode, inhibit_live, tx_ok,
             abort, uptime_ms, reset_reason, elf_sha256.
 
 Case A, a sag (--sags N): arm INHIBIT and wait for live; BASE_S live; then from 12 V down in --step-v steps,
@@ -53,7 +56,8 @@ Each step's read gives the measured output once; the profile within a dip is not
             --supply-socket S [--sags 5] [--step-v 0.1] [--dwell-s 1.0] [--floor-v 3.0] [--hold-s 5] [--to-floor]
             [--dips 7.0,6.0] [--dip-holds 0,1.0] [--dip-repeats 2]
     python3.13 -B brownout_sag.py analyse <dir>/brownout_<stamp>.json      (off the bench)
-Needs GI_OTA_SETTINGS (gi_wifi), GI_WICAN_DEVICE (gi_serial) and the bench lock held by a gen-inhibit role.
+Needs GI_OTA_SETTINGS (gi_wifi), GI_WICAN_DEVICE (gi_serial), GI_WICAN_BOARD (gi_board) and the bench lock
+held by a gen-inhibit role.
 Writes <out>/brownout_<stamp>.json, <out>/brownout_<stamp>_witness.json.gz and
 <out>/brownout_<stamp>_supply_journal.jsonl (never overwrites).
 """
@@ -66,6 +70,8 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gi_board as GB  # noqa: E402  which WiCAN board (2026-12-29)
+import page_answer as PA  # noqa: E402  a page without the worker's values (spec 11, 2026-12-29)
 
 V_NOM = 12.0
 AMPS = 0.2
@@ -298,9 +304,10 @@ def sag_analysis(s, steps, frames, errs, samples, events, banners, stim_ids):
     return a
 
 
-def dip_analysis(d, steps, frames, errs, samples, events, banners, stim_ids):
+def dip_analysis(d, steps, frames, errs, samples, events, banners, stim_ids, port_is_chips=True):
     """One dip: the hold achieved; reset or not; live after; witness error frames; the device's 0x051
-    against the VCM's over the dip."""
+    against the VCM's over the dip. port_is_chips (gi_board): the console's port is the chip's own, so
+    a lost port is a reset; else only the uptime tells."""
     ph = d.get("phases") or {}
     if "dip_sent" not in ph or "back_sent" not in ph:
         return {"ok": False, "why": "the dip never ran"}
@@ -317,7 +324,7 @@ def dip_analysis(d, steps, frames, errs, samples, events, banners, stim_ids):
         rb, ub = after[0][1]["req_start"], after[0][1]["uptime_ms"]
         reset = ub < ua + (rb - ta) * 1000.0 - 100.0
         out["uptime_before_ms"], out["uptime_after_ms"] = ua, ub
-    if cons["lost"]:
+    if cons["lost"] and port_is_chips:
         reset = True
     out["reset"] = reset
     win = [(t, s) for t, s in after if t <= tbd + AFTER_S]
@@ -383,12 +390,14 @@ def analyse_record(rec, frames, errs):
     ev = [tuple(x) for x in rec.get("console_events") or []]
     bn = [tuple(x) for x in rec.get("console_banners") or []]
     stim = set(rec.get("stimulus_ids") or [])
+    # a record from before 2026-12-29 names no board: every one is of the WiCAN OBD
+    chips = GB.named(rec.get("wican_board", "wican_v3"), "the record's wican_board")["port_is_chips"]
     for s in rec.get("sags") or []:
         if not s.get("skipped"):
             s["analysis"] = sag_analysis(s, steps, frames, errs, samples, ev, bn, stim)
     for d in rec.get("dips") or []:
         if not d.get("skipped"):
-            d["analysis"] = dip_analysis(d, steps, frames, errs, samples, ev, bn, stim)
+            d["analysis"] = dip_analysis(d, steps, frames, errs, samples, ev, bn, stim, port_is_chips=chips)
     return rec
 
 
@@ -447,8 +456,10 @@ class Poller(threading.Thread):
             except Exception:
                 p = None
             t1 = time.time()
-            s = {"ok": isinstance(p, dict), "req_start": t0}
-            if isinstance(p, dict):
+            s = {"ok": isinstance(p, dict) and PA.worker_answered(p), "req_start": t0}
+            if not PA.worker_answered(p):       # it answered, but this is no reading of the state
+                s["worker_answered"] = False
+            elif isinstance(p, dict):
                 for k in PAGE_FIELDS:
                     s[k] = p.get(k)
             self.samples.append((t1, s))
@@ -638,6 +649,15 @@ def run(a):
     except GW.Refused as e:
         print("REFUSED: the page is read over the hotspot through gi_wifi: %s (nothing run)" % e)
         return 2
+    try:
+        board = GB.wican()
+    except GB.Refused as e:
+        print("REFUSED: %s (nothing run)" % e)
+        return 2
+    if a.sags and not board["port_is_chips"] and not a.to_floor:
+        print("REFUSED: on the %s the console's port does not drop when the chip resets, so a sag would not "
+              "stop there: give --to-floor (nothing run)" % board["what"])
+        return 2
     select = lambda: GW.select(cfg)    # noqa: E731
     dips = [(float(v), float(h)) for v in a.dips.split(",") if v for h in a.dip_holds.split(",") if h]
     c = SC.Supply(a.holder_role, a.holder_pid, socket_path=a.supply_socket)
@@ -646,7 +666,7 @@ def run(a):
     os.makedirs(a.out, exist_ok=True)
     path = os.path.join(a.out, "brownout_%s.json" % stamp)
     rec = {"when": stamp, "tool": "brownout_sag.py", "args": vars(a), "supply_hello": c.hello(),
-           "current_guard_a": a.current_guard_a, "sags": [], "dips": []}
+           "wican_board": board["board"], "current_guard_a": a.current_guard_a, "sags": [], "dips": []}
     r0 = psu.read()
     rec["supply_before"] = r0
     if not (r0.get("on") and abs((r0.get("volts_set") or 0) - V_NOM) < 0.02):

@@ -767,12 +767,48 @@ def b12_record(path):
     return "%s: last_restart %s" % (name, ", ".join(wrong)) if wrong else None
 
 
+# The crash's core (2026-12-29; restart_guard G5, user, Q178): on a board with two cores each crash
+# runs on each, and the answer names the one asked for. The cycle's file name says which.
+B12_FILE = r"B12_\d_(?:live|off)_(reboot|crash)(?:_(illegal|abort)_core([01]))?\.txt"
+B12_CORES = {(k, c) for k in ("illegal", "abort") for c in "01"}
+
+
+def b12_cores(F, files):
+    """(what is wrong, what was shown) of the crash's core: each file with a core in its name has the
+    answer as asked, and there is one of each crash on each core; and the crash for a core that the
+    image does not have was refused. A run from before 2026-12-29 has neither, and shows nothing."""
+    bad, shown, seen = [], [], set()
+    for f in files:
+        kind, core = re.search(B12_FILE + "$", f).group(2, 3)
+        if kind is None:
+            continue
+        seen.add((kind, core))
+        if not re.search(r"^CRASH ANSWER: asked %s core %s, HTTP 200, answered %s core %s: as asked$" % (
+                kind, core, kind, core), text(f), re.M):
+            m = re.search(r"^CRASH ANSWER: .*$", text(f), re.M)
+            bad.append("%s: %s" % (base(f), m.group(0)[:160] if m else "no CRASH ANSWER line"))
+    if seen and seen != B12_CORES:
+        bad.append("no crash cycle for %s" % ", ".join("%s on core %s" % kc for kc in sorted(B12_CORES - seen)))
+    if seen and not bad:
+        shown.append("each crash on each core, the answer's core the one asked for")
+    refused = F.all(r"B12_core_refused\.txt")
+    if seen and not refused:
+        bad.append("no B12_core_refused.txt")
+    for f in refused:
+        m = re.search(r"^REFUSED CORE: .*$", text(f), re.M)
+        if m and m.group(0).endswith(": as specified"):
+            shown.append("a core the image does not have refused with 400")
+        else:
+            bad.append("%s: %s" % (base(f), m.group(0)[:160] if m else "no REFUSED CORE line"))
+    return bad, shown
+
+
 @judge("B12", "B")
 def b12(F):
     sw, panic, bad, rec_bad, voids = [], [], [], [], []
-    files = F.some(r"B12_\d_(live|off)_(reboot|crash)\.txt", 7)
+    files = F.some(B12_FILE, 7)
     for f in files:
-        restart = re.search(r"_(reboot|crash)\.txt$", f).group(1)
+        restart = re.search(B12_FILE + "$", f).group(1)
         # a cycle whose witness died read a short witness (restart_error_frames, proc_witness.void_line,
         # 2026-11-19): its 0 error frames are not "no error frames", so B12 is VOID unless it FAILs
         pv = WITNESS_VOID_RE.search(text(f))
@@ -790,7 +826,9 @@ def b12(F):
         why = b12_record(f)
         if why:
             rec_bad.append(why)
+    core_bad, core_shown = b12_cores(F, files)
     figs = {"cycles": fig(len(sw) + len(panic)), "error_frames": fig(0 if not bad else None)}
+    rec_bad += core_bad
     if sw:
         figs.update(sw_boot_s_min=fig(min(sw), "s"), sw_boot_s_max=fig(max(sw), "s"))
     if panic:
@@ -798,7 +836,8 @@ def b12(F):
     if voids and not (bad or rec_bad):
         return [result("B12", "VOID", figs, "; ".join(voids))]
     return [result("B12", "FAIL" if bad or rec_bad else "PASS", figs, "; ".join(bad + rec_bad) or
-                   "7 of 7 cycles, 0 error frames; 7 restart records: did_twai, did_stdby true, timed_out false")]
+                   "; ".join(["7 of 7 cycles, 0 error frames; 7 restart records: did_twai, did_stdby true, "
+                              "timed_out false"] + core_shown))]
 
 
 @judge("B13", "B")

@@ -1,15 +1,17 @@
 /*
- * A link stub for the real vtrux/twai_port (port step 1b): the tick count, which
- * the shim's FreeRTOS stand-ins did not have. It is not reached with port 0's
- * settings (spec 3.3): they keep remote frames, so the wait twai_port_receive()
- * measures is never shortened. The driver's calls, twai_initiate_recovery()
+ * The tick count, from the harness's virtual clock, 1 ms a tick as the mock's
+ * pdMS_TO_TICKS has it. vtrux/state_copy's reader measures its wait with it
+ * (the status page, spec 11). vtrux/twai_port reads it only to shorten a wait
+ * after a dropped remote frame, and port 0 keeps those (spec 3.3). The
+ * driver's calls, twai_initiate_recovery()
  * among them, are the shared fake's (shared/twai_port/test/), and behaviour
  * belongs there or in shim_harness.c, not here (fake_can.c's rule).
  */
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "shim_harness.h"
 
 TickType_t xTaskGetTickCount(void)
 {
-    return 0;
+    return (TickType_t)(ft_now() / 1000);
 }

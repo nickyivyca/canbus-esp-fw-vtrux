@@ -14,6 +14,7 @@ would touch the bench (reviewer, 2026-10-20):
      the hold and release records are moved into the output folder.
   5. baseline_b_otagroup.sh: no rt_self OTA; the rt step ends with page_state.py, after
      test_only_inert, writing B12_rt_end_page.json into GI_OUT (reviewer, 2026-10-20).
+     Its restarts by board (2026-12-29): on the WiCAN Pro each crash on each core.
   8. baseline_b_otagroup.sh forcereplay (spec 12.4 "force-inhibit", bench half, 2026-12-13): the
      night-1 slice's replay arguments, force on before the first shift 4, the judge only after
      a replay that exited 0, the script's exit, and the SSID masked in FORCE_replay.txt.
@@ -31,6 +32,7 @@ it). About 2 minutes. Gen-inhibit tester.
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -52,6 +54,7 @@ if [ "${1:-}" = "-c" ]; then exec "$REAL_PY" "$@"; fi
 script=${1:-}; [ $# -gt 0 ] && shift
 arg() { local k=$1; shift; while [ $# -gt 0 ]; do [ "$1" = "$k" ] && { echo "$2"; return; }; shift; done; }
 case "$(basename "$script")" in
+  gi_board.py) exec "$REAL_PY" -B "$script" "$@" ;;   # the real one: whose images (2026-12-29)
   -|"") cat > /dev/null; echo "1000 SW" ;;
   ota_guard_raw_probe.py) sleep 1
     rec="$GI_RUNS_DIR/ota_guard_raw_probe_$(arg --body "$@")_$(date +%Y%m%dT%H%M%S).json"
@@ -145,7 +148,7 @@ def env_for(tmp, runs, out, **extra):
               "GI_CAPTURE_TAIL_S": str(TAIL), "GI_CAPTURE_MAX_S": "60", "GI_COMMIT": "e3d9437",
               "GI_WICAN_SSID": "WiCAN_testssid", "INTERPOSER_CODE": "x", "GI_CAPTURE_IFACE": "test-iface",
               "GI_RUNS_DIR": fw(runs), "GI_OUT": fw(out), "MSYS_NO_PATHCONV": "1",
-              "GI_WICAN_POWER": POWER})
+              "GI_WICAN_POWER": POWER, "GI_WICAN_BOARD": "wican_v3"})
     e.update(extra)
     return {k: v for k, v in e.items() if v is not None}     # extra NAME=None unsets NAME
 
@@ -273,6 +276,40 @@ def main():
         check("otagroup rt: one page read, after test_only_inert, into GI_OUT",
               rc == 0 and len(ps) == 1 and inert and ps[0] > max(inert) and log[ps[0]] == "PAGESTATE out=[%s]" % want
               and os.path.exists(want), (rc, log[-6:], text[-300:]))
+        # 6b. the crash's core (2026-12-29; restart_guard G5, user, Q178): the restarts by board
+        crash = "--restart crash --crash-path /gi_quiesce?crash="
+        obd = ["--restart reboot"] + [crash + "illegal"] * 2 + ["--restart reboot"] * 2 + [crash + "illegal"]
+        pro = (["--restart reboot"] + [crash + "illegal --core %d" % k for k in (0, 1)] + ["--restart reboot"]
+               + [crash + "abort --core %d" % k for k in (0, 1)])
+        pro_files = ["B12_1_live_reboot", "B12_2_live_crash_illegal_core0", "B12_3_live_crash_illegal_core1", "B12_4_live_reboot",
+                     "B12_5_live_crash_abort_core0", "B12_6_live_crash_abort_core1", "B12_7_off_reboot", "B12_core_refused"]
+        obd_files = ["B12_1_live_reboot", "B12_2_live_crash", "B12_3_live_crash", "B12_4_live_reboot", "B12_5_live_reboot",
+                     "B12_6_live_crash", "B12_7_off_reboot", "B12_core_refused"]
+        for board, want_live, no_core, want_files in (("wican_v3", obd, 1, obd_files), ("wican_pro", pro, 2, pro_files)):
+            o = os.path.join(tmp, "ota " + board)
+            os.makedirs(o)
+            before = len(calls(tmp))
+            rc, text = bash("baseline_b_otagroup.sh", [fw(tmp), fw(tmp), "rt"],
+                            env_for(tmp, os.path.join(tmp, "runs6b"), o, GI_NO_OTA="1", GI_WICAN_BOARD=board))
+            ref = [l.split("restart_error_frames.py ", 1)[1] for l in calls(tmp)[before:].splitlines()
+                   if l.startswith("CALL") and "restart_error_frames.py" in l]
+            live = [re.sub(r"^--condition live --cycles 1 (.*?) --record-get /gi_quiesce --power .*$", r"\1", l)
+                    for l in ref if l.startswith("--condition live")]
+            check("otagroup rt on %s: the live restarts, each crash's core" % board, rc == 0 and live == want_live, (rc, live))
+            rest = [l for l in ref if not l.startswith("--condition live")]
+            check("otagroup rt on %s: then core %d, which it has not, and the reboot while off" % (board, no_core),
+                  len(rest) == 2 and rest[0].startswith("--condition off --restart crash --crash-path /gi_quiesce?crash=illegal "
+                                                        "--want-refused %d " % no_core)
+                  and rest[1].startswith("--condition off --cycles 1 --restart reboot "), rest)
+            files = sorted(n[:-4] for n in os.listdir(o) if n.startswith("B12_") and n.endswith(".txt"))
+            check("otagroup rt on %s: the files the suite asks for" % board, files == want_files, files)
+        o = os.path.join(tmp, "ota no board")
+        os.makedirs(o)
+        before = len(calls(tmp))
+        rc, text = bash("baseline_b_otagroup.sh", [fw(tmp), fw(tmp), "rt"],
+                        env_for(tmp, os.path.join(tmp, "runs6b"), o, GI_NO_OTA="1", GI_WICAN_BOARD=None))
+        check("otagroup rt with no board named: exit 2, no restart sent",
+              rc == 2 and "restart_error_frames.py" not in calls(tmp)[before:], (rc, text[-200:]))
         # 7. the WiCAN's power as given, never a fixed "USB unplugged" (gen-inhibit reviewer, 2026-11-16)
         inert_calls = [l for l in log if l.startswith("CALL") and "test_only_inert.py" in l]
         check("otagroup rt: test_only_inert gets GI_WICAN_POWER as given, no console capture, no 'USB unplugged'",

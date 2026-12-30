@@ -51,6 +51,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import image_elf_sha as IMG   # noqa: E402
+import page_answer as PA      # noqa: E402  a page without the worker's values (spec 11, 2026-12-29)
 
 HOST, PORT, PATH = "192.168.80.1", 80, "/upload/ota.bin"
 BOUNDARY = "----vtruxfailpaths7d1c0e"
@@ -320,6 +321,7 @@ def page(host, timeout=8):
     with urllib.request.urlopen("http://%s/gen_inhibit" % host, timeout=timeout) as r:
         txt = r.read().decode("utf-8", "replace")
     pg, _ = json.JSONDecoder().raw_decode(txt.lstrip())
+    PA.refuse(pg)
     return {k: pg.get(k) for k in PAGE_KEEP}
 
 

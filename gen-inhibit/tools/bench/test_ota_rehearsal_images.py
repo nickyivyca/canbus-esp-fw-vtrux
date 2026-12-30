@@ -21,6 +21,8 @@ lists the words of the fake ELF):
     fails;
   - the faulty ELF without the hook: only the faulty hook row fails;
   - no ELF beside the good, or beside the faulty: that image's hook row fails (fail closed).
+Since 2026-12-29 the images are the bench board's (GI_WICAN_BOARD): on each board its own pair
+passes, the other board's fails the name rows, and the newest image is picked from its own.
 
 --mutants edits a copy of ota_rollback_rehearsal.py once per mutant, and this test must fail on
 each BY A CHECK: a crash is not a kill, and an edit that does not apply is an error. The
@@ -115,6 +117,30 @@ def checks(R, t):
     check("no ELF beside the faulty: only the faulty hook row fails",
           [k for k, v in rows.items() if not v] == [faulty_row], rows)
 
+    # the bench board's images only (GI_WICAN_BOARD, 2026-12-29): a pair of the other board's has no name
+    # that this tool reads, so the three name rows fail
+    import gi_board
+    names = ["project_name differs", "faulty name carries _flt", "good name does not carry _flt"]
+    keep = R.BOARD
+    try:
+        for board, own, other in (("wican_v3", "obd", "pro"), ("wican_pro", "pro", "obd")):
+            R.BOARD = gi_board.named(board)
+            for token, want in ((own, []), (other, names)):
+                rows = pair(fake_image(p("g.bin"), "abc1234", "wican-fw_%s_man" % token),
+                            fake_image(p("f.bin"), "abc1234", "wican-fw_%s_man_flt" % token, fault=True))
+                check("%s on the bench, a pair of wican-fw_%s: %s" % (board, token, "every row passes" if not want else
+                                                                      "the name rows fail"),
+                      [k for k, v in rows.items() if not v] == want, rows)
+            d = os.path.join(t, "newest_" + board)
+            os.makedirs(d)
+            for k, n in enumerate(("wican-fw_%s_man.bin" % own, "wican-fw_%s_man.bin" % other)):
+                open(os.path.join(d, n), "wb").close()
+                os.utime(os.path.join(d, n), (1000 + k, 1000 + k))
+            check("%s on the bench: the newest image is its own, with a newer one of the other board there" % board,
+                  R._newest(d, "_man.bin") == os.path.join(d, "wican-fw_%s_man.bin" % own), R._newest(d, "_man.bin"))
+    finally:
+        R.BOARD = keep
+
 
 def fake_settings():
     """The module reads the WiCAN's identity from GI_CHAIN_SETTINGS when imported; a made-up
@@ -123,6 +149,7 @@ def fake_settings():
     with open(path, "w", encoding="utf-8") as fh:
         fh.write('{"wican": {"base_mac": "00:00:5e:00:53:10", "device_id": "fake-device"}}')
     os.environ["GI_CHAIN_SETTINGS"] = path
+    os.environ["GI_WICAN_BOARD"] = "wican_v3"    # read when imported too (gi_board, 2026-12-29)
 
 
 def fake_nm():
@@ -131,7 +158,7 @@ def fake_nm():
     import test_fault_hook_row as TFH
     import elf_checks
     exe = TFH.make_fake_nm(os.path.join(SCRATCH, "nm"))
-    elf_checks.find_nm = lambda: exe
+    elf_checks.find_nm = lambda elf: exe
 
 
 def load(folder):
@@ -149,7 +176,7 @@ def load(folder):
 
 MUTANTS = [
     ("the commit row reads project_name again", 'bool(good.get("version")) and good.get("version") == faulty.get("version")))',
-     'good.get("project_name", "").split("_")[2:3] == faulty.get("project_name", "").split("_")[2:3]))'),
+     '(good["project_name"] or "").split("_")[2:3] == (faulty["project_name"] or "").split("_")[2:3]))'),
     ("an empty version matches", 'bool(good.get("version")) and good.get("version") == faulty.get("version")))',
      'good.get("version") == faulty.get("version")))'),
     ("the version not read", '        version, elf = desc["version"], desc["elf_sha256"]', '        version, elf = "x", desc["elf_sha256"]'),
@@ -162,6 +189,10 @@ MUTANTS = [
     ("the faulty hook row always passes", 'faulty.get("has_fault_symbol") is True))', 'True))'),
     ("image_facts never reads the hook", "    hook, hook_why = fault_hook(path)", "    hook, hook_why = False, None"),
     ("fault_hook reads a prefix", "build_output.FAULT_HOOK_SYM in defined)", 'any(s.startswith("ota_") for s in defined))'),
+    # the bench board's own images (2026-12-29)
+    ("the name is always the OBD's", 'data.find(BOARD["image_prefix"].encode("ascii"))', 'data.find(b"wican-fw_obd_")'),
+    ("either board's name is read", 'data.find(BOARD["image_prefix"].encode("ascii"))', 'data.find(b"wican-fw_")'),
+    ("the newest image is of either board", 'f.startswith(BOARD["image_prefix"])]', 'f.startswith("wican-fw_")]'),
 ]
 
 

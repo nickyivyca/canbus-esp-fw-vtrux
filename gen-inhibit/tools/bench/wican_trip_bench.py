@@ -51,6 +51,7 @@ import time
 import urllib.request
 
 import gi_paths  # SeaDrive paths (goal-20 move, 2026-10-22)
+import page_answer as PA  # a page without the worker's values (spec 11, 2026-12-29)
 gi_paths.use_canre()
 
 import can
@@ -127,8 +128,10 @@ RUN_RPM_RAW = 32767 + 800        # comfortably over the 300 rpm threshold
 
 
 def dev_get(path, timeout=8):
+    """The body; page_answer.NoAnswer for a status page without the worker's values."""
     with urllib.request.urlopen("http://%s%s" % (HOST, path), timeout=timeout) as r:
-        return r.read().decode("utf-8", "replace")
+        body = r.read().decode("utf-8", "replace")
+    return PA.refuse_text(body) if path == "/gen_inhibit" else body
 
 
 def dev_post(path, timeout=8):

@@ -19,6 +19,7 @@
 
 #include "can.h"
 #include "twai_port.h"
+#include "board.h"          /* BOARD_CORE_CAN */
 
 #include <signal.h>
 #include <stdio.h>
@@ -441,6 +442,16 @@ static void port_once(void)
         gen_inhibit_port_register();
         done = true;
     }
+}
+
+/* The bus brought up by some other caller than the worker (spec 8.1 row 13).
+ * On two cores twai_port refuses that (T22), unless the caller is on the CAN
+ * core. */
+static void other_enable(void)
+{
+    ft_on_can_core(true);
+    can_enable();
+    ft_on_can_core(false);
 }
 
 static void setup(void)
@@ -2491,12 +2502,11 @@ static void case_status_page_fits_the_handler_buffer(void)
  * that only runs at the end, and this is precisely such a window -- a frame is in
  * the controller for a few hundred microseconds out of every cycle.
  *
- * WHAT IT DOES NOT PROVE. Not that the critical section excludes anything.
- * mock/freertos/FreeRTOS.h's macros are empty and its header says why: the worker
- * here advances only when the test advances virtual time, so nothing runs between
- * two statements of the page builder and there is no race to lose. What covers
- * the exclusion is the unicore #error in gen_inhibit.c and the bench, where the
- * worker really does preempt the web server -- sched_identity_check.py applies
+ * WHAT IT DOES NOT PROVE. Not that the copy is made between two frames: here
+ * the worker is parked whenever the page is read, and the copy is made on the
+ * reader's thread (page_copy.c). Case 109 reads the page through the worker.
+ * That a copy is whole while both sides run is shared/state_copy's own tests'
+ * to show, on two threads, and the bench's -- sched_identity_check.py applies
  * this same balance to every recorded arm's end-of-arm page.
  */
 static int g_bal_readings;
@@ -5843,7 +5853,7 @@ static void case_ota_goes_through_the_worker(void)
           esp_err_to_name(r), stats());
 
     /* Row 13, the OTA handler's own teardown, with the bus up. */
-    can_enable();
+    other_enable();
     CHECK(can_is_enabled(), "PRECONDITION 13: the bus did not come up");
     can_disable();
     CHECK(json_has("\"bus_violations\":0"),
@@ -5859,7 +5869,7 @@ static void case_ota_goes_through_the_worker(void)
 
     /* Row 13, another caller, with the bus up: one violation, nothing forced. */
     ft_as_task(3);
-    can_enable();
+    other_enable();
     can_disable();
     ft_as_task(0);
     CHECK(json_has("\"bus_violations\":1") && json_has("\"worker\":\"updating\""),
@@ -5941,7 +5951,7 @@ static void case_worker_mode_rows(void)
     can_disable();
     CHECK(json_has("\"bus_violations\":0"),
           "row 13: a teardown of a bus that was down was counted: %s", stats());
-    can_enable();
+    other_enable();
     can_disable();
     ft_as_task(0);
     CHECK(json_has("\"bus_violations\":1") && json_has("\"worker\":\"idle\"")
@@ -8716,6 +8726,259 @@ static void case_first_trip_reason_stays(void)
     case_end();
 }
 
+/*
+ * CASES 109 TO 114 -- THE WORKER'S COPY FOR THE PAGE, AND TWO CORES (spec 3, 7
+ * trip 6, 11; user, 2026-12-29, Q165).
+ */
+static char g_page109[GI_STATUS_PAGE_CAP];
+
+/* One page by the device's path. The step hook is off for it: it reads pages
+ * itself, and one task reads them at a time (spec 11). Returns the virtual
+ * time it took. */
+static int64_t page_by_worker(void)
+{
+    ft_set_step_hook(NULL);
+    ft_page_by_worker(true);
+    const int64_t t0 = ft_now();
+    const int n = gen_inhibit_get_stats_json(g_page109, sizeof(g_page109));
+    const int64_t took = ft_now() - t0;
+    ft_page_by_worker(false);
+    ft_set_step_hook(invariant_hook);
+    CHECK(n > 2 && g_page109[0] == '{' && strcmp(g_page109 + n - 2, "}\n") == 0,
+          "the page is not one object: %s", g_page109);
+    return took;
+}
+
+static bool page_has(const char *needle)
+{
+    return strstr(g_page109, needle) != NULL;
+}
+
+static long long page_uptime_ms(void)
+{
+    const char *up = strstr(g_page109, "\"uptime_ms\":");
+    return up ? strtoll(up + 12, NULL, 10) : -1;
+}
+
+static void case_page_is_copied_by_the_worker(void)
+{
+    case_begin("case 109: the page asks the worker for its copy, wakes it, and "
+               "shows the worker's own instant (spec 11, Q165)");
+    uint8_t ctr = 0x10;
+    setup();
+
+    /* Not armed: the worker sleeps, and the page wakes it. */
+    const int wakes = ft_wakes_sent();
+    int64_t took = page_by_worker();
+    CHECK(page_has("{\"worker_answered\":true,\"mode\":0,"),
+          "the page of an idle device: %s", g_page109);
+    CHECK(ft_wakes_sent() == wakes + 1 && ft_wakes_misdirected() == 0,
+          "the page sent %d wakes, not one to the worker",
+          ft_wakes_sent() - wakes);
+    CHECK(took <= 51000, "an idle worker's page took %lld us; its sleep is 50 ms",
+          (long long)took);
+
+    /* Live, on a bus that has gone quiet: one receive timeout at most. */
+    go_live();
+    keep_alive(100000, &ctr);
+    CHECK(is_live(), "PRECONDITION: not live: %s", stats());
+    took = page_by_worker();
+    CHECK(page_has("\"worker_answered\":true") && page_has("\"mode\":3")
+          && page_has("\"worker\":\"armed\"") && page_has("\"bus_on\":true")
+          && page_has("\"drv\":{\"state\":\"running\""),
+          "the live device's page: %s", g_page109);
+    CHECK(took <= 210000, "a live worker's page took %lld us; its receive is "
+          "200 ms at most", (long long)took);
+    /* The copy's own clock: at or before the time the page returned. */
+    const long long ms = page_uptime_ms();
+    CHECK(ms >= 0 && ms <= ft_now() / 1000 && ms >= (ft_now() - took) / 1000,
+          "uptime_ms %lld is not between the request (%lld) and now (%lld)", ms,
+          (long long)((ft_now() - took) / 1000), (long long)(ft_now() / 1000));
+    teardown();
+    case_end();
+}
+
+static void case_page_without_an_answer(void)
+{
+    case_begin("case 110: a worker that does not answer: the page says so within "
+               "1.5 s, leaves the copy's values out and shows its own uptime; the "
+               "next page is fresh (spec 11, Q165, Q177)");
+    uint8_t ctr = 0x20;
+    setup();
+    go_live();
+    keep_alive(100000, &ctr);
+    CHECK(is_live(), "PRECONDITION: not live: %s", stats());
+
+    /* Twice: uptime_ms is the time each page is built, after its wait, so it
+     * rises while the worker does not answer (Q177). */
+    ft_hold_worker(true);
+    for (int i = 0; i < 2; i++)
+    {
+        const int64_t took = page_by_worker();
+        CHECK(page_has("{\"worker_answered\":false,"), "page %d: %s", i, g_page109);
+        CHECK(took >= 1000000 && took < 1500000,
+              "page %d came after %lld us, not 1 to 1.5 s", i, (long long)took);
+        const long long ms = page_uptime_ms();
+        const long long waited = (ft_now() - took + 1000000) / 1000;
+        CHECK(ms >= waited && ms <= ft_now() / 1000,
+              "page %d: uptime_ms %lld is not between the end of the wait (%lld) "
+              "and now (%lld)", i, ms, waited, (long long)(ft_now() / 1000));
+    }
+    ft_hold_worker(false);
+    /* Every other key the answered page has must be gone, and it is asked for
+     * its keys, so a field added later is covered. */
+    static const char *const OWN[] = { "worker_answered", "snapshot_us",
+        "snapshot_us_max", "uptime_ms", "reset_reason", "elf_sha256",
+        "boot_sha256" };
+    char full[GI_STATUS_PAGE_CAP];
+    snprintf(full, sizeof(full), "%s", stats());
+    int keys = 0, own = 0;
+    for (const char *p = full; (p = strstr(p, "\":")) != NULL; p += 2)
+    {
+        const char *q = p;
+        while (q > full && q[-1] != '"') { q--; }
+        char key[48];
+        snprintf(key, sizeof(key), "%.*s", (int)(p - q), q);
+        char pat[64];
+        snprintf(pat, sizeof(pat), "\"%s\":", key);
+        bool is_own = false;
+        for (size_t i = 0; i < sizeof(OWN) / sizeof(OWN[0]); i++)
+        {
+            is_own = is_own || strcmp(key, OWN[i]) == 0;
+        }
+        keys++;
+        own += is_own;
+        CHECK(page_has(pat) == is_own, "the page without a copy %s %s: %s",
+              is_own ? "has no" : "still has", key, g_page109);
+    }
+    CHECK(own == 7 && keys > 60, "PRECONDITION: %d keys, %d of them the page's own",
+          keys, own);
+
+    /* The request was withdrawn: what the next page shows is of its own time. */
+    CHECK(gen_inhibit_set_mode(GEN_INHIBIT_PASSIVE, 500) == ESP_OK,
+          "the worker did not take a mode change after the hold");
+    const int64_t took2 = page_by_worker();
+    CHECK(page_has("\"worker_answered\":true") && page_has("\"mode\":4"),
+          "the next page (%lld us): %s", (long long)took2, g_page109);
+    teardown();
+    case_end();
+}
+
+static void case_stock_receive_stands_down(void)
+{
+    case_begin("case 111: the stock receive takes no frame while the inhibitor owns "
+               "the bus, even past its own check (spec 3)");
+    static const uint8_t D[8] = { 1, 2, 3 };
+    twai_message_t m;
+    setup();
+    CHECK(gen_inhibit_set_mode(GEN_INHIBIT_PASSIVE, 500) == ESP_OK,
+          "PRECONDITION: the arm was refused");
+    ft_run(1000);
+    /* The stock task's position after an arm: inside can_receive(), its
+     * owns_bus() check behind it, a frame in the queue and the worker busy. */
+    ft_deliver(0x123, D, 8);
+    const int waiting = ft_rx_pending();
+    CHECK(waiting == 1, "PRECONDITION: %d frames waiting, not 1", waiting);
+    esp_err_t r = can_port_receive(0, &m, 0);
+    CHECK(r == ESP_ERR_INVALID_STATE && ft_rx_pending() == waiting,
+          "the stock receive came back %s, with %d frames left of %d",
+          esp_err_to_name(r), ft_rx_pending(), waiting);
+    ft_run(1000);
+    CHECK(ft_rx_pending() == 0, "the worker did not take the frame");
+    teardown();
+
+    /* Not ours: the stock receive works as before. */
+    setup();
+    other_enable();
+    CHECK(can_is_enabled() && !gen_inhibit_owns_bus(),
+          "PRECONDITION: the bus is not up in another caller's hands");
+    ft_deliver(0x123, D, 8);
+    r = can_port_receive(0, &m, 0);
+    CHECK(r == ESP_OK && m.identifier == 0x123,
+          "with the bus not ours the stock receive came back %s",
+          esp_err_to_name(r));
+    can_disable();
+    teardown();
+    case_end();
+}
+
+static int g_unowned_steps;     /* case 112: steps with our driver up, not owned */
+static int g_up_steps;
+static void owned_hook(void)
+{
+    if (can_is_enabled())
+    {
+        g_up_steps++;
+        if (!gen_inhibit_owns_bus()) { g_unowned_steps++; }
+    }
+}
+
+static void case_owned_until_the_driver_is_down(void)
+{
+    case_begin("case 112: the bus is owned until the driver we installed is down "
+               "again (spec 3, 8.1 rows 6 and 7)");
+    setup();
+    CHECK(!gen_inhibit_owns_bus(), "PRECONDITION: owned at boot");
+    g_unowned_steps = g_up_steps = 0;
+    ft_set_step_hook(owned_hook);
+    CHECK(gen_inhibit_set_mode(GEN_INHIBIT_PASSIVE, 500) == ESP_OK,
+          "PRECONDITION: the arm was refused");
+    ft_run(5000);
+    CHECK(gen_inhibit_set_mode(GEN_INHIBIT_OFF, 0) == ESP_OK,
+          "PRECONDITION: the disarm was refused");
+    ft_run(100000);
+    ft_set_step_hook(invariant_hook);
+    CHECK(g_up_steps > 1, "PRECONDITION: the hook saw the driver up %d times",
+          g_up_steps);
+    CHECK(g_unowned_steps == 0,
+          "at %d of %d steps the driver was up and the bus not owned",
+          g_unowned_steps, g_up_steps);
+    CHECK(!can_is_enabled() && !gen_inhibit_owns_bus(),
+          "after the disarm the driver is %s and the bus %s",
+          can_is_enabled() ? "up" : "down",
+          gen_inhibit_owns_bus() ? "still owned" : "free");
+    teardown();
+    case_end();
+}
+
+static void case_worker_is_on_the_can_core(void)
+{
+    case_begin("case 113: the worker is pinned to the board's CAN core, and on two "
+               "cores no other task installs the driver (spec 3; B12, T22)");
+    setup();
+    CHECK(ft_worker_core() == BOARD_CORE_CAN,
+          "the worker is pinned to %d, not %d", ft_worker_core(), BOARD_CORE_CAN);
+#if SHIM_TWO_CORES
+    CHECK(BOARD_CORE_CAN == 1, "PRECONDITION: the two-core build has one core");
+    const int installs = ft_install_count();
+    const esp_err_t r = can_port_stock_enable();
+    CHECK(r == TWAI_PORT_ERR_WRONG_CORE && !can_is_enabled()
+          && ft_install_count() == installs,
+          "an install from another task came back %s, with %d installs",
+          esp_err_to_name(r), ft_install_count() - installs);
+#endif
+    CHECK(gen_inhibit_set_mode(GEN_INHIBIT_PASSIVE, 500) == ESP_OK
+          && can_is_enabled(),
+          "the worker's own install was refused");
+    teardown();
+    case_end();
+}
+
+static void case_error_interrupt_takes_the_lock(void)
+{
+    case_begin("case 114: the error interrupt takes trip 6's lock, as the worker "
+               "does (spec 7 trip 6)");
+    setup();
+    const int before = ft_isr_locks();
+    gen_inhibit_err_irq(true, false, ft_now());
+    gen_inhibit_err_irq(false, true, ft_now());
+    CHECK(before >= 0 && ft_isr_locks() == before + 2,
+          "two interrupts entered %d critical sections (-1: one left open)",
+          ft_isr_locks() < 0 ? -1 : ft_isr_locks() - before);
+    teardown();
+    case_end();
+}
+
 #if GI_FORCE_INHIBIT
 /*
  * What force_round() sends that gate_round() fixes (cases 91 and 92): 0x617's
@@ -9273,6 +9536,12 @@ int main(int argc, char **argv)
     case_gate_refuses_fail_count_high();
     case_gate_refuses_no_b5_seen();
     case_first_trip_reason_stays();
+    case_page_is_copied_by_the_worker();
+    case_page_without_an_answer();
+    case_stock_receive_stands_down();
+    case_owned_until_the_driver_is_down();
+    case_worker_is_on_the_can_core();
+    case_error_interrupt_takes_the_lock();
 
     printf("\n%s\n", g_fail ? "FAILURES" : "all shim cases pass");
     return g_fail ? 1 : 0;

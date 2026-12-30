@@ -48,6 +48,7 @@ CFLAGS  ?= -std=c11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
            -I. -Imock -I$(COREDIR) -I$(WICANDIR) \
            -I$(SHAREDDIR)/can_port/include -I$(SHAREDDIR)/twai_port/include \
            -I$(DIAGDIR)/include \
+           -I$(SHAREDDIR)/state_copy -I$(SHAREDDIR)/state_copy/include \
            -I$(FAKEDIR) -I$(FAKEDIR)/include -I$(FAKEDIR)/host
 # --wrap: shim_harness.c sees each install at the call, for the thread that made
 # it (spec 3), which the fake's install log does not record. The status read and
@@ -76,15 +77,20 @@ LDFLAGS ?= -pthread -Wl,--wrap=twai_driver_install \
 # shim must not define itself. shim_harness.c is the shim's scheduler and
 # clock around it. The restart stop itself is not called here: its caller is
 # vtrux/restart_guard, which has its own unit tests.
+#
+# page_copy.c is vtrux/state_copy's state_copy.c, as shipped, with two of its
+# calls passed through the harness (spec 11, the status page's copy).
 SRC := shim_test.c shim_harness.c deliver_at_count.c abort_reads.c \
-       fake_can.c fake_port.c \
+       fake_can.c fake_port.c page_copy.c \
        $(FAKEDIR)/twai_fake.c \
        $(COREDIR)/gen_inhibit.c $(COREDIR)/gen_inhibit_core.c \
        $(COREDIR)/gi_signals.c $(COREDIR)/gi_intercept.c $(COREDIR)/gi_inhibit.c \
        $(COREDIR)/gi_sched.c $(COREDIR)/gi_diag_table.c \
        $(DIAGDIR)/diag_pack.c $(DIAGDIR)/diag_build_id.c \
        $(SHAREDDIR)/can_port/can_port.c $(SHAREDDIR)/can_port/can_stock.c \
-       $(SHAREDDIR)/twai_port/twai_port.c $(SHAREDDIR)/twai_port/twai_port_ll_esp32c3.c
+       $(SHAREDDIR)/twai_port/twai_port.c
+C3 := $(SHAREDDIR)/twai_port/twai_port_ll_esp32c3.c
+S3 := $(SHAREDDIR)/twai_port/twai_port_ll_esp32s3.c
 
 # THE FIRMWARE'S OWN HEADERS ARE PREREQUISITES TOO (2026-12-13). Without
 # them a change to a header alone did not rebuild the binaries. mutate.py
@@ -93,7 +99,7 @@ SRC := shim_test.c shim_harness.c deliver_at_count.c abort_reads.c \
 # come from a pinned read-only checkout, which does not change under a build.
 HDRS := shim_harness.h $(wildcard $(COREDIR)/*.h)
 
-all: shim_test shim_test_autoarm shim_test_forceinh
+all: shim_test shim_test_autoarm shim_test_forceinh shim_test_pro
 
 # THE LONG-ARM STIMULUS. Cases 33 and 53 replay a real 300 s capture, and the
 # file they replay is generated, not in git. build_longarm.py builds it from the
@@ -106,32 +112,39 @@ all: shim_test shim_test_autoarm shim_test_forceinh
 longarm:
 	$(PYTHON) build_longarm.py
 
-shim_test: $(SRC) $(HDRS) | longarm
-	$(CC) $(CFLAGS) -o $@ $(SRC) $(LDFLAGS)
+shim_test: $(SRC) $(C3) $(HDRS) | longarm
+	$(CC) $(CFLAGS) -o $@ $(SRC) $(C3) $(LDFLAGS)
+
+# THE WICAN PRO'S CONFIGURATION (spec 2, 12.4 "Per board"): the same cases, with
+# two cores, the worker on core 1 and twai_port's ESP32-S3 register file. So
+# twai_port's T22 is on: an install from any task but the worker is refused,
+# and a case that needs one fails. The board's stand-in stays the OBD's.
+shim_test_pro: $(SRC) $(S3) $(HDRS) | longarm
+	$(CC) $(CFLAGS) -DSHIM_TWO_CORES=1 -o $@ $(SRC) $(S3) $(LDFLAGS)
 
 # THE AUTO-ARM BUILD (spec 3.2, "arming comes after it"): the same sources with
 # the boot auto-arm compiled in, running the one case that needs it. The other
 # cases arm by hand and would meet an arm they did not make, so they are not in
 # this binary -- hence -Wno-unused-function.
-shim_test_autoarm: $(SRC) $(HDRS)
-	$(CC) $(CFLAGS) -Wno-unused-function -DSHIM_AUTOARM_BUILD=1 -DGEN_INHIBIT_AUTOARM_MODE=GEN_INHIBIT_PASSIVE -o $@ $(SRC) $(LDFLAGS)
+shim_test_autoarm: $(SRC) $(C3) $(HDRS)
+	$(CC) $(CFLAGS) -Wno-unused-function -DSHIM_AUTOARM_BUILD=1 -DGEN_INHIBIT_AUTOARM_MODE=GEN_INHIBIT_PASSIVE -o $@ $(SRC) $(C3) $(LDFLAGS)
 
 # THE FORCE-INHIBIT BUILD (spec 6.5): the same sources with GI_FORCE_INHIBIT=1,
 # as the forceinh variant builds them, running the cases for that feature
 # only (85 to 92). The other cases run in shim_test, which is built without
 # the switch as every other build is.
-shim_test_forceinh: $(SRC) $(HDRS)
-	$(CC) $(CFLAGS) -Wno-unused-function -DSHIM_FORCEINH_BUILD=1 -DGI_FORCE_INHIBIT=1 -o $@ $(SRC) $(LDFLAGS)
+shim_test_forceinh: $(SRC) $(C3) $(HDRS)
+	$(CC) $(CFLAGS) -Wno-unused-function -DSHIM_FORCEINH_BUILD=1 -DGI_FORCE_INHIBIT=1 -o $@ $(SRC) $(C3) $(LDFLAGS)
 
 # The sanitiser build is where a mock-HAL suite earns its keep: it drives the
 # shim's pointer and lifetime handling, which the core-only harness never does.
 asan: CFLAGS += -fsanitize=address,undefined -fno-omit-frame-pointer
 asan: clean shim_test
 
-run: shim_test shim_test_autoarm shim_test_forceinh
-	./shim_test && ./shim_test_autoarm && ./shim_test_forceinh
+run: shim_test shim_test_autoarm shim_test_forceinh shim_test_pro
+	./shim_test && ./shim_test_autoarm && ./shim_test_forceinh && ./shim_test_pro
 
 clean:
-	rm -f shim_test shim_test_autoarm shim_test_forceinh
+	rm -f shim_test shim_test_autoarm shim_test_forceinh shim_test_pro
 
 .PHONY: all longarm asan run clean

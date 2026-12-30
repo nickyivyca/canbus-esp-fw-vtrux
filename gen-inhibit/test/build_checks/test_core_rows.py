@@ -24,11 +24,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import build_output as BO  # noqa: E402
 sys.path.append(os.path.join(BO.PROJECT, "tools", "bench"))
+import gi_diag  # noqa: E402
 import gi_paths  # noqa: E402
 
 DH = BO._diag_host()
 MAIN = os.path.join(BO.REPO, "main")
-DBC = os.path.join(BO.WORKTREE, "gen-inhibit", "diag", "vtrux-wican-diag.dbc")
+DBC = None      # main() writes HEAD's copy to scratch/, as build_output.py reads it: from git
 LATE = "lateness has a detector"
 PARITY = "abort reasons are all in the DBC"
 FAILS = []
@@ -115,8 +116,12 @@ def cases(base):
 
 
 def main():
+    global DBC
     base = gi_paths.scratch("build-checks-core_rows", start=__file__)
     try:
+        DBC = os.path.join(base, "head.dbc")
+        with open(DBC, "wb") as fh:
+            fh.write(gi_diag.git(BO.WORKTREE, "show", "HEAD:" + gi_diag.DBC_PATH))
         cases(base)
     finally:
         gi_paths.remove_tree(base)

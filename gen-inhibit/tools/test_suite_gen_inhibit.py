@@ -106,6 +106,9 @@ SG.GE.version = lambda argv, timeout=60: (VERSION[0], "esptool.py v%s\n%s\n" % (
 
 SSID ="WiCAN_" + "0f" * 6   # made up for the test, and built so this file has no SSID-form literal (test_publish_scan.py)
 BASE = scratch_dir("suite_gen_inhibit")
+# the fixture's board is the OBD: its variants, written out here, not read from the suite (2026-12-29)
+OBD_BUILDS = {"wican_man": "man", "wican_rt": "rt", "wican_txabort": "txabort", "wican_abortwin": "abortwin",
+              "wican_rxq": "rxq", "wican_forceinh": "forceinh", "wican_autoarm": "autoarm"}
 # the core flasher's settings.ota block (vtrux_bench.run.ota; core 2026.11.16.5): the host's own
 # Wi-Fi, no capture; its ssid_env a variable of this test's own, which the suite fills
 OTA_BLOCK = {"iface": "wlan-test", "profile": "wican-test", "ssid_env": "GI_TEST_WICAN_SSID", "capture": False}
@@ -204,7 +207,7 @@ def fixture():
     rmtree(BASE)
     os.makedirs(BASE)
     shas = {}
-    for k, (name, d) in enumerate(sorted(SG.WICAN_BUILDS.items())):
+    for k, (name, d) in enumerate(sorted(OBD_BUILDS.items())):
         shas[name] = fake_bin(os.path.join(BASE, "images", "build", d, "wican-fw_obd_t.bin"),
                               "e3d9437", 0x10 + k)
     shas["wican_prod"] = fake_bin(os.path.join(BASE, "prod", "wican-fw_obd_p.bin"), "e3d9437", 0x70)
@@ -242,7 +245,7 @@ def fixture():
         "bench_holder": bh, "runs_root": os.path.join(BASE, "runs"),
         "hosts": {"local": {"python": [sys.executable, "-B"]}},
         "esptool": {"argv": [sys.executable, "-c", "pass"], "device": FS.device(FS.X2_SERIAL)},
-        "wican": {"usb_device": FS.device(FS.WICAN_SERIAL)},
+        "wican": {"usb_device": FS.device(FS.WICAN_SERIAL), "board": "wican_v3"},
     }
     return settings, shas
 
@@ -438,7 +441,7 @@ def test_suites(settings, shas):
     fgrp = [g for g in bench.groups if g.name == "forceinh"]
     fchk = fgrp[0].checks if fgrp else []
     check("bench: a forceinh group on wican_forceinh, before rxq, its first check the OTA group's forceinh step",
-          SG.WICAN_BUILDS.get("wican_forceinh") == "forceinh" and len(fgrp) == 1
+          SG.wican_builds(settings).get("wican_forceinh") == "forceinh" and len(fgrp) == 1
           and fgrp[0].image[0] == "wican_forceinh" and "rxq" in gnames
           and gnames.index("forceinh") < gnames.index("rxq") and len(fchk) == 3
           and fchk[0].argv[-1] == "forceinh" and "B19_present_forceinh.txt" in fchk[0].outputs,
@@ -539,11 +542,13 @@ def test_suites(settings, shas):
     check("baseline_b_otagroup.sh: rxq_page checks rxq against man; the prod page's other is rxq; no man2 step",
           '--image "$(img rxq)" --other "$(img man)"' in otag_sh and '--other "$(img rxq)"' in otag_sh
           and "img man2" not in otag_sh and "\n    man2)" not in otag_sh, "")
-    check("baseline_b_hand.sh: B17a's other image is rxq", 'M2=$(img_in "$W/build/rxq" "")' in hand_sh
+    check("baseline_b_hand.sh: B17a's other image is rxq", 'M2=$(img_in "$(img_dir rxq)" "")' in hand_sh
           and "build/man2" not in hand_sh, "")
-    # port stage (b), 2026-11-28: every image in build/<variant> (shared/tools R31), none in build-tester-*
-    check("baseline_b_hand.sh and baseline_b_otagroup.sh: the images in build/<variant>, none in build-tester-*",
-          hand_sh.count('img_in "$W/build/man" ""') == 3 and 'img() { img_in "$W/build/$1"; }' in otag_sh
+    # port stage (b), 2026-11-28: every image in build/<variant> (shared/tools R31), none in build-tester-*;
+    # the variant is the board's from 2026-12-29 (bench_images.sh's img_dir)
+    check("baseline_b_hand.sh and baseline_b_otagroup.sh: the images in the board's build/<variant>, none named by hand",
+          hand_sh.count('img_in "$(img_dir man)" ""') == 3 and 'img() { img_in "$(img_dir "$1")"; }' in otag_sh
+          and "$W/build/" not in hand_sh and "$W/build/" not in otag_sh
           and "build-tester" not in hand_sh.replace("build-tester-*", "") and "build-tester" not in otag_sh, "")
     # C1r (the auto-arm supply batch, 2026-11-30): upload_cut_probe.py's rehearsal, in its own group on
     # _man with the X2 on its app, _rt uploaded (ruling (a), 2026-12-01), the output kept on
@@ -564,8 +569,8 @@ def test_suites(settings, shas):
     # the prod stand-in was _man's ELF, and upload_cut_probe refused at the upload, the bench taken)
     step = hand_sh[hand_sh.index("    C1r|C1)"):]
     step = step[:step.index(";;")]
-    check("baseline_b_hand.sh: C1r and C1 upload _rt from build/rt/ while _man runs; no GI_PROD_DIR",
-          'M=$(img_in "$W/build/man" "") && P=$(img_in "$W/build/rt" "_rt")' in step
+    check("baseline_b_hand.sh: C1r and C1 upload the board's _rt while its _man runs; no GI_PROD_DIR",
+          'M=$(img_in "$(img_dir man)" "") && P=$(img_in "$(img_dir rt)" "_rt")' in step
           and '--image "$M" --other "$P"' in step and "GI_PROD_DIR" not in step, step[:300])
     rt_bin = bench.images["wican_rt"].params["bin"]
     with open(rt_bin, "rb") as f:
@@ -584,10 +589,10 @@ def test_suites(settings, shas):
     # the auto-arm supply batch, part 2 (2026-11-30): the auto-arm image, marked idle-unsafe with wican_man as
     # the WiCAN's idle-safe image; its power cases and C1 turn the output off and on themselves ("cycles")
     check("bench: wican_autoarm is the autoarm variant, marked not idle-safe; the WiCAN's idle-safe image is wican_man",
-          SG.WICAN_BUILDS.get("wican_autoarm") == "autoarm" and "wican_autoarm" in bench.images
+          SG.wican_builds(settings).get("wican_autoarm") == "autoarm" and "wican_autoarm" in bench.images
           and bench.images["wican_autoarm"].idle_safe is False and "INHIBIT" in bench.images["wican_autoarm"].note
           and bench.idle_safe_images == {"x2": "x2_app", "wican": "wican_man"},
-          (SG.WICAN_BUILDS.get("wican_autoarm"), bench.idle_safe_images))
+          (SG.wican_builds(settings).get("wican_autoarm"), bench.idle_safe_images))
     aa = [gg for gg in bench.groups if gg.name == "autoarm"]
     aac = {c.id: c for gg in aa for c in gg.checks}
     check("bench: autoarm holds the lock on wican_autoarm and x2_app, with A1, A1r, A2, A3, B and A4 in that order",
@@ -809,9 +814,14 @@ def test_bins():
     for n in ("wican-fw_obd_a.bin", "wican-fw_obd_b.bin"):
         open(os.path.join(BASE, "bins", "two", n), "wb").close()
     check("two images in one build folder are refused",
-          raises(lambda: SG.image_bin(os.path.join(BASE, "bins", "two")), ValueError))
+          raises(lambda: SG.image_bin(os.path.join(BASE, "bins", "two"), "wican_v3"), ValueError))
     check("no image in a build folder is refused",
-          raises(lambda: SG.image_bin(os.path.join(BASE, "bins")), ValueError))
+          raises(lambda: SG.image_bin(os.path.join(BASE, "bins"), "wican_v3"), ValueError))
+    os.makedirs(os.path.join(BASE, "bins", "obd"))
+    open(os.path.join(BASE, "bins", "obd", "wican-fw_obd_man.bin"), "wb").close()
+    check("the OBD's image in a build folder is no image of the Pro (2026-12-29)",
+          raises(lambda: SG.image_bin(os.path.join(BASE, "bins", "obd"), "wican_pro"), ValueError)
+          and SG.image_bin(os.path.join(BASE, "bins", "obd"), "wican_v3").endswith("wican-fw_obd_man.bin"))
 
 
 # ------------------------------------------------------------------ the adapter
@@ -1264,6 +1274,8 @@ def test_identify(settings, bench):
           json.loads((seen.get("env") or {}).get("GI_X2_DEVICE", "null")) == FS.device(FS.X2_SERIAL)
           and json.loads((seen.get("env") or {}).get("GI_WICAN_DEVICE", "null")) == FS.device(FS.WICAN_SERIAL),
           {k: (seen.get("env") or {}).get(k) for k in ("GI_X2_DEVICE", "GI_WICAN_DEVICE")})
+    check("identify X2: the tools get the WiCAN board the settings name as GI_WICAN_BOARD",
+          (seen.get("env") or {}).get("GI_WICAN_BOARD") == "wican_v3", (seen.get("env") or {}).get("GI_WICAN_BOARD"))
     check("identify X2: the verify's esptool --port is the X2's by-id link, resolved from esptool.device",
           got == "slcan:V0101:NF001" and len(ver) == 1 and x2p and ver[0][2][3:5] == ["--port", x2p],
           (got, ver and ver[0][2][:6], x2p))
@@ -1801,7 +1813,7 @@ def test_board_hooks(settings, bench, emu):
     check("board hooks: with a prod tree the boot check's reference is recorded as the prod build of gi_commit",
           ref.get("build") == "prod build e3d9437" and ref.get("path")
           == os.path.join(settings["gi_prod_dir"], "bootloader", "bootloader.bin"), ref)
-    boot_bin = os.path.join(SG.variant_dir(settings["gi_images"], SG.WICAN_BUILDS["wican_man"]),
+    boot_bin = os.path.join(SG.variant_dir(settings["gi_images"], OBD_BUILDS["wican_man"]),
                             "bootloader", "bootloader.bin")
     os.makedirs(os.path.dirname(boot_bin), exist_ok=True)
     with open(boot_bin, "wb") as f:
@@ -1822,6 +1834,63 @@ def test_board_hooks(settings, bench, emu):
               % label, out["ok"] is True and ref.get("build", "").startswith("dev build man of e3d9437")
               and ref.get("path") == boot_bin and ref.get("sha256") == want_sha, (out.get("ok"), ref))
     os.remove(boot_bin)
+
+
+def test_pro_board(settings, bench):
+    """The WiCAN Pro in the settings (2026-12-29; spec 12.4 "Per board"): the same groups and checks,
+    each WiCAN image the Pro's own variant and file, though the OBD's builds are in the same tree; the
+    boot check's reference is the Pro's man build; settings with no board, or another name, are
+    refused before the take."""
+    pro = {"wican_man": "pro_man", "wican_rt": "pro_rt", "wican_txabort": "pro_uni_txabort",
+           "wican_abortwin": "pro_abortwin", "wican_rxq": "pro_rxq", "wican_forceinh": "pro_forceinh",
+           "wican_autoarm": "pro_autoarm"}
+    ps = dict(settings, wican=dict(settings["wican"], board="wican_pro"), gi_prod_dir=None)
+    check("Pro: the suite's images are the Pro's variants", SG.wican_builds(ps) == pro, SG.wican_builds(ps))
+    e = raises(lambda: SG.bench(ps), ValueError)
+    check("Pro: a tree with the OBD's builds only refuses the suite", e is not None, e)
+    want = {}
+    for k, (name, d) in enumerate(sorted(pro.items())):
+        want[name] = fake_bin(os.path.join(settings["gi_images"], "build", d, "wican-fw_pro_t.bin"), "e3d9437", 0x40 + k)
+    try:
+        pb, ob = SG.bench(ps), SG.bench(dict(settings, gi_prod_dir=None))
+        got = {n: (os.path.relpath(im.params["bin"], settings["gi_images"]), im.expect)
+               for n, im in pb.images.items() if im.board == "wican"}
+        check("Pro: every WiCAN image is the Pro's file, in its variant's folder, by its own ELF hash",
+              got == {n: (os.path.join("build", d, "wican-fw_pro_t.bin"), want[n]) for n, d in pro.items()}, got)
+        check("Pro: the same groups and checks as on the OBD",
+              [(g.name, g.image, [c.id for c in g.checks]) for g in pb.groups]
+              == [(g.name, g.image, [c.id for c in g.checks]) for g in ob.groups])
+        cs = [c for g in pb.groups for c in g.checks if not c.skip]
+        check("Pro: every check's tools get GI_WICAN_BOARD wican_pro",
+              cs and all(c.env.get("GI_WICAN_BOARD") == "wican_pro" for c in cs),
+              [c.id for c in cs if c.env.get("GI_WICAN_BOARD") != "wican_pro"])
+        b12 = {n: [c.outputs for g in b.groups for c in g.checks if c.id == "B12"] for n, b in (("pro", pb), ("obd", ob))}
+        cores = ["B12_%d_live_crash_%s_core%d.txt" % x for x in ((2, "illegal", 0), (3, "illegal", 1),
+                                                                 (5, "abort", 0), (6, "abort", 1))]
+        check("Pro: B12 wants a file of each crash on each core, the OBD's wants its three crashes; both the refused core",
+              len(b12["pro"]) == len(b12["obd"]) == 1
+              and [f for f in b12["pro"][0] if "crash" in f] == cores
+              and [f for f in b12["obd"][0] if "crash" in f] == ["B12_%d_live_crash.txt" % k for k in (2, 3, 6)]
+              and all("B12_core_refused.txt" in b12[n][0] and "B12_7_off_reboot.txt" in b12[n][0] for n in b12), b12)
+        b21 = [c for c in cs if c.id == "B21"]
+        check("Pro: B21's image is {gi_images}/build/pro_man/<its file>",
+              b21 and b21[0].argv[2] == "{gi_images}/build/pro_man/wican-fw_pro_t.bin", b21 and b21[0].argv)
+        path, rec = SG.boot_reference(ps)
+        check("Pro: the boot check's reference is the pro_man dev build's bootloader",
+              path == os.path.join(settings["gi_images"], "build", "pro_man", "bootloader", "bootloader.bin")
+              and rec["build"].startswith("dev build pro_man of e3d9437"), (path, rec))
+        e = raises(lambda: SG.bench(dict(ps, gi_prod_dir=settings["gi_prod_dir"])), ValueError)
+        check("Pro: the OBD's prod image refuses the suite", e is not None and "wican_pro" in str(e), e)
+    finally:
+        for d in pro.values():
+            rmtree(os.path.join(settings["gi_images"], "build", d))
+    for label, wic in (("no board", {"usb_device": settings["wican"]["usb_device"]}),
+                       ("another name", dict(settings["wican"], board="wican_obd"))):
+        e = raises(lambda: SG.bench(dict(settings, wican=wic)), ValueError)
+        check("board: settings with %s refuse the bench suite, naming the setting" % label,
+              e is not None and "settings.wican.board" in str(e), e)
+    check("board: the OBD's suite is as it was", [im.params.get("bin") for im in SG.bench(settings).images.values()]
+          == [im.params.get("bin") for im in bench.images.values()])
 
 
 def test_no_prod(settings, bench):
@@ -2158,7 +2227,7 @@ def test_code_info(settings):
     h = git(repo, "rev-parse", "--short=7", "HEAD")
 
     def build(version_of=lambda n: h):
-        for k, (name, d) in enumerate(sorted(SG.WICAN_BUILDS.items())):
+        for k, (name, d) in enumerate(sorted(OBD_BUILDS.items())):
             fake_bin(os.path.join(repo, "build", d, "wican-fw_obd_t.bin"), version_of(name), 0x10 + k)
         fake_bin(os.path.join(repo, "prod", "wican-fw_obd_p.bin"), version_of("wican_prod"), 0x70)
     build()
@@ -2263,7 +2332,7 @@ def test_lock_source(settings):
     git(repo, "add", ".")
     git(repo, "commit", "-q", "-m", "c")
     h = git(repo, "rev-parse", "--short=7", "HEAD")
-    for k, (name, b) in enumerate(sorted(SG.WICAN_BUILDS.items())):
+    for k, (name, b) in enumerate(sorted(OBD_BUILDS.items())):
         fake_bin(os.path.join(repo, "build", b, "wican-fw_obd_t.bin"), h, 0x10 + k)
     fake_bin(os.path.join(repo, "prod", "wican-fw_obd_p.bin"), h, 0x70)
     other = "tester (charge-interposer)"
@@ -2824,8 +2893,15 @@ def test_ota(settings, bench):
     # (run cb08, 2026-11-19: the jammer's B5-B8 refused "GI_X2_DEVICE is not set" and NONODE's
     # `x2_hold.py pins` refused "GI_ESPTOOL_ARGV is not set"; gen-inhibit reviewer, 2026-11-19).
     want = dict(SG.esptool_env(settings), **SG.serial_env(settings))
-    check("tools: the fixture names the esptool argv and both boards' IDs",
-          sorted(want) == ["GI_ESPTOOL_ARGV", "GI_WICAN_DEVICE", "GI_X2_DEVICE"], sorted(want))
+    check("tools: the fixture names the esptool argv, both boards' IDs and the WiCAN board",
+          sorted(want) == ["GI_ESPTOOL_ARGV", "GI_WICAN_BOARD", "GI_WICAN_DEVICE", "GI_X2_DEVICE"], sorted(want))
+    wic = settings["wican"]
+    check("tools: a WiCAN Pro in the settings is a WiCAN Pro to the tools (2026-12-29)",
+          SG.serial_env(dict(settings, wican=dict(wic, board="wican_pro"))).get("GI_WICAN_BOARD") == "wican_pro")
+    check("tools: settings that name no board give the tools none, so they refuse",
+          "GI_WICAN_BOARD" not in SG.serial_env(dict(settings, wican={"usb_device": wic["usb_device"]})))
+    check("tools: settings that name an unknown board are refused",
+          raises(lambda: SG.serial_env(dict(settings, wican=dict(wic, board="wican_obd"))), SG.GB.Refused))
     short = []
     for g in bench.groups:
         for c in g.checks:
@@ -2838,8 +2914,8 @@ def test_ota(settings, bench):
                     have = "FORMAT FAILED %r" % e
                 if have != v:
                     short.append((g.name, c.id, k, have))
-    check("tools: every check gets GI_ESPTOOL_ARGV, GI_X2_DEVICE and GI_WICAN_DEVICE, reading back "
-          "as the settings' after the core's formatting", not short, short[:4])
+    check("tools: every check gets GI_ESPTOOL_ARGV, GI_X2_DEVICE, GI_WICAN_DEVICE and GI_WICAN_BOARD, "
+          "reading back as the settings' after the core's formatting", not short, short[:4])
 
     # No check captures since topic (E) (spec 3 and 9.3, user 2026-11-19): B11raw's arms and desk step
     # and B21 run with no capture interface, and B21 hands its judge the client's files, not a wire join
@@ -3023,7 +3099,8 @@ def main():
                          (test_adapter, ()), (test_identify, (settings, bench)),
                          (test_kvaser_link_down, (settings,)), (test_flashers, (settings, bench)),
                          (test_ota, (settings, bench)), (test_board_hooks, (settings, bench, emu)),
-                         (test_no_prod, (settings, bench)), (test_board_hooks_e2e, (settings, bench)),
+                         (test_pro_board, (settings, bench)), (test_no_prod, (settings, bench)),
+(test_board_hooks_e2e, (settings, bench)),
                          (test_end_after_live, (settings, bench)), (test_pins, (settings,))):
             try:
                 fn(*args)

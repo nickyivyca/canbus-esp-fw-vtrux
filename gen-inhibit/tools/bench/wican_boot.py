@@ -37,7 +37,8 @@ NEW, never PENDING_VERIFY, and is never rolled back (B27 try 1 on 7edc49af, 2026
 build/bootloader/bootloader.bin. The port is the WiCAN's by-id link from GI_WICAN_DEVICE (its
 USB IDs) through gi_serial with esptool=True; the WiCAN is on USB only while the bench supply
 is on, so the tool waits up to USB_WAIT_S for it. esptool is GI_ESPTOOL_ARGV at the pinned
-version (gi_esptool). A chip that does not answer as an ESP32-C3 is not written. The record
+version (gi_esptool). The board is GI_WICAN_BOARD's (gi_board; from 2026-12-29), refused if
+unset, and a chip that does not answer as that board's is not written. The record
 keeps each call's options, exit and output, with MACs masked, and is written for every
 outcome but a usage error.
 
@@ -62,11 +63,11 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import gi_board as GB    # noqa: E402
 import gi_esptool as GE  # noqa: E402
 import gi_serial as GS   # noqa: E402
 import wican_rom as WR   # noqa: E402  call(), mask(), chip_of(), and the release
 
-CHIP = "ESP32-C3"
 OFFSET = "0x0"
 MAX_BYTES = 0x8000           # the partition table starts here
 USB_WAIT_S = 20.0
@@ -256,7 +257,7 @@ def run(op, built, environ=None, sleep=time.sleep, usb_wait_s=USB_WAIT_S, out_bi
     op's bytes go; for data, the scratch file each read goes to and is removed from)."""
     environ = os.environ if environ is None else environ
     rec = {"tool": "wican_boot.py", "op": op, "when": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "calls": [],
-           "offset": OFFSET, "before": None, "written": None, "after": None, "release": None}
+           "board": None, "offset": OFFSET, "before": None, "written": None, "after": None, "release": None}
 
     def done(code, detail):
         rec.update(exit=code, detail=detail)
@@ -273,12 +274,14 @@ def run(op, built, environ=None, sleep=time.sleep, usb_wait_s=USB_WAIT_S, out_bi
         if op == "read" and not out_bin:
             return done(2, "refused, nothing sent: no file for the read")
     try:
+        board = GB.wican(environ)
+        rec["board"] = board["board"]
         rec["esptool"] = GE.checked(environ)
         if not wait_usb(environ, sleep, usb_wait_s):
             return done(2, "refused, nothing sent: the WiCAN is not on USB (no device matches GI_WICAN_DEVICE "
                         "in %.0f s); the bench supply must be on" % usb_wait_s)
         port = GS.port("wican", environ, esptool=True)
-    except (GE.Refused, GS.Refused) as e:
+    except (GB.Refused, GE.Refused, GS.Refused) as e:
         return done(2, "refused, nothing sent to the WiCAN: %s" % e)
     argv = rec["esptool"]["argv"]
 
@@ -309,8 +312,9 @@ def run(op, built, environ=None, sleep=time.sleep, usb_wait_s=USB_WAIT_S, out_bi
     what = "the bootloader at 0x0 is NOT the build's (%d B, sha256 %s)" % (facts["bytes"], facts["sha256"][:8])
     if op == "check":
         return release(1, what)
-    if rec["chip"] != CHIP:
-        return release(1, "%s, and the chip answered as %s, not %s: not written" % (what, rec["chip"], CHIP))
+    if rec["chip"] != board["chip"]:
+        return release(1, "%s, and the chip answered as %s, not %s (%s): not written"
+                       % (what, rec["chip"], board["chip"], board["board"]))
     wr = WR.call(argv, port, WRITE + [OFFSET, facts["path"]], environ, CALL_TIMEOUT_S)
     rec["calls"].append(dict(wr, what="write"))
     rec["written"] = wr["rc"] == 0 and WRITE_OK in wr["out"]

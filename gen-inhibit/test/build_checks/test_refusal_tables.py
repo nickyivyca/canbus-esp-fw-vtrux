@@ -51,11 +51,11 @@ WICAN_TABLE = {"build_switches": {
 
 
 def project(names=("vtrux/wican_v3", "vtrux/wican", "vtrux/debug_logs"), folders=None, wican_text=None,
-            build_file=True):
+            build_file=True, target="esp32c3"):
     gi_paths.remove_tree(TMP)
     os.makedirs(BUILD)
     with open(os.path.join(BUILD, "project_description.json"), "w") as fh:
-        json.dump({"project_path": TMP}, fh)
+        json.dump({"project_path": TMP, "target": target}, fh)
     if build_file:
         with open(os.path.join(TMP, BO.BUILD_FILE), "w") as fh:
             json.dump({"project": "gen-inhibit", "shared_components": list(names)}, fh)
@@ -96,6 +96,21 @@ def main():
     got, problems = P.table_switches(OFF)
     checks.append(("a component vtrux_build.json does not name is not read", "WICAN_FEATURE_X" not in got
                    and not problems, (sorted(got), problems)))
+
+    # the two boards (2026-12-29): the project's list names the OBD's component, and a Pro
+    # build has only its own on the disk. The first proof on the Pro failed for that
+    names = ("vtrux/wican_v3", "vtrux/wican", "vtrux/debug_logs")
+    project(names=names, folders=("vtrux/wican_pro", "vtrux/wican", "vtrux/debug_logs"), target="esp32s3")
+    got, problems = P.table_switches(OFF)
+    checks.append(("a Pro build: the OBD's component, which its configure took out, is no problem",
+                   not problems and "WICAN_FEATURE_X" in got, problems))
+    project(names=names, folders=("vtrux/wican", "vtrux/debug_logs"), target="esp32s3")
+    got, problems = P.table_switches(OFF)
+    checks.append(("a Pro build without its own board's component is a problem, naming it",
+                   len(problems) == 1 and "vtrux/wican_pro" in problems[0], problems))
+    project(target="esp32")
+    got, problems = P.table_switches(OFF)
+    checks.append(("a build for no WiCAN board's chip is a problem", len(problems) == 1 and "board" in problems[0], problems))
 
     # the tables' own rules (known anomaly 8, 2026-10-30)
     tabs = [("project table", {"A_TEST": (BS.TEST, None, "r", [{"bin_strings_absent": ["AAA"]}]),

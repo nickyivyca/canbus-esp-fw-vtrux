@@ -108,10 +108,13 @@ class Bench:
         self.argv = [sys.executable, "-m", "esptool"]
         self.serial_env, self.ports = FS.fake_bench(os.path.join(work, "serial"))
         self.unplugged_env, _ = FS.fake_bench(os.path.join(work, "serial_nowican"), wican=False)
+        self.pro_env, self.pro_ports = FS.fake_bench(os.path.join(work, "serial_pro"), board="wican_pro")
 
     def run(self, op="check", on_chip=OTHER, built=BUILT, state="app", chip=None, wdt=None, extra=None,
-            plugged=True, out_exists=False, otadata=None, no_built_arg=False, tail=None):
-        """(rc, stdout, record or None, the fake's cli lines, the state after, the chip's 0x0.. after)."""
+            plugged=True, out_exists=False, otadata=None, no_built_arg=False, tail=None, pro=False,
+            no_board=False):
+        """(rc, stdout, record or None, the fake's cli lines, the state after, the chip's 0x0.. after).
+        pro: the made-up bench has a WiCAN Pro. no_board: GI_WICAN_BOARD unset."""
         self.n += 1
         d = os.path.join(self.work, "r%d" % self.n)
         os.makedirs(d)
@@ -132,10 +135,14 @@ class Bench:
             with open(out, "w") as f:
                 f.write("{}")
         env = {k: v for k, v in os.environ.items() if not k.startswith("FAKE_ESPTOOL_")
-               and k not in ("GI_ESPTOOL_ARGV", "GI_WICAN_DEVICE", "GI_X2_DEVICE")}
+               and k not in ("GI_ESPTOOL_ARGV", "GI_WICAN_DEVICE", "GI_X2_DEVICE", "GI_WICAN_BOARD")}
         env.update(self.fake, FAKE_ESPTOOL_STATE=sf, FAKE_ESPTOOL_LOG=log, FAKE_ESPTOOL_CHIP_FLASH=flash,
                    GI_ESPTOOL_ARGV=json.dumps(self.argv))
-        env.update(self.serial_env if plugged else self.unplugged_env)
+        env.update(self.pro_env if pro else self.serial_env if plugged else self.unplugged_env)
+        if pro:
+            env.update(FAKE_ESPTOOL_CHIP="ESP32-S3 (QFN56) (revision v0.2)", FAKE_ESPTOOL_RTS="boots")
+        if no_board:
+            del env["GI_WICAN_BOARD"]
         if chip:
             env["FAKE_ESPTOOL_CHIP"] = chip
         if wdt:
@@ -230,6 +237,26 @@ def cases(b):
     rc, out, rec, cli, st, fl = b.run(op="ensure", chip="ESP32-S3 (QFN56) (revision v0.2)")
     check("ensure, another chip: exit 1, not written", rc == 1 and "write_flash" not in " ".join(cli)
           and "not ESP32-C3" in rec["detail"], (rc, rec, cli))
+
+    # the WiCAN Pro (2026-12-29): the board is GI_WICAN_BOARD's
+    rc, out, rec, cli, st, fl = b.run(op="ensure", pro=True)
+    check("Pro, ensure, mismatch: exit 0, written, verified, released, ends in app", rc == 0
+          and whats(rec) == ["verify", "write", "verify after"] and rec["after"] == "match" and fl.startswith(BUILT)
+          and rec["release"]["released"] is True and st == "app", (rc, rec, st))
+    check("Pro: the record names the board, and every call was on the bridge's interface 0",
+          rec["board"] == "wican_pro" and cli and all(("--port %s " % b.pro_ports["wican"]) in ln for ln in cli),
+          (rec["board"], cli))
+    check("Pro: released by the hard reset, never the watchdog's", "--after hard_reset" in " ".join(cli)
+          and "watchdog_reset" not in " ".join(cli), cli)
+    rc, out, rec, cli, st, fl = b.run(op="ensure", pro=True, chip="ESP32-C3 (QFN32) (revision v0.4)")
+    check("Pro, a C3 on the port: exit 1, not written", rc == 1 and "write_flash" not in " ".join(cli)
+          and "not ESP32-S3" in rec["detail"], (rc, rec, cli))
+    rc, out, rec, cli, st, fl = b.run(op="check", on_chip=BUILT)
+    check("OBD: the record names the board", rec["board"] == "wican_v3", rec["board"])
+    for op in ("check", "ensure", "otadata", "read", "data"):
+        rc, out, rec, cli, st, fl = b.run(op=op, no_board=True, no_built_arg=op in ("otadata", "data"))
+        check("%s with no board named: refused (2), naming the variable, nothing sent" % op, rc == 2 and cli == []
+              and "GI_WICAN_BOARD" in rec["detail"] and st == "app", (rc, rec, cli))
 
     for label, built in (("missing", None), ("not an ESP image", b"\x00" * 100),
                          ("over 0x8000 bytes", image(b"big", 0x8001))):
@@ -363,7 +390,9 @@ MUTANTS = [
      '    again = {"opts": "", "rc": 0, "out": "-- verify OK (digest matched)"}\n'),
     ("the write's hash line not required", '    rec["written"] = wr["rc"] == 0 and WRITE_OK in wr["out"]\n',
      '    rec["written"] = True\n'),
-    ("any chip is written", "    if rec[\"chip\"] != CHIP:\n", "    if False:\n"),
+    ("any chip is written", "    if rec[\"chip\"] != board[\"chip\"]:\n", "    if False:\n"),
+    ("the board is always the OBD", "        board = GB.wican(environ)\n", '        board = GB.named("wican_v3")\n'),
+    ("the board is not in the record", '        rec["board"] = board["board"]\n', ""),
     ("no release", '        rc, r = WR.run("release", environ, sleep=sleep)\n',
      '        rc, r = 0, {"exit": 0, "detail": "skipped"}\n'),
     ("a failed release still exits 0", '        if rc != 0:\n            return done(1, "%s; then the release',

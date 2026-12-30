@@ -105,6 +105,23 @@ def pairs_rows():
     return dict(TP.ROWS)
 
 
+def bad_pro(pro, on, defs):
+    """What is wrong with PRO, the Pro's own variants of the images ON names: each must be the
+    named build for the Pro (GI_ONE_CORE beside it is allowed: twai_port T22's probe), and every
+    pro_ build that sets a switch of ON's, and not one core, must be used."""
+    bad, board = [], "-DGI_BOARD=wican_pro"
+    for n, p in sorted(pro.items()):
+        want = set(defs.get(n, ["no build %r" % n])) | {board}
+        got = set(defs.get(p, [])) - {"-DGI_ONE_CORE=1"}
+        if got != want:
+            bad.append("PRO %s: build %r has %s, not %s" % (n, p, sorted(got), sorted(want)))
+    used = set(pro.values()) | set(on.values())
+    for n, flags in sorted(defs.items()):
+        if n.startswith("pro_") and "-DGI_ONE_CORE=1" not in flags and n not in used and any(sets(flags, s) for s in on):
+            bad.append("build %r sets a switch to prove and PRO does not name it" % n)
+    return bad
+
+
 def bad_builds(on, control, defs):
     """What is wrong with ON and CONTROL against baseline_builds.ps1's builds."""
     bad = []
@@ -190,6 +207,38 @@ def main():
                    found("man") == os.path.join(t, "build", "man", "wican-fw_obd_man.bin"), found("man")))
     checks.append(("broken: an image only in the old build-tester-rt/ is not found",
                    str(found("rt")).startswith("refused: build/rt: 0 images"), found("rt")))
+    # the WiCAN Pro (2026-12-29): its own variants in its run, and both boards' image names
+    bad = bad_pro(RP.PRO, RP.ON, defs)
+    checks.append(("PRO names the Pro's build of each image, and every Pro build that sets a switch to prove",
+                   not bad, bad))
+    for label, pro in (("the Pro's rt is its rxq", dict(RP.PRO, rt="pro_rxq")),
+                       ("the Pro's rt is the OBD's", dict(RP.PRO, rt="rt")),
+                       ("PRO without flt", {k: v for k, v in RP.PRO.items() if k != "flt"})):
+        checks.append(("broken: %s is caught" % label, bool(bad_pro(pro, RP.ON, defs)), ""))
+    t2 = gi_paths.scratch("test-refusal_pairs_runs-pro", start=__file__)
+    for n in set(RP.ON.values()) | set(RP.CONTROL.values()) | set(RP.PRO.values()) | {"man"}:
+        os.makedirs(os.path.join(t2, "build", n))
+        open(os.path.join(t2, "build", n, "wican-fw_%s_x.bin" % ("pro" if n.startswith("pro_") else "obd")), "wb").close()
+
+    def variants_of(a):
+        """{"off": variant, switch: variant, "control:<switch>": variant} from pair_args' list."""
+        got = {}
+        for k, v in zip(a[::2], a[1::2]):
+            sw, _, path = v.rpartition("=")
+            got[{"--off": "off", "--on": sw, "--control": "control:" + sw}[k]] = os.path.basename(os.path.dirname(path))
+        return got
+
+    v3, pro = variants_of(RP.pair_args(t2)), variants_of(RP.pair_args(t2, board="wican_pro"))
+    checks.append(("the OBD's run: the product image is man, each switch's is ON's",
+                   v3 == dict(RP.ON, off="man", **{"control:" + k: v for k, v in RP.CONTROL.items()}), v3))
+    checks.append(("the Pro's run: the product image is pro_man, and each image the Pro has is its own",
+                   pro["off"] == "pro_man" and pro["RESTART_GUARD_TEST"] == "pro_rt"
+                   and pro["TWAI_PORT_TXABORT_PROBE"] == "pro_uni_txabort" and pro["WICAN_FEATURE_MQTT"] == "fmqtt"
+                   and pro["GI_INSTRUMENT_BENCH"] == "pro_meas"
+                   and all(pro[s] == RP.PRO.get(n, n) for s, n in RP.ON.items()), pro))
+    neg = variants_of(RP.pair_args(t2, off="rxq", on={"WICAN_FEATURE_REALDASH": "man"}, board="wican_pro"))
+    checks.append(("the Pro's negatives: a replaced image is the Pro's too",
+                   (neg["off"], neg["WICAN_FEATURE_REALDASH"]) == ("pro_rxq", "pro_man"), neg))
     p = pins('dependencies:\n  vtrux/x:\n    git: g\n    path: shared/x\n    version: "1.2"\n  idf:\n'
              '    version: ">=4.1.0"\n')
     checks.append(("pins() reads a component's path and version and stops at the next entry",

@@ -1,25 +1,26 @@
 #!/usr/bin/env python3
 """Tests image_elf_sha.py on synthetic images, and on a real one against esptool.
 
-    py -3.14 test_image_elf_sha.py [real_image.bin]     # exits 1 on any failure
+    python3.13 -B test_image_elf_sha.py [real_image.bin]     # exits 1 on any failure
 
 Synthetic: a header, a segment header and a descriptor with a known hash at
 +0x90, and distinct bytes on either side, so reading one byte early or late shows.
 Bad image magic, bad descriptor magic and a short file must each be refused.
 Real (optional): the value must equal what esptool's image_info prints as the
-ELF file SHA256, an independent reader of the same field.
+ELF file SHA256, an independent reader of the same field. The image may be either
+WiCAN board's: esptool takes the chip from the image's header. esptool is
+GI_ESPTOOL_ARGV's at the pinned version (gi_esptool; since 2026-12-29, a fixed Windows
+path before).
 """
 
-import os
 import re
 import subprocess
 import sys
 
+import gi_esptool as GE
 import image_elf_sha as M
 
 FAILS = []
-# esptool is installed in the ESP-IDF virtualenv, not in the analysis Python.
-ESPTOOL_PY = os.path.expanduser(r"~\.espressif\python_env\idf5.4_py3.11_env\Scripts\python.exe")
 
 
 def check(label, cond, detail=""):
@@ -69,7 +70,7 @@ def main():
     if len(sys.argv) > 1:
         p = sys.argv[1]
         mine = M.read_file(p)["elf_sha256"]
-        out = subprocess.run([ESPTOOL_PY, "-m", "esptool", "--chip", "esp32c3", "image_info", "--version", "2", p],
+        out = subprocess.run(GE.checked()["argv"] + ["--chip", "auto", "image_info", "--version", "2", p],
                              capture_output=True, text=True)
         txt = out.stdout + out.stderr
         m = re.search(r"ELF file SHA256:\s*([0-9a-f]{64})", txt, re.I)

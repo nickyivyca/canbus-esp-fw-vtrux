@@ -17,7 +17,7 @@ invisible to a suite that was green throughout:
 ```sh
 export REVERSE_IT_DIR=<the reverse-it project folder>   # required, no default
 python3 -B ../../tools/bench/canre_pin.py install         # once per worktree
-make && ./shim_test && ./shim_test_autoarm && ./shim_test_forceinh    # or: make run
+make run       # shim_test, shim_test_autoarm, shim_test_forceinh, shim_test_pro
 make asan && ./shim_test
 ```
 
@@ -50,8 +50,8 @@ of 2026-12-03, group (b) item 6, it builds no path itself. It checks
 `../../tools/bench/gi_core_pin.py`'s `check(start, component)`: each
 `firmware/shared_pins.json` entry is checked by the pinned shared/tools'
 `check_component()` (R23), and the manifest must name the paired dependency
-at the pin's tag. `shared/can_port` is checked the same way once
-`gi_core_pin.py` takes it. All of them must be in one checkout. A refusal
+at the pin's tag. `shared/can_port` and `shared/state_copy` are checked the
+same way where `gi_core_pin.py` takes them. All of them must be in one checkout. A refusal
 exits 2 and names the reason, such as a missing checkout and the command
 that creates it. It loads `gi_core_pin.py` under a lock of its own, and puts
 it in `sys.modules` only once it has run (the gen-inhibit reviewer's batch of
@@ -80,6 +80,22 @@ needs it (spec 3.2, "arming comes after it"); every other case arms by hand.
 `shim_test_forceinh` is the same sources with `GI_FORCE_INHIBIT=1`, as the
 `forceinh` variant builds them (spec 6.5). It runs only cases 85 to 92, the
 force-inhibit cases. `mutate.py` runs it after `shim_test` for every mutant.
+
+`shim_test_pro` is `shim_test`'s sources and cases in the WiCAN Pro's
+configuration (`SHIM_TWO_CORES=1`; spec 2 and 12.4, "Per board"): two cores,
+the worker on core 1, and `vtrux/twai_port`'s ESP32-S3 register file. So
+twai_port refuses an install from any task but the worker (T22). A case that
+brings the bus up as some other caller says so with `ft_on_can_core()`. The
+harness still runs one thread at a time: nothing here shows what two cores
+do at once.
+
+**The status page's copy** (spec 11). On the device the page waits for the
+worker to make it. In this harness that would let virtual time run in every
+page read, so by default `page_copy.c` makes the copy at the page's wake,
+on the reader's thread, with `vtrux/state_copy` as shipped and the firmware's
+own fill. `ft_page_by_worker(true)` takes the device's path (cases 109 and
+110). A build that links `gen_inhibit.c` compiles `page_copy.c` in place of
+`state_copy.c`.
 
 ## What the model has to get right
 
@@ -349,13 +365,18 @@ project folder, `gen-inhibit/`, of a git worktree, which holds
 `firmware/main/` and `test/`:
 
 ```sh
-BASE=<worktree>/gen-inhibit python3.13 -B mutate.py
+BASE=<worktree>/gen-inhibit python3.13 -B mutate.py          # all of them
+BASE=<worktree>/gen-inhibit python3.13 -B mutate.py E1 P     # E1, and every P
 ```
 
+Each run has its own scratch folder, so parts can run side by side.
+
 `BASE` has no default, and the run refuses without it. To mutate a commit
-other than the one checked out, make a detached worktree of it under this
-worktree's `scratch/`, such as `scratch/gen-inhibit-mutants/base`. Remove it
-when the run is done. Until 2026-12-18 `BASE` defaulted to `~/gi_review`, in
+other than the one checked out, make a detached worktree of it beside this
+one, such as `../gen-inhibit-implementor-mutants`. Remove it when the run is
+done. It cannot be under `scratch/`: the `diag_schemas/` export looks for the
+pinned `shared-<tag>/` checkouts beside `BASE`'s worktree.
+Until 2026-12-18 `BASE` defaulted to `~/gi_review`, in
 the home folder (AGENTS.md "Files and folders", user, 2026-12-17).
 
 Every mutation must come back `rc=1` except the expected survivors, N3, K21,
@@ -1049,6 +1070,41 @@ counted and raises its event, and does not replace the reason.
   own reason.
 * Mutants E54 and E55 (`mutate.py`): the last trip's reason wins; a later
   trip raises no event.
+
+## The worker's copy for the page, and two cores (spec 3, 7, 11; user, 2026-12-29, Q165)
+
+The status page asks the CAN worker for a copy, and says so if none comes. The
+stock tasks keep out of the driver while the inhibitor has it, also when they
+run on another core.
+
+* **Case 109** reads the page by the device's path. Idle: one wake to the
+  worker, and an answer within its 50 ms sleep. Live on a quiet bus: within
+  its 200 ms receive. `uptime_ms` is the copy's own instant.
+* **Case 110** holds the worker. The page answers after 1 to 1.5 s with
+  `worker_answered` false. Of all keys of an answered page it has only its own
+  seven: `worker_answered`, `snapshot_us`, `snapshot_us_max`, `uptime_ms`,
+  `reset_reason`, `elf_sha256` and `boot_sha256`. `uptime_ms` is the time at
+  which the page is built (user, 2026-12-29, Q177), and a second page without
+  an answer shows a later one. The next page after the hold shows a mode
+  change made after it.
+* **Case 111** calls the stock receive while armed, with a frame waiting, as
+  the stock receive task does when an arm wakes it inside `can_receive()`. It
+  is refused and the frame stays for the worker. With the bus not ours it
+  takes the frame, as before.
+* **Case 112** checks at every step that the bus is owned as long as the
+  driver that the worker brought up is not down again.
+* **Case 113**: the worker is pinned to `BOARD_CORE_CAN`. In `shim_test_pro` an
+  install from any other task is refused with `TWAI_PORT_ERR_WRONG_CORE`.
+* **Case 114**: the error interrupt's code enters trip 6's critical section. It
+  does not show what that excludes: no interrupt runs here.
+* Mutants P01 to P11 (`mutate.py`): the worker never serves the page, or only
+  while armed; no wake; a wait of 2 s; the last copy's `uptime_ms` on an
+  unanswered page; that page saying it was answered; the stock receive not refused; ownership that
+  ends before the teardown, or that ignores the driver; the worker on the
+  network core; and the interrupt without the lock.
+
+`shared/state_copy`'s own tests show that a copy is whole while both sides
+run, on two threads.
 
 ## The `decide` histogram (spec 11, 12.4; user, 2026-12-12, Q68)
 
