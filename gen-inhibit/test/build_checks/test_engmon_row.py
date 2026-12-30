@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Tests build_output.py's row "none of the engine monitor's code" (spec 1 goal 2 and 12.3
 item 3; user, 2026-12-29, Q167): an image without the module passes, and an image with any of
-its code fails.
+its code fails. A WiCAN Pro image whose name has `_em` (variant pro_engmon, 2026-12-30) is judged by
+another row in its place: it must have the module. A WiCAN OBD image with that name fails.
 
 Two parts:
 
@@ -45,6 +46,7 @@ PROJECT = os.path.dirname(os.path.dirname(_bench_dir()))
 MAIN = os.path.join(PROJECT, "firmware", "main")
 SCRATCH = os.path.join(os.path.dirname(PROJECT), "scratch", "build-checks", "test_engmon_row", str(os.getpid()))
 ROW = "none of the engine monitor's code"
+IN_ROW = "the engine monitor module, in a WiCAN Pro image named for it"
 FAILS = []
 
 # Two lines as nm -a --defined-only prints them, that every image has: a source file and ESP-IDF's
@@ -69,6 +71,30 @@ MADE_UP = (
     ("an empty compile record", CLEAN, [], None),
     ("no ELF symbols, and compiled", None, DEPS + ["../../main/gi_engmon.c"], False),
     ("no compile record, and linked", CLEAN + "42001234 T em_frame\n", None, False),
+    ("its hook in a shared file alone", CLEAN + "4200c9a8 T gen_inhibit_apply_engmon\n", DEPS, False),
+    ("a static hook in a shared file", CLEAN + "4200c9a8 t serve_engmon_request\n", DEPS, False),
+)
+
+# (what, the image's text, project_name, board, symbols, compiles, the row, the verdict)
+EM_NM = CLEAN + "00000000 a gi_engmon.c\n00000000 a gi_engmon_page.c\n42001234 T em_frame\n4200c9a8 T gen_inhibit_apply_engmon\n"
+EM_DEPS = DEPS + ["../../main/gi_engmon.c", "../../main/gi_engmon_page.c"]
+PRO, OBD = "wican_pro", "wican_v3"
+NAMED = (
+    ("the Pro's image with the module, named for it", b"engine_monitor", "wican-fw_pro_man_em", PRO, EM_NM, EM_DEPS, IN_ROW, True),
+    ("the token before other suffixes", b"engine_monitor", "wican-fw_pro_auto_em_uni_rt", PRO, EM_NM, EM_DEPS, IN_ROW, True),
+    ("a WiCAN OBD image with the module, named for it", b"engine_monitor", "wican-fw_obd_man_em", OBD, EM_NM, EM_DEPS, IN_ROW, False),
+    ("a WiCAN OBD image named for it, with none of it", b"", "wican-fw_obd_man_em", OBD, CLEAN, DEPS, IN_ROW, False),
+    ("no board known", b"", "wican-fw_pro_man_em", None, EM_NM, EM_DEPS, IN_ROW, False),
+    ("the Pro's image with the module, not named for it", b"engine_monitor", "wican-fw_pro_man", PRO, EM_NM, EM_DEPS, ROW, False),
+    ("a name that only contains the letters", b"engine_monitor", "wican-fw_pro_demo", PRO, EM_NM, EM_DEPS, ROW, False),
+    ("named for it, with none of it", b"", "wican-fw_pro_man_em", PRO, CLEAN, DEPS, IN_ROW, False),
+    ("named for it, compiled and not linked", b"", "wican-fw_pro_man_em", PRO, CLEAN, EM_DEPS, IN_ROW, False),
+    ("named for it, with its page alone", b"", "wican-fw_pro_man_em", PRO, CLEAN + "00000000 a gi_engmon_page.c\n", EM_DEPS, IN_ROW, False),
+    ("named for it, no ELF symbols", b"", "wican-fw_pro_man_em", PRO, None, EM_DEPS, IN_ROW, None),
+    ("named for it, no compile record", b"", "wican-fw_pro_man_em", PRO, EM_NM, None, IN_ROW, None),
+    ("a clean image", b"gen_inhibit", "wican-fw_pro_man", PRO, CLEAN, DEPS, ROW, True),
+    ("its text alone in the image", b"..engine_monitor_arm..", "wican-fw_pro_man", PRO, CLEAN, DEPS, ROW, False),
+    ("an image that cannot be read", None, None, None, CLEAN, DEPS, ROW, None),
 )
 
 # A stand-in for the firmware: a source of its own, and with -DWITH_MODULE a call into the module.
@@ -110,14 +136,14 @@ def judge(BO, path, deps, rc=0):
     return got
 
 
-def image(path, chip, elf):
+def image(path, chip, elf, project=b"test"):
     """An app image's header, its descriptor's magic, and the ELF's hash where ESP-IDF puts it."""
     b = bytearray(0x200)
     b[0] = 0xE9
     struct.pack_into("<H", b, 12, chip)
     struct.pack_into("<I", b, 0x20, 0xABCD5432)
     b[0x30:0x34] = b"test"
-    b[0x50:0x54] = b"test"
+    b[0x50:0x50 + len(project)] = project
     with open(elf, "rb") as fh:
         b[0xB0:0xD0] = hashlib.sha256(fh.read()).digest()
     with open(path, "wb") as fh:
@@ -165,6 +191,13 @@ def real_module(BO):
         got = judge(BO, on, DEPS)
         check("%s: it fails by the ELF alone, which names the file and the functions" % what,
               [r[:2] for r in got] == [(ROW, False)] and "gi_engmon.c" in got[0][2] and "em_init" in got[0][2], got)
+        # the same image, named for the module: the Pro's passes, the OBD's fails
+        em = os.path.join(SCRATCH, "em_%d" % machine)
+        shutil.copy(on[:-4] + ".elf", em + ".elf")
+        image(em + ".bin", chip, em + ".elf", b"wican-fw_x_man_em")
+        got = judge(BO, em + ".bin", DEPS + [module])
+        check("%s: with the module and named for it: %s" % (what, "passes" if chip == 9 else "fails"),
+              [r[:2] for r in got] == [(IN_ROW, chip == 9)], got)
         got = judge(BO, unused, DEPS + [module])
         check("%s: compiled in and called by nothing fails" % what, [r[:2] for r in got] == [(ROW, False)], got)
         got = judge(BO, clean, DEPS, rc=1)
@@ -194,13 +227,16 @@ def cases(BO):
     for label, nm_text, deps, want in MADE_UP:
         got = BO.engmon_row(nm_text, deps)
         check("made up: %s: %s" % (label, want), got[0] == ROW and got[1] is want, got)
+    for label, img, project, board, nm_text, deps, want_row, want in NAMED:
+        got = BO.engmon_row(nm_text, deps, img, project, board)
+        check("made up: %s: %s" % (label, want), got[0] == want_row and got[1] is want, got)
     real_module(BO)
     main_calls_it(BO)
 
 
 MUTANTS = [
     ("the file symbol not judged", "        if files:\n", "        if False:\n"),
-    ("only gi_engmon.c is the module", 's[-1].startswith(ENGMON_FILE)})', 's[-1] == "gi_engmon.c"})'),
+    ("only gi_engmon.c is the module", 's[-1].startswith(ENGMON_FILE)})\n        names', 's[-1] == "gi_engmon.c"})\n        names'),
     ("the functions not judged", "        if names:\n", "        if False:\n"),
     ("only the global functions judged", "if len(s) >= 3 and s[-1].startswith(ENGMON_PREFIX)}",
      'if len(s) >= 3 and s[1] == "T" and s[-1].startswith(ENGMON_PREFIX)}'),
@@ -212,11 +248,23 @@ MUTANTS = [
     ("a header counts as code", '                      if os.path.basename(p).startswith(ENGMON_FILE) and not p.endswith((".h", ".hpp"))})',
      "                      if os.path.basename(p).startswith(ENGMON_FILE)})"),
     ("only main/ is looked at", "if os.path.basename(p).startswith(ENGMON_FILE) and", 'if "main/gi_engmon" in p and'),
+    ("in a named image too, what cannot be read passes", "        return ENGMON_IN_ROW, None,", "        return ENGMON_IN_ROW, True,"),
     ("what cannot be read passes", "    if missing:\n        return ENGMON_ROW, None,", "    if missing:\n        return ENGMON_ROW, True,"),
     ("only a missing reading, not an empty one", "               if not x]\n    if missing:\n        return ENGMON_ROW",
      "               if x is None]\n    if missing:\n        return ENGMON_ROW"),
-    ("no reference hides a finding", "    bad = []\n    if nm_text is not None:\n        syms",
-     '    bad = []\n    if nm_text is None or compiled is None:\n        return ENGMON_ROW, None, ""\n    if nm_text is not None:\n        syms'),
+    ("no reference hides a finding", "        return engmon_in_row(nm_text, compiled, project, board)\n    if nm_text is not None:\n",
+     '        return engmon_in_row(nm_text, compiled, project, board)\n    if nm_text is None or compiled is None:\n        return ENGMON_ROW, None, ""\n    if nm_text is not None:\n'),
+    ("the hooks in shared files not judged", "        if hooks:\n", "        if False:\n"),
+    ("the text in the image not judged", "    if img and ENGMON_TEXT in img:\n", "    if False:\n"),
+    ("an image that cannot be read passes", '("the image", img is not None))', '("the image", True))'),
+    ("a WiCAN OBD image may have it", "    if board != ENGMON_BOARD:\n", "    if board is None:\n"),
+    ("the name is enough", "    if not linked or not built:\n", "    if False:\n"),
+    ("compiled is enough", "    if not linked or not built:\n", "    if not built:\n"),
+    ("any file of it is the module", "s[1] == \"a\" and s[-1] == ENGMON_MAIN for s in syms)", "s[1] == \"a\" and s[-1].startswith(ENGMON_FILE) for s in syms)"),
+    ("the letters anywhere in the name", 'ENGMON_IN_NAME in project.split("_")', "ENGMON_IN_NAME in project"),
+    ("only the name's last token", 'ENGMON_IN_NAME in project.split("_")', 'project.split("_")[-1] == ENGMON_IN_NAME'),
+    ("the image's name not read", "img, desc and desc[1], board_of_image(path)", "img, None, board_of_image(path)"),
+    ("the image's board not read", "desc and desc[1], board_of_image(path) if img else None)", "desc and desc[1], ENGMON_BOARD)"),
     ("any ELF beside the image will do", "own = hashlib.sha256(fh.read()).hexdigest() == image_hash(path)", "own = True"),
     ("nm without the file symbols", '(tools[0], "-a", "--defined-only", elf)', '(tools[0], "--defined-only", elf)'),
     ("a failed ninja is an empty, good record", "        if d.returncode != 0:\n            return None\n        out +=",

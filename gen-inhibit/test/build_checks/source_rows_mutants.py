@@ -132,6 +132,9 @@ MUTANTS = [
      "    \"can_port_stock_enable\": (\"apply_mode\", \"can_enable\"),\n", "", SW),
     ("m34_port_enable_at_boot_not_seen", "build_output.py",
      "BUS_ENABLES = (\"can_enable\", \"can_port_stock_enable\", \"can_port_up\")", "BUS_ENABLES = (\"can_enable\",)", SW),
+    # the engine monitor module's image (2026-12-30)
+    ("m42_module_caller_in_every_image", "build_output.py", "and not (engmon and caller in", "and not (caller in", SW),
+    ("m43_module_image_free_for_all", "build_output.py", "and not (engmon and caller in BUS_STATE_ENGMON.get(fn, ())):", "and not engmon:", SW),
     # the S3's two more abort sites (spec 12.4, user, 2026-12-29, Q179)
     ("m35_kept_switch_not_looked_for", "build_output.py", "    if extra and keeps:\n", "    if False:\n", SR),
     ("m36_kept_switch_in_a_comment_counts", "build_output.py",
