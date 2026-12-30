@@ -23,7 +23,9 @@ spec 12.4's row "The shortest truck gaps" (user, Q111d, Q114 and Q123; their hea
 REPORT lines are recorded in those files and not judged: the row's unrealistic cases, and in
 the realistic cases with the 2.39 ms preemption, whether an answer reached the wire late (Q123).
 Since 2026-12-29 also page_test (page.txt, host_env.PAGE_BUILD_ARGS): spec 11 "A status reading
-is one snapshot", its spec 12.4 row's host half (user, Q165; its header).
+is one snapshot", its spec 12.4 row's host half (user, Q165; its header). And arm_test
+(arm.txt, host_env.ARM_BUILD_ARGS; arm_autoarm.txt, with AUTOARM_ARGS too): spec 3, 3.2 and
+8.1 rows 1, 2 and 5, who owns the bus while an arm brings it up (its header).
 
     python3 -B run_spec_shim.py --local --out <run folder> --dbc-dir <reverse-it>/projects/vtrux
         [--base e3d9437] [--board wican_pro]   (on madhouse-debian: the run that counts)
@@ -344,11 +346,16 @@ def main():
     # until its latch is cleared", its 12.4 row's page and wire; user, Q148), into first_trip.txt.
     # Since 2026-12-29 also page_test.c with PAGE_BUILD_ARGS (spec 11 "A status reading is one
     # snapshot", its 12.4 row's host half; user, Q165), into page.txt.
+    # Since 2026-12-29 also arm_test.c with ARM_BUILD_ARGS (spec 3, 3.2 and 8.1 rows 1, 2 and 5:
+    # who owns the bus while an arm brings it up), into arm.txt, and as the auto-arm build, into
+    # arm_autoarm.txt.
     for label, test, args in (("force", "force_test.c", host_env.FORCE_BUILD_ARGS),
                               ("force_plain", "force_test.c", ""), ("boot_sha", "boot_sha_test.c", ""),
                               ("failcount", "failcount_test.c", ""), ("hold", "hold_test.c", ""),
                               ("first_trip", "first_trip_test.c", ""),
-                              ("page", "page_test.c", host_env.PAGE_BUILD_ARGS)):
+                              ("page", "page_test.c", host_env.PAGE_BUILD_ARGS),
+                              ("arm", "arm_test.c", host_env.ARM_BUILD_ARGS),
+                              ("arm_autoarm", "arm_test.c", host_env.ARM_BUILD_ARGS + " " + host_env.AUTOARM_ARGS)):
         work = host_env.scratch_dir("spec_shim_run")
         fo = host_env.build_path(os.path.join(work, label), a.local)
         rc, out = build('cd "%s" && NN_TEST=%s bash build.sh "%s" %s 2>&1 | grep -ci error; for c in $("%s"); '
@@ -410,6 +417,7 @@ def main():
                "and spec 6.6 the failed-start count (failcount_test), and spec 6.7 the hold (hold_test), "
                "and spec 7 the first trip's reason (first_trip_test), "
                "and spec 11 a status reading is one snapshot (page_test), "
+               "and spec 3 and 8.1 who owns the bus during a bring-up (arm_test), "
                "and the shortest truck gaps (gaps_sched_test, gaps_test), run %s"
                % ident["started"],
                "board: %s's configuration" % a.board,

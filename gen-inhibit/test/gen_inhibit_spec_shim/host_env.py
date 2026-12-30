@@ -45,6 +45,12 @@ GAPS_BUILD_ARGS = "-Wl,--wrap=gi_on_frame,--wrap=esp_timer_get_time"
 # (its header, "HOW A CASE SEES THE COPY"). One string, so run_spec_shim.py and
 # product_mutants.py build it the same way.
 PAGE_BUILD_ARGS = "-Wl,--wrap=state_copy_create"
+# arm_test.c's extra build.sh argument (2026-12-29, spec 3, 3.2, 8.1 rows 1, 2 and 5): the wraps
+# through which a stock task looks at the bus inside a bring-up (its header). The auto-arm
+# build of the same file adds AUTOARM_ARGS. One string, so run_spec_shim.py and
+# product_mutants.py build it the same way.
+ARM_BUILD_ARGS = ("-Wl,--wrap=can_port_up,--wrap=can_port_down,--wrap=twai_start,--wrap=xTimerCreate,"
+                  "--wrap=xTimerStart,--wrap=xTimerReset")
 
 
 def _gi_paths():
