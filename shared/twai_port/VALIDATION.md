@@ -97,6 +97,31 @@ verification"; charge-interposer reviewer, 2026-10-31).
   uncounted, the frames queued toward the vehicle. Reading the depths
   before the uninstall, as T7 does before bus-off recovery, counts them,
   and gives the stage (b) switch counting a starting point.
+- **The transceiver is awake before the controller starts** (user,
+  2026-12-30, Q192). Up to tag `2026.12.29.4`, the port started the
+  controller first and released the transceiver last, as the stock `can.c`
+  does.
+  - **Measured** (gen-inhibit tester, WiCAN Pro, 2026-12-30, 2400 arms under
+    replayed truck traffic, the two orders alternated): error frames on the
+    witness after an arm were 11 in 1200 with the old order, and 0 in 1200
+    with the new one (Fisher's exact test, two-sided, p = 0.001).
+  - **In all 11,** the controller reported a receive error 66 to 263 us after
+    its start, before it had received any whole frame. The errors were stuff
+    errors, and errors at the end of the CRC.
+  - **Likely cause, not proven:** a CAN controller joins the bus only after 11
+    recessive bits in a row. No frame has 11 in a row before its end, so
+    that wait keeps a new node from joining in the middle of a frame. The
+    receive line of a transceiver in standby reads recessive. So the
+    controller can finish its wait while it is cut off, and then take the
+    middle of a frame for a new one. Its error flag then destroys that frame.
+  - **The wake times, from the datasheets:** TJA1044 (`wican_pro`) 7 us min,
+    25 us typical, 47 us max; MCP2561/2 (`wican_v3`) 5, 25 and 40 us. The
+    11 bits take 22 us at 500 kbit/s.
+  - **Not known:** why the WiCAN OBD, which has the same order, showed 0 in
+    421 arms.
+  - **The exception for the kept-driver port** keeps T14's order as it was:
+    released first, that port would be on the bus in normal mode for a
+    moment.
 - **Status:** validated.
 
 ### T5. The one alert reader

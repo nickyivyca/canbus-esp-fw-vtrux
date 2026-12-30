@@ -16,6 +16,9 @@ charge-interposer reviewer for the interposer's stage (b), after the
 gen-inhibit reviewer's read. T16 is held (see T16). T22 approved by the user
 on 2026-12-29 (Q165), in the gen-inhibit reviewer's session, and drafted that
 day by the gen-inhibit reviewer, after the charge-interposer reviewer's read.
+T4's order of the transceiver and the controller approved by the user on
+2026-12-30 (Q192), in the gen-inhibit reviewer's session, and drafted that day
+by the gen-inhibit reviewer.
 
 - **Why** each requirement is written as it is: `VALIDATION.md`, beside
   this file.
@@ -69,6 +72,20 @@ Requirements are numbered T1 to T22. The numbers are stable.
   (T2). A teardown discards both driver queues, TX and RX; the port reads
   how many frames were in each just before the uninstall and adds them to
   T7's counters.
+
+  **The transceiver is awake before the controller starts** (*added
+  2026-12-30, user, Q192*). An install takes the transceiver out of standby
+  and waits for it to wake. Only then does it start the controller. So the
+  controller waits for an idle bus on the real bus, and not on a line that
+  is cut off from it.
+  - The wait is longer than the longest wake time in the datasheet of each
+    supported board's transceiver.
+  - If a step after the release fails, the install puts the transceiver back
+    in standby.
+  - A board with no standby line gets no wait.
+  - A kept-driver port that is set up in listen-only is the exception. Its
+    driver starts in normal mode, so its transceiver stays in standby until
+    the switch to listen-only is done (T14).
 - **T5. The one alert reader.** The port is the only caller of
   `twai_read_alerts` and `twai_reconfigure_alerts`. It enables, from each
   install, the alerts its counters (T7) and its events need. It passes
