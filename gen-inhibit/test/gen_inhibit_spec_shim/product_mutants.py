@@ -368,6 +368,7 @@ ARM_TESTER_MUT = {
 _WEB = "firmware/main/gi_engmon_web.c"
 _PAGE = "firmware/main/gi_engmon_page.c"
 _EM = "firmware/main/gi_engmon.c"
+_CORE = "firmware/main/gen_inhibit_core.c"
 _CORE_H = "firmware/main/gen_inhibit_core.h"
 ENGMON_TESTER_MUT = {
     # M8.1, the requests and their answers
@@ -412,6 +413,37 @@ ENGMON_TESTER_MUT = {
     "X103_cap_at_a_fixed_speed": (_PAGE, [("NM_ARGS(em_cap_mnm(s->engine_rpm))", "NM_ARGS(em_cap_mnm(1800))")]),
     "X104_torque_without_its_sign": (_PAGE, [("(int)s->engine_rpm, NM_ARGS(m->torque_mnm),", "(int)s->engine_rpm, NM_ARGS(m->torque_mnm / 2),")]),
     "X105_time_limit_has_no_name": (_PAGE, [('return "time_limit";', 'return "request";')]),
+    # M3.1 and M3.2, the answer
+    "X106_counter_not_stolen": (_EM, [("    out[5] = (uint8_t)(((rx[5] & 0x0F) + 1) & 0x0F);\n", "    out[5] = rx[5];\n")]),
+    "X107_b0_of_the_inhibit": (_EM, [("    out[0] = rx[0];\n", "    out[0] = 0x08;\n")]),
+    "X108_no_speed_reference": (_EM, [("    out[3] = rx[3];\n", "    out[3] = 0;\n")]),
+    "X109_every_other_frame": (_CORE, [("    else if (answers)\n    {\n        (void)gi_ic_answer_module(", "    else if (answers && (data[5] & 1))\n    {\n        (void)gi_ic_answer_module(")]),
+    # M7's last row; SPEC 7 trips 6, 7 and 8; M2.7
+    "X110_short_frame_ignored": (_CORE, [("    const gi_abort_t why = (dlc < 6)\n", "    const gi_abort_t why = (0)\n")]),
+    "X111_error_frames_ignored": (_CORE, [
+        ("                           : gi_ic_error_trip(&st->ic, &st->cfg, now);\n    if (why != GI_ABORT_NONE)", "                           : GI_ABORT_NONE;\n    if (why != GI_ABORT_NONE)"),
+        ("            why = gi_ic_error_trip(&st->ic, &st->cfg, now);\n        }\n        if (why != GI_ABORT_NONE)\n        {\n            em_intercept_trip(",
+         "        }\n        if (why != GI_ABORT_NONE)\n        {\n            em_intercept_trip(")]),
+    "X112_failed_answers_ignored": (_CORE, [(
+        "    else if (why != GI_ABORT_NONE)\n    {\n        em_intercept_trip(&st->em, (uint8_t)why);\n", "    else if (why != GI_ABORT_NONE)\n    {\n")]),
+    "X113_trips_with_no_run_on": (_CORE, [("    if (id != GI_VCM_ID || !st->em.run.on)\n    {\n        return;\n    }\n",
+                                           "    if (id != GI_VCM_ID)\n    {\n        return;\n    }\n    if (dlc < 6 && gi_module_armed(st)) { st->em.trip = EM_TRIP_INTERCEPT; }\n"
+                                           "    if (!st->em.run.on) return;\n")]),
+    "X114_dry_run_judges_following": (_EM, [("    if (m->run.on && sends && got == GOT_GEN && not_following(m, now))\n", "    if (m->run.on && got == GOT_GEN && not_following(m, now))\n")]),
+    "X115_dry_run_judges_the_band": (_EM, [("    if (sends)\n    {\n        if (out_of_band(m, now))\n", "    if (!sends && out_of_band(m, now)) { trip(m, EM_TRIP_BAND); return false; }\n    if (sends)\n    {\n        if (out_of_band(m, now))\n")]),
+    # M8.1's other 409s, M8.4's 400, M8.2's null, M2.5
+    "X117_observe_refused_without_its_reason": ("firmware/main/gi_wican.c", [("    if (serr == ESP_ERR_NOT_SUPPORTED)      /*", "    if (0)      /*")]),
+    "X118_no_bus_is_200": (_GI, [("            gi_module_bus_lost(&s_core);\n            return up;\n", "            gi_module_bus_lost(&s_core);\n            return ESP_OK;\n")]),
+    "X119_controller_off_the_bus_arms": (_GI, [(
+        "        if (s_core.mode != GI_OFF)\n        {\n            return GEN_INHIBIT_ERR_EM_CONTROLLER;\n        }\n        const esp_err_t up = engmon_bus_up();",
+        "        const esp_err_t up = s_core.mode != GI_OFF ? ESP_OK : engmon_bus_up();")]),
+    "X120_a_new_arm_forgets_the_monitors": (_EM, [("    m->sig  = sig;\n", "    m->sig  = sig;\n    m->sig.monitors_seen.have = false;\n")]),
+    "X121_a_release_stops_the_module": (_CORE, [
+        ("    em_set_busy(&st->em, st->inh.inhibit_live);\n    em_tick(", "    em_set_busy(&st->em, st->inh.inhibit_live || st->inh.disabled);\n    em_tick("),
+        ("    em_set_busy(&st->em, st->inh.inhibit_live);\n    const bool answers", "    em_set_busy(&st->em, st->inh.inhibit_live || st->inh.disabled);\n    const bool answers")]),
+    "X122_diag_pages_in_off": (_CORE, [("    engmon_tick(st, now, bus);\n#endif\n    if (st->mode == GI_OFF)\n", "    engmon_tick(st, now, bus);\n#endif\n    if (st->mode == GI_OFF && !gi_module_armed(st))\n")]),
+    # SPEC 5.2 item 5: the answer that waits is not given up at a run's end
+    "X116_answer_not_withdrawn": (_CORE_H, [("    return st->inh.inhibit_live || st->em.run.on;\n", "    return st->inh.inhibit_live || gi_module_armed(st);\n")]),
 }
 BOOTSHA_TESTER_MUT = {
     # a failed read is not seen: the page carries the hash of whatever the buffer held (bs_read)

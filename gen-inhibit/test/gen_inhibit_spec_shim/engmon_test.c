@@ -9,6 +9,9 @@
  *   em_requests   M8.1: the two requests are there, POST only; 200 with the page, 400
  *   em_update     M8.1, SPEC 8.1: 403 while a firmware update holds the bus, nothing changed
  *   em_refused    M8.1, M8.4, M2.3: 409 with a reason, in OBSERVE and with both monitors complete
+ *   em_boot_verify, em_boot_radio   SPEC 5.1 item 3, 7 condition 10: 409 until the boot's flash writes are done
+ *   em_no_bus     M8.1: 409 for a bus that does not come up, or a controller off the bus
+ *   em_releases   M2.5: a release of SPEC 6 latches and the run goes on; no diag page with the inhibit OFF
  *   em_late       M8.1: 500 when the worker does not take it within 1 s; never applied later
  *   em_status     M8.2: the object, in the states of a drive: waits, a run, the end, the time
  *   em_monitors   M8.2, M2.4: monitors_done and monitors_live
@@ -20,7 +23,7 @@
  *   em_time       M8.2, M2.8: off_reason time_limit after 2 h of running time
  *   em_dry        M2, M2.7, M8.2: a dry run shows its torque, sends no 0x051 and leaves out two trips
  *   em_bus        M8.4: the bus comes up for the module alone, and goes when both are off
- *   em_observe    M8.4: OBSERVE is refused while the module is armed; the other modes are not
+ *   em_observe    M8.4: OBSERVE is refused (400) while the module is armed; the other modes are not
  *   em_upload     M8.5: an update is refused while the module is armed, and not after a disarm
  *   em_busy       M8.6, goal 2: with the inhibit answering, no run and no trip; `intercept_busy`
  *
@@ -130,6 +133,10 @@ esp_err_t httpd_resp_send_custom_err(httpd_req_t *r, const char *status, const c
     (void)r;
     return answer(atoi(status), msg ? msg : "", msg ? strlen(msg) : 0);
 }
+
+/* The inhibit's own request, POST /gen_inhibit_set, as shipped (build.sh takes it out of gi_wican.c). */
+#include SET_HANDLER
+static const httpd_uri_t SET_URI = { .uri = "/gen_inhibit_set", .method = HTTP_POST, .handler = gen_inhibit_set_handler };
 
 /* A POST: the status, or 404 for a URI that is not registered. -1: not one answer, or a handler that
  * did not return ESP_OK (the server would then close the socket, and the answer may be lost). */
@@ -263,18 +270,21 @@ static double drive_until(const char *key, const char *want, double s)
     return -1;
 }
 
-static void setup(void)
+/* A boot: with Wi-Fi started, or not yet (SPEC 7 condition 10). */
+static void boot(bool radio)
 {
     ft_reset();
     sl_reset(NULL);
     truck();
     gen_inhibit_port_register();
     gen_inhibit_init();
-    gen_inhibit_radio_started();
+    if (radio) gen_inhibit_radio_started();
     em_web_register(NULL);
     ft_start_worker();
     ft_run(1000);
 }
+static void setup(void) { boot(true); }
+static bool to_run(const char *cs, const char *mode);
 
 static bool down(void) { return !twai_fake_installed() && !can_is_enabled() && !gen_inhibit_owns_bus(); }
 static bool up(void) { return twai_fake_installed() && twai_fake_mode() == TWAI_MODE_NORMAL && gen_inhibit_owns_bus(); }
@@ -371,6 +381,100 @@ static void em_refused(void)
     const int s2 = post(ARM, "mode=until_passed");
     SAY("one of them complete: %d, mode %s (want 200, until_passed)", s2, em("mode"));
     judge(cs, "one_is_not_both", s2 == 200 && is("mode", "until_passed"), D);
+}
+
+/* SPEC 5.1 item 3 and 7 condition 10 (the reviewer, 2026-12-30): no arm while the boot's flash writes are
+ * not done: the image pending verify, or Wi-Fi not started. 409 with a reason, and it arms after them. */
+static void boot_writes(const char *cs, bool pending)
+{
+    if (pending) ft_set_image_state(ESP_OTA_IMG_PENDING_VERIFY);
+    boot(pending);
+    for (int i = 0; i < 2; i++)
+    {
+        const int s = post(ARM, i ? "mode=dry_run" : "mode=until_passed");
+        settle();
+        SAY("%s: %d '%.100s', mode %s, driver installed %d (want 409 with a reason, off, 0)", pending ? "the image pending verify" : "Wi-Fi not started",
+            s, g_resp.body, em("mode"), twai_fake_installed());
+        judge(cs, i ? "refused_dry_run" : "refused", s == 409 && (strstr(g_resp.body, "boot") || strstr(g_resp.body, "flash")) && is("mode", "off") && down(), D);
+    }
+    const int d = post(DISARM, NULL);
+    SAY("a disarm then: %d, mode %s (want 200, off)", d, em("mode"));
+    judge(cs, "disarm", d == 200 && is("mode", "off"), D);
+    if (pending) ft_set_image_state(ESP_OTA_IMG_VALID); else gen_inhibit_radio_started();
+    drive(1.5);
+    SAY("the writes done, 1.5 s later: mode %s, driver installed %d (want off, 0: never applied)", em("mode"), twai_fake_installed());
+    judge(cs, "not_applied_later", is("mode", "off") && down(), D);
+    const int s = post(ARM, "mode=until_passed");
+    SAY("then an arm: %d, mode %s (want 200, until_passed)", s, em("mode"));
+    judge(cs, "arms_after", s == 200 && is("mode", "until_passed"), D);
+}
+static void em_boot_verify(void) { boot_writes("em_boot_verify", true); }
+static void em_boot_radio(void) { boot_writes("em_boot_radio", false); }
+
+/* 409 for a bus that does not come up, and for a controller off the bus while the inhibit is armed. */
+static void em_no_bus(void)
+{
+    const char *cs = "em_no_bus";
+    setup();
+    for (int i = 0; i < 2; i++)
+    {
+        if (i) twai_fake_fail_start_next(ESP_FAIL); else twai_fake_fail_install_next(ESP_ERR_NO_MEM);
+        const int s = post(ARM, "mode=until_passed");
+        settle();
+        SAY("the %s fails: %d '%.100s', mode %s, driver installed %d, owned %d (want 409 with a reason, off, 0, 0)", i ? "start" : "install", s, g_resp.body,
+            em("mode"), twai_fake_installed(), gen_inhibit_owns_bus());
+        judge(cs, i ? "start_fails" : "install_fails", s == 409 && strlen(g_resp.body) > 8 && is("mode", "off") && down(), D);
+        const int s2 = post(ARM, "mode=until_passed");
+        SAY("the next arm: %d, mode %s (want 200, until_passed)", s2, em("mode"));
+        judge(cs, i ? "arms_after_start" : "arms_after_install", s2 == 200 && is("mode", "until_passed") && up(), D);
+        post(DISARM, NULL);
+        settle();
+    }
+    gen_inhibit_set_mode(GEN_INHIBIT_PASSIVE, 500);
+    drive(0.2);
+    twai_fake_bus_off();
+    const int s = post(ARM, "mode=until_passed");
+    SAY("bus-off with the inhibit in PASSIVE: %d '%.100s', mode %s (want 409 with a reason, off)", s, g_resp.body, em("mode"));
+    judge(cs, "controller_off_the_bus", s == 409 && strlen(g_resp.body) > 8 && is("mode", "off"), D);
+}
+
+/* M2.5, and the reviewer's reading of 2026-12-30: with the inhibit OFF and the module armed, a release of
+ * section 6 latches as in OBSERVE, the run goes on, and nothing but 0x051 goes out. */
+static void em_releases(void)
+{
+    const char *cs = "em_releases";
+    static const uint8_t M[8] = { 0, 0, 0, 0, 0, 0, 4 << 4 };
+    if (!to_run(cs, "until_passed")) return;
+    const long d0 = own("disabled");
+    for (int i = 0; i < 100; i++) { put(0x639, M, 8); ten_ms(); }
+    const char *r = strstr(page(), "\"disable_reason\":\"");
+    char why[32] = "";
+    if (r) sscanf(r + strlen("\"disable_reason\":\""), "%31[^\"]", why);
+    SAY("M mode for 1 s: disabled %ld then %ld, disable_reason '%s'; the module: run %s, trip '%s' (want 0, 1, m_mode, true, none)", d0, own("disabled"), why,
+        em("run"), em("trip"));
+    judge(cs, "latches", d0 == 0 && own("disabled") == 1 && !strcmp(why, "m_mode"), D);
+    judge(cs, "run_goes_on", is("run", "true") && is("trip", ""), D);
+    drive(5.0);
+    int other = 0, answers = 0;
+    for (int i = 0; i < twai_fake_sent_count(); i++) if (twai_fake_sent(i)->id == 0x051) answers++; else other++;
+    SAY("the whole case, over 6 s: %d answers, %d frames of another ID (want more than 500, 0: no diag page)", answers, other);
+    judge(cs, "no_diag_page", answers > 500 && other == 0, D);
+
+    /* Recorded, not judged: SPEC 5.1 item 4 names the inhibit's answers, not the module's. With the inhibit
+     * in PASSIVE the diag pages go out during a run: how long after the last answer was complete. */
+    gen_inhibit_set_mode(GEN_INHIBIT_PASSIVE, 500);
+    drive_until("run", "true", 3.0);
+    const int from = twai_fake_wire_count();
+    drive(5.0);
+    int pages = 0;
+    int64_t done = -1, most = 0;
+    for (int i = from; i < twai_fake_wire_count(); i++)
+    {
+        const twai_fake_frame_t *f = twai_fake_wire(i);
+        if (f->id == 0x051) done = f->t_done;
+        else if (done >= 0) { pages++; if (f->t_queued - done > most) most = f->t_queued - done; }
+    }
+    printf("REPORT em_releases diag pages in a run of 5 s, PASSIVE: %d, queued at most %lld us after an answer was complete\n", pages, (long long)most);
 }
 
 static void em_late(void)
@@ -507,7 +611,16 @@ static void em_monitors(void)
     drive(0.3);
     SAY("a scan tool connected: monitors_live %s, mode %s (want false, until_passed)", em("monitors_live"), em("mode"));
     judge(cs, "not_live", is("monitors_live", "false") && is("mode", "until_passed"), D);
-    T.scan = 0; T.b5 = T.b7 = 1;
+    /* null only if 0x63C was never received since the boot: not after a silence, nor at a new arm */
+    T.scan = 0; T.monitors = false;
+    drive(3.0);
+    const char *old = em("monitors_done");
+    const bool old_live = !is("monitors_live", "false");
+    post(DISARM, NULL);
+    post(ARM, "mode=until_passed");
+    SAY("0x63C gone for 3 s: monitors_done %s, live %d; after a new arm %s (want 1, 0, 1)", old, old_live, em("monitors_done"));
+    judge(cs, "kept_since_the_boot", !strcmp(old, "1") && !old_live && is("monitors_done", "1"), D);
+    T.monitors = true; T.b5 = T.b7 = 1;
     drive(0.3);
     SAY("both: monitors_done %s, mode %s, off_reason %s (want 2, off, passed)", em("monitors_done"), em("mode"), em("off_reason"));
     judge(cs, "both", is("monitors_done", "2") && is("mode", "off") && is("off_reason", "passed"), D);
@@ -832,6 +945,11 @@ static void em_observe(void)
     SAY("OBSERVE with the module armed: 0x%x, the inhibit's mode %ld, the module's %s, run %s, normal mode %d (want refused, 0, until_passed, true, 1)",
         (unsigned)r, own("mode"), em("mode"), em("run"), twai_fake_mode() == TWAI_MODE_NORMAL);
     judge(cs, "refused", r != ESP_OK && own("mode") == 0 && is("mode", "until_passed") && is("run", "true") && up(), D);
+    if (g_uris < 8) g_uri[g_uris++] = SET_URI;
+    const int s = post("/gen_inhibit_set", "mode=1");
+    SAY("POST /gen_inhibit_set?mode=1: %d '%.100s', the inhibit's mode %ld, the module's %s (want 400 that names the module, 0, until_passed)", s, g_resp.body,
+        own("mode"), em("mode"));
+    judge(cs, "400", s == 400 && strstr(g_resp.body, "engine monitor") && own("mode") == 0 && is("mode", "until_passed"), D);
     static const gen_inhibit_mode_t M[] = { GEN_INHIBIT_RESPOND, GEN_INHIBIT_PASSIVE, GEN_INHIBIT_INHIBIT };
     int wrong = 0;
     for (int i = 0; i < 3; i++)
@@ -900,7 +1018,8 @@ static void em_busy(void)
 }
 
 static const struct { const char *name; void (*fn)(void); } CASES[] = {
-    { "em_requests", em_requests }, { "em_update", em_update }, { "em_refused", em_refused }, { "em_late", em_late },
+    { "em_requests", em_requests }, { "em_update", em_update }, { "em_refused", em_refused }, { "em_boot_verify", em_boot_verify },
+    { "em_boot_radio", em_boot_radio }, { "em_no_bus", em_no_bus }, { "em_releases", em_releases },{ "em_late", em_late },
     { "em_status", em_status }, { "em_monitors", em_monitors }, { "em_trips", em_trips }, { "em_answer", em_answer },
     { "em_intercept", em_intercept }, { "em_withdrawn", em_withdrawn }, { "em_names", em_names },
     { "em_time", em_time }, { "em_dry", em_dry },
