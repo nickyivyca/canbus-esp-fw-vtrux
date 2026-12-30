@@ -481,6 +481,15 @@ void ft_hold_worker(bool hold);
 void ft_set_step_hook(void (*fn)(void));
 
 /*
+ * A hook run each time the stock layer starts the timer that lets the stock
+ * tasks into the bus (can_stock.c's can_unblock(); its can_block() restarts the
+ * timer too, just before it stops it). It runs on the thread that made the
+ * call, in the middle of a bring-up, where no step boundary is. Cleared by
+ * ft_reset().
+ */
+void ft_set_timer_hook(void (*fn)(void));
+
+/*
  * Spec 3's wake on a mode change. Read the long note in shim_harness.c before
  * writing a case on these: what is modelled is that the wake LATCHES and
  * reaches the worker, NOT that it shortens a sleep in progress. The latter has
