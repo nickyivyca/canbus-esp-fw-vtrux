@@ -140,7 +140,7 @@ class Bench:
                    GI_ESPTOOL_ARGV=json.dumps(self.argv))
         env.update(self.pro_env if pro else self.serial_env if plugged else self.unplugged_env)
         if pro:
-            env.update(FAKE_ESPTOOL_CHIP="ESP32-S3 (QFN56) (revision v0.2)", FAKE_ESPTOOL_RTS="boots")
+            env["FAKE_ESPTOOL_CHIP"] = "ESP32-S3 (QFN56) (revision v0.2)"
         if no_board:
             del env["GI_WICAN_BOARD"]
         if chip:
@@ -246,8 +246,8 @@ def cases(b):
     check("Pro: the record names the board, and every call was on the bridge's interface 0",
           rec["board"] == "wican_pro" and cli and all(("--port %s " % b.pro_ports["wican"]) in ln for ln in cli),
           (rec["board"], cli))
-    check("Pro: released by the hard reset, never the watchdog's", "--after hard_reset" in " ".join(cli)
-          and "watchdog_reset" not in " ".join(cli), cli)
+    check("Pro: released by the watchdog reset, never the hard reset", "--after watchdog_reset" in " ".join(cli)
+          and "hard_reset" not in " ".join(cli), cli)
     rc, out, rec, cli, st, fl = b.run(op="ensure", pro=True, chip="ESP32-C3 (QFN32) (revision v0.4)")
     check("Pro, a C3 on the port: exit 1, not written", rc == 1 and "write_flash" not in " ".join(cli)
           and "not ESP32-S3" in rec["detail"], (rc, rec, cli))

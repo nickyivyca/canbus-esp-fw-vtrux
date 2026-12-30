@@ -32,10 +32,11 @@ test_gi_board.py compares them with those files.
 release, per board:
   wican_v3   watchdog_reset. hard_reset (RTS) left it in the ROM loader, watchdog_reset took it
              out (measured 2026-12-05, wican_rom.py).
-  wican_pro  hard_reset. The CH342F's lines drive the S3's EN and IO0 through esptool's
-             auto-reset circuit. The charge-interposer's jammer checks reset the Pro this way
-             (shared/wican_test_images/jammer/VERIFICATION.md, 2026-12-28, jam-boot-silence).
-             watchdog_reset has not been measured on it.
+  wican_pro  watchdog_reset (measured 2026-12-29, on the Pro's first take). wican_rom.py's release
+             opens the port with --before no_reset, and after that hard_reset (RTS) left the chip
+             in its ROM loader, 2 of 2. After --before default_reset the same hard_reset takes it
+             out: that is how the charge-interposer's jammer checks reset the Pro. This table had
+             hard_reset, from those checks, until then.
 
     python3.13 -B gi_board.py                 prints the board GI_WICAN_BOARD names, as JSON
     python3.13 -B gi_board.py image_prefix    prints its image_prefix
@@ -60,7 +61,7 @@ BOARDS = {
     "wican_pro": {"what": "WiCAN Pro", "chip": "ESP32-S3", "esptool_chip": "esp32s3",
                   "slots": {"ota_0": 0x10000, "ota_1": 0x500000}, "slot_size": 0x4EE000,
                   "supply_ratio": (11, 1),
-                  "release": "hard_reset", "release_line": "Hard resetting via RTS pin",
+                  "release": "watchdog_reset", "release_line": "Hard resetting with a watchdog",
                   "port_is_chips": False, "image_prefix": "wican-fw_pro_",
                   "builds": {"man": "pro_man", "rt": "pro_rt", "txabort": "pro_uni_txabort",
                              "abortwin": "pro_abortwin", "rxq": "pro_rxq", "forceinh": "pro_forceinh",

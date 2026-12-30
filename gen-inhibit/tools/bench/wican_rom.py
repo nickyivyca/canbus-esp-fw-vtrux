@@ -17,8 +17,11 @@ where the WiCAN's USB data lines are connected.
 
 That was the WiCAN OBD. From 2026-12-29 the board is a setting (GI_WICAN_BOARD, gi_board.py),
 and it gives the chip that must answer and the reset that releases it: the watchdog reset on the
-OBD (ESP32-C3), the hard reset on the WiCAN Pro (ESP32-S3), whose USB bridge drives the chip's
-reset line. The release on the Pro has not run through this tool yet.
+OBD (ESP32-C3) and on the WiCAN Pro (ESP32-S3). Measured on the Pro on 2026-12-29, its first take
+(runs/pro_bringup_20261229): after --before no_reset, --after hard_reset left it in the ROM loader,
+2 of 2, and --after watchdog_reset took it out. On Linux the open sets DTR and RTS, and no_reset
+leaves DTR set; with both set, the Pro's reset circuit does not pull EN low, so the RTS pulse
+resets nothing (from esptool's code). After --before default_reset the hard reset does work.
 
     python3.13 -B wican_rom.py check|release --out <record.json>
 
