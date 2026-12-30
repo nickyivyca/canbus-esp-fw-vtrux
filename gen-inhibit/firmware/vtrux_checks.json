@@ -174,6 +174,29 @@
       "class": "shipping variant",
       "reason": "CMake option for the board, wican_v3 (the WiCAN OBD, the default) or wican_pro (spec 2, user Q155 and Q166, 2026-12-29); the image's name carries the board (12.3 item 3). No release build is made for the WiCAN Pro yet"
     },
+    "GI_ENGINE_MONITOR": {
+      "class": "shipping variant",
+      "reason": "the WiCAN Pro's images with the engine monitor module (variant pro_engmon; spec 1 goal 2, user Q167, 2026-12-29; engine-monitor SPEC M1.2). The module can command a torque other than zero, so the image's name carries _em, and firmware/CMakeLists.txt stops a WiCAN OBD build that sets it. The row 'none of the engine monitor's code' judges every image without it"
+    },
+    "EM_CAP_ZERO_RPM": {
+      "class": "shipping variant",
+      "reason": "the zero point of the engine monitor's torque cap, 2100 rpm unless given, or 2300 (engine-monitor SPEC M6.3, a build setting); gi_engmon.h refuses any other value, firmware/CMakeLists.txt refuses it without GI_ENGINE_MONITOR, and the page shows it as cap_zero_rpm (M8.2)"
+    },
+    "EM_SIM_NO_CAP": {
+      "class": "not a switch",
+      "reason": "the engine monitor's cap taken away, for the host simulation only (engine-monitor SPEC M9.1). gi_types.h and gi_engmon.h stop every firmware compile that sets it, so no image can have it and there is nothing in one to refuse",
+      "kind": "a switch of the host simulation"
+    },
+    "EM_SIM_STUCK_AT_CAP": {
+      "class": "not a switch",
+      "reason": "the engine monitor's controller stuck at the cap, for the host simulation only (engine-monitor SPEC M9.1). Stopped as EM_SIM_NO_CAP is",
+      "kind": "a switch of the host simulation"
+    },
+    "ESP_PLATFORM": {
+      "class": "not a switch",
+      "reason": "ESP-IDF defines it in every compile of a firmware build, and the host builds do not. gi_types.h and gi_engmon.h test it to stop a firmware build that sets EM_SIM_NO_CAP or EM_SIM_STUCK_AT_CAP",
+      "kind": "a macro that ESP-IDF's build gives"
+    },
     "SDKCONFIG": {
       "class": "not a switch",
       "reason": "ESP-IDF's variable for the configuration file. firmware/CMakeLists.txt sets it to the board's committed file, unless the command line gives one (firmware/README.md, a dev build at info level); it turns no code on by itself, and a release build refuses a configuration that is not committed (shared/tools R8)",

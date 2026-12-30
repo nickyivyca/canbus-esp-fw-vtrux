@@ -222,6 +222,15 @@ Not from upstream:
   voltage input, each task's core, the TWAI interrupt's core) and `POST
   /gi_bench_erase` (one flash sector erased and measured, while armed too),
   in `main/gi_bench_probe.c`. Never for the truck.
+
+  `pro_engmon` (from 2026-12-30), `GI_ENGINE_MONITOR=1`, is `pro_man` with the
+  engine monitor module (`gen-inhibit/engine-monitor/SPEC.md`), which can
+  command a torque other than zero. Its name carries `_em`. It adds `POST
+  /engine_monitor_arm?mode=dry_run|until_passed`, `POST
+  /engine_monitor_disarm` and the object `engine_monitor` in `GET
+  /gen_inhibit`. The module's own sources are `main/gi_engmon*.c`, and no
+  other image compiles them. `-DEM_CAP_ZERO_RPM=2300` moves the zero point of
+  its torque cap (M6.3). A WiCAN OBD build with the switch stops.
 - `vtrux_checks.json`: the project's data for the shared build checks, the
   tester's.
 - `sdkconfig.log_info`: info-level logging, layered over `sdkconfig` for

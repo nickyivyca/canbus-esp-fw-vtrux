@@ -9475,6 +9475,10 @@ int main(void)
     return g_fail ? 1 : 0;
 }
 
+#elif SHIM_ENGMON_BUILD
+/* The engine monitor module's cases, and that build's main(). */
+#include "engmon_cases.h"
+
 #elif !SHIM_AUTOARM_BUILD
 int main(int argc, char **argv)
 {

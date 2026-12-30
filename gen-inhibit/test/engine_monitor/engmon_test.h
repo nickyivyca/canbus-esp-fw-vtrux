@@ -1,4 +1,4 @@
-/* What the two files of the engine monitor's unit tests share. */
+/* What the files of the engine monitor's unit tests share. */
 #ifndef ENGMON_TEST_H
 #define ENGMON_TEST_H
 
@@ -20,5 +20,11 @@ void case_band(void);
 void case_follow(void);
 void case_lost(void);
 void case_intercept(void);
+void case_busy(void);
+void case_bus(void);
+
+/* engmon_page_test.c */
+void case_page(void);
+void case_names(void);
 
 #endif /* ENGMON_TEST_H */

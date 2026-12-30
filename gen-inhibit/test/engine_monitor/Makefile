@@ -8,7 +8,8 @@ CC      ?= gcc
 CFLAGS  ?= -std=c11 -O2 -g -Wall -Wextra -Wpedantic -Werror -Wconversion \
            -Wshadow -Wstrict-prototypes -Wmissing-prototypes
 MAIN    ?= ../../firmware/main
-SRC     := engmon_test.c engmon_module_test.c $(MAIN)/gi_engmon.c
+SRC     := engmon_test.c engmon_module_test.c engmon_page_test.c \
+           $(MAIN)/gi_engmon.c $(MAIN)/gi_engmon_page.c
 
 all: engmon_test
 

@@ -17,8 +17,8 @@ invisible to a suite that was green throughout:
 ```sh
 export REVERSE_IT_DIR=<the reverse-it project folder>   # required, no default
 python3 -B ../../tools/bench/canre_pin.py install         # once per worktree
-make run       # shim_test, shim_test_autoarm, shim_test_forceinh, shim_test_pro
-make asan && ./shim_test
+make run       # shim_test, shim_test_autoarm, shim_test_forceinh, shim_test_pro, shim_test_engmon
+make asan && ./shim_test && ./shim_test_engmon
 ```
 
 Builds `../../firmware/main/gen_inhibit.c` and the core (`gen_inhibit_core.c`,
@@ -88,6 +88,17 @@ twai_port refuses an install from any task but the worker (T22). A case that
 brings the bus up as some other caller says so with `ft_on_can_core()`. The
 harness still runs one thread at a time: nothing here shows what two cores
 do at once.
+
+`shim_test_engmon` is the same sources and the engine monitor module's, with
+`GI_ENGINE_MONITOR=1` and the Pro's two cores, as the `pro_engmon` variant
+builds them. It runs only `engmon_cases.h`, 19 cases of its own: the hook
+into the `0x051` intercept with its trips passed to the module, one user at a
+time, the bus that the module can own with the inhibit off, the refusals, and
+the page's room for the object (`../../engine-monitor/SPEC.md` M3, M7, M8;
+`../../SPEC.md` 1 goal 2 and 8.1). What the module decides by itself is in
+`../engine_monitor/`. The two HTTP handlers, `main/gi_engmon_web.c`, are not
+compiled on the host. The mutants X01 to X27 are its can-fail. The wire check
+in `shim_harness.c` allows a `0x051` with B0 `0x0B` in this build only.
 
 **The status page's copy** (spec 11). On the device the page waits for the
 worker to make it. In this harness that would let virtual time run in every

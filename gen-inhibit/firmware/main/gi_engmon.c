@@ -186,6 +186,10 @@ void em_run_reset(em_run_t *run)
 /* Spec M4.1 but for the 1 s: what does not hold, or EM_WAIT_HOLD. */
 static em_wait_t start_wait(const em_view_t *v)
 {
+    if (v->busy)
+    {
+        return EM_WAIT_BUSY;
+    }
     if (!v->signals_ok || v->speed_old)
     {
         return EM_WAIT_SIGNALS;
@@ -404,6 +408,7 @@ void em_init(em_t *m)
 em_arm_t em_arm(em_t *m, em_mode_t mode, int64_t now)
 {
     const em_signals_t sig = m->sig;
+    const bool busy = m->busy;
 
     if (mode != EM_DRY_RUN && mode != EM_UNTIL_PASSED)
     {
@@ -421,6 +426,7 @@ em_arm_t em_arm(em_t *m, em_mode_t mode, int64_t now)
     }
     em_init(m);
     m->sig  = sig;
+    m->busy = busy;
     m->mode = mode;
     return EM_ARMED;
 }
@@ -431,6 +437,29 @@ void em_disarm(em_t *m)
     {
         go_off(m, EM_OFF_REQUEST);
     }
+}
+
+void em_bus_lost(em_t *m)
+{
+    if (m->mode != EM_OFF)
+    {
+        go_off(m, EM_OFF_BUS);
+    }
+}
+
+void em_set_busy(em_t *m, bool busy)
+{
+    m->busy = busy;
+    if (busy && m->run.on)
+    {
+        stop(m);
+        m->run.wait = EM_WAIT_BUSY;
+    }
+}
+
+bool em_sending(const em_t *m)
+{
+    return m->run.on && m->mode == EM_UNTIL_PASSED;
 }
 
 void em_intercept_trip(em_t *m, uint8_t reason)
@@ -469,6 +498,7 @@ static void judge(em_t *m, bool at_cmd, int64_t now)
         .road_rpm   = s->road_rpm,
         .speed_old  = !fresh(&s->speed_seen, now, EM_SPEED_FRESH_US),
         .signals_ok = gone == EM_TRIP_NONE && !fault,
+        .busy       = m->busy,
     };
 
     /* Spec M7.4: the engine speed ended the run, and has not come back. */

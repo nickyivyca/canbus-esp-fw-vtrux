@@ -8,7 +8,7 @@ owners are as the project's file map, `../README.md`, gives them.
 |---|---|---|
 | `gen_inhibit_sched/` | unit tests of the transmit scheduler (spec 5.2 item 10's catalogue, its emulation half) | implementor |
 | `gen_inhibit_shim/` | unit tests of the shim against a fake TWAI driver; its `wican_ref.py` gives the stock code's folder in the pinned `../shared-<tag>/` checkout, after `gi_core_pin` checks the pins | implementor |
-| `engine_monitor/` | unit tests of the engine monitor module, `main/gi_engmon.c` (`../engine-monitor/SPEC.md` M2 to M7), with their mutants | implementor |
+| `engine_monitor/` | unit tests of the engine monitor module, `main/gi_engmon.c` and `main/gi_engmon_page.c` (`../engine-monitor/SPEC.md` M2 to M7, M8.2), with their mutants; its hook, bus and requests are tested in `gen_inhibit_shim/` | implementor |
 | `gen_inhibit_host/` | the host suite: the core (`main/gen_inhibit_core.c` and its layers' files) run on a PC, with its scenarios and golden traces | tester |
 | `gen_inhibit_spec_shim/` | the spec 12.4 requirement tests on the mock-HAL shim, built against `gen_inhibit_shim/`'s fakes | tester |
 | `build_checks/` | the build-output checks, run on the image that will be flashed (spec 12.3 item 3, 12.4 row 22) | tester |

@@ -25,8 +25,10 @@
  * (gi_bench_probe.h).
  * /gen_inhibit_force in the force-inhibit build (spec 6.5), at every server
  * start like the two above. /gen_inhibit_hold in every build, prod included,
- * at every server start (spec 3.3, 6.7). Every handler is counted in
- * GI_URI_COUNT (below).
+ * at every server start (spec 3.3, 6.7).
+ * /engine_monitor_arm and /engine_monitor_disarm at every server start, in the
+ * images with the engine monitor module (gi_engmon_web.h). Every handler is
+ * counted in GI_URI_COUNT (below).
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -56,6 +58,9 @@
 #if GI_INSTRUMENT_BENCH
 /* Measurement build only: the WiCAN Pro's bench plan. */
 #include "gi_bench_probe.h"
+#endif
+#if GI_ENGINE_MONITOR
+#include "gi_engmon_web.h"
 #endif
 
 /*
@@ -92,8 +97,14 @@
 #else
 #define GI_BENCH_COUNT 0
 #endif
+#if GI_ENGINE_MONITOR
+#define GI_ENGMON_COUNT EM_URI_COUNT    /* the module's two requests */
+#else
+#define GI_ENGMON_COUNT 0
+#endif
 #define GI_URI_COUNT (GI_OWN_URI_COUNT + GI_TXABORT_URI_COUNT + GI_RESTART_TEST_URI_COUNT \
-                      + GI_ERRTIME_COUNT + GI_FORCE_URI_COUNT + GI_BENCH_COUNT)
+                      + GI_ERRTIME_COUNT + GI_FORCE_URI_COUNT + GI_BENCH_COUNT \
+                      + GI_ENGMON_COUNT)
 
 /* ---- gen_inhibit control --------------------------------------------------
  * GET  /gen_inhibit                       -> state and statistics as JSON
@@ -175,6 +186,15 @@ static esp_err_t gen_inhibit_set_handler(httpd_req_t *req)
                             "bus is down for a firmware update");
         return ESP_OK;
     }
+#if GI_ENGINE_MONITOR
+    if (serr == ESP_ERR_NOT_SUPPORTED)      /* engine monitor spec M8.4 */
+    {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                            "OBSERVE is refused while the engine monitor is "
+                            "armed; POST /engine_monitor_disarm first");
+        return ESP_OK;
+    }
+#endif
     /* Another change held the one slot for the whole second. */
     if (serr == ESP_ERR_NOT_FINISHED)
     {
@@ -343,6 +363,9 @@ static void gi_register_uris(httpd_handle_t server, bool restart)
 #if GI_FORCE_INHIBIT
     httpd_register_uri_handler(server, &gen_inhibit_force_uri);
 #endif
+#if GI_ENGINE_MONITOR
+    em_web_register(server);
+#endif
 #if RESTART_GUARD_TEST
     /* At the first start only. A full table cannot displace an existing
      * handler, and the table has slots for these (gi_wican_register()). */
@@ -370,14 +393,21 @@ static wican_ota_answer_t gi_ota_begin(void)
     return WICAN_OTA_NO_ANSWER;         /* not taken within 1 s */
 }
 
+/* An armed engine monitor owns the bus too (spec 9.3), with the inhibit off. */
+#if GI_ENGINE_MONITOR
+#define GI_ALSO_DISARM ", and /engine_monitor_disarm"
+#else
+#define GI_ALSO_DISARM ""
+#endif
+
 static const wican_bus_owner_t s_gi_bus_owner = {
     .owns_bus        = gen_inhibit_owns_bus,
     .ota_begin       = gi_ota_begin,
     .ota_failed      = gen_inhibit_ota_failed,
     .command_refused = gen_inhibit_note_refused_slcan,
     .flash_write_refused_body = "gen_inhibit is armed; a flash write would stall CAN "
-                                "receive. POST /gen_inhibit_set?mode=0 first",
-    .ota_refused_body         = "gen_inhibit is armed; POST /gen_inhibit_set?mode=0 first",
+                                "receive. POST /gen_inhibit_set?mode=0 first" GI_ALSO_DISARM,
+    .ota_refused_body         = "gen_inhibit is armed; POST /gen_inhibit_set?mode=0 first" GI_ALSO_DISARM,
     .ota_no_answer_body       = "gen_inhibit worker did not answer within 1 s; "
                                 "nothing touched",
 };

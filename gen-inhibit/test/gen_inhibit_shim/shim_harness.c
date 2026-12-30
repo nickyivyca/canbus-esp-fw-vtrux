@@ -370,8 +370,12 @@ static void check_wire(const twai_message_t *m)
      * copy that truncated before byte 5 would leave the counter byte stale,
      * which the inverter rejects, and one that mangled bytes 1-2 would command
      * torque from a module whose job is to remove it.
+     *
+     * The engine monitor module's answers carry the VCM's 0x0B and a torque
+     * of their own (its spec, M3.2), in the build that has it and in no other.
      */
-    if (id == GI_VCM_ID && m->data_length_code >= 3)
+    const bool module_answer = GI_ENGINE_MONITOR && m->data[0] == 0x0B;
+    if (id == GI_VCM_ID && m->data_length_code >= 3 && !module_answer)
     {
         if (m->data[0] != GI_B0_ENGINE_OFF)
         {
