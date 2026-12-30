@@ -41,15 +41,14 @@ Added 2026-12-29, the port to the WiCAN Pro (spec 2, 12.3 item 3; user, Q155, Q1
     15 the console as spec 2 names it for the board, with no secondary console
     16 CONFIG_FREERTOS_HZ 1000
     17 on the WiCAN Pro, the core options of shared/boards B12, and PSRAM off
+    18 none of the engine monitor module's code (spec 1, goal 2; user, Q167). No image has the
+       module yet, so every image is held to it
 
 TWO BOARDS. An image's board is the chip in its header. A build folder's board is the target
 in its project_description.json. board_ref.BOARDS holds what differs. Both boards' builds
 share managed_components/, and each configure takes the other board's component out. So a
 build can be judged in full only while its own board's component is there: until its board is
 built again, the partition row and the two source rows are NO REFERENCE.
-
-NOT COVERED: "none of the engine monitor's code on an image without it" (12.3 item 3). The
-module is not written yet, so there is no name to look for.
 
 BEYOND ROW 22, this file also REFUSES images that are not shipping builds,
 because two configurations of one commit share a filename and an embedded
@@ -1388,6 +1387,92 @@ def check_hold_uri(path):
     row(n, ok, detail)
 
 
+ENGMON_ROW = "none of the engine monitor's code"
+# Spec 1 goal 2 and 12.3 item 3 (2026-12-29, user, Q167): "on an image without the engine
+# monitor module, none of that module's code"; "no code that can make another torque value is
+# compiled in, and a build check shows it". No image has the module yet, so every image is held
+# to it. When a variant with the module exists, this row needs to know it: a WiCAN Pro image of
+# that variant only, never a WiCAN OBD image (spec 2).
+#
+# Two readings, and either one fails the row:
+#   the ELF     a source file symbol gi_engmon*, or a defined em_* symbol: the module's functions
+#               as gi_engmon.h names them. The linker keeps an object's file symbol with any code
+#               of it, so code called by another name, or static, is found too
+#   the build   a compile that read a gi_engmon*.c, by the build's own record (ninja -t deps),
+#               also if the linker then dropped all of it, because nothing called it
+# A header alone is no code and does not fail it.
+# The ELF is the image's own by its hash (shared/tools R1), or the row has no reference.
+ENGMON_FILE = "gi_engmon"
+ENGMON_PREFIX = "em_"
+ENGMON_NOT_ITS = ("em_base_reg_lut",)       # ESP-IDF's ROM linker script, in every image of both chips
+
+
+def engmon_row(nm_text, compiled):
+    """(row, ok, detail) from `nm -a --defined-only` of the ELF and the paths that the build's
+    compiles read, None where that cannot be read. ok None: no reference. Pure, so it is tested
+    without a build (test_engmon_row.py)."""
+    bad = []
+    if nm_text is not None:
+        syms = [ln.split() for ln in nm_text.splitlines()]
+        files = sorted({s[-1] for s in syms if len(s) >= 3 and s[1] == "a" and s[-1].startswith(ENGMON_FILE)})
+        names = sorted({s[-1] for s in syms if len(s) >= 3 and s[-1].startswith(ENGMON_PREFIX)}
+                       - set(ENGMON_NOT_ITS))
+        if files:
+            bad.append("the ELF has code of %s" % ", ".join(files))
+        if names:
+            bad.append("the ELF defines %s%s" % (", ".join(names[:4]),
+                                                 " and %d more" % (len(names) - 4) if len(names) > 4 else ""))
+    if compiled is not None:
+        src = sorted({os.path.basename(p) for p in compiled
+                      if os.path.basename(p).startswith(ENGMON_FILE) and not p.endswith((".h", ".hpp"))})
+        if src:
+            bad.append("the build compiled %s" % ", ".join(src))
+    if bad:
+        return ENGMON_ROW, False, "; ".join(bad)
+    missing = [w for w, x in (("the ELF's symbols", nm_text), ("the build's record of its compiles", compiled))
+               if not x]
+    if missing:
+        return ENGMON_ROW, None, "cannot read %s" % " or ".join(missing)
+    return ENGMON_ROW, True, "no %s* source is compiled or linked, and no %s* symbol is defined" % (
+        ENGMON_FILE, ENGMON_PREFIX)
+
+
+def compiled_paths(build_dir, run=subprocess.run):
+    """Every path that the build's compiles read, by `ninja -t deps` in the build folder and in
+    each CMake build folder below it (valid records only), or None if one cannot be read."""
+    import build_switches as BS
+    ninja = BS.cache_value(build_dir, "CMAKE_MAKE_PROGRAM") or "ninja"
+    out = []
+    for folder in BS.build_folders(build_dir):
+        try:
+            d = run([ninja, "-t", "deps"], cwd=folder, capture_output=True, text=True)
+        except OSError:
+            return None
+        if d.returncode != 0:
+            return None
+        out += BS.parse_deps(d.stdout)
+    return out
+
+
+def check_no_engine_monitor(path, run=subprocess.run):
+    """Spec 1 goal 2 / 12.3 item 3: engmon_row on the image's own ELF and its build folder."""
+    elf = os.path.splitext(path)[0] + ".elf"
+    text = None
+    try:
+        with open(elf, "rb") as fh:
+            own = hashlib.sha256(fh.read()).hexdigest() == image_hash(path)
+    except OSError:
+        own = False
+    tools = _elf_tools(elf)[0] if own else None
+    if tools is not None:
+        r = run((tools[0], "-a", "--defined-only", elf), capture_output=True, text=True)
+        text = r.stdout if r.returncode == 0 else None
+    n, ok, detail = engmon_row(text, compiled_paths(os.path.dirname(os.path.abspath(path)), run))
+    if not own:
+        detail += "; the file beside the image is not its ELF, by the hash in the image"
+    row(n, ok, detail, ref_missing=ok is None)
+
+
 def check_switches_classified(build_dir=None):
     """Spec 12.3 item 3 (added 2026-10-13, user): every build-time switch is
     classified, and an unclassified one fails the build checks.
@@ -2295,6 +2380,7 @@ def main():
         check_no_restart_test(b)
         check_restart_guard_linked(b)
         check_hold_uri(b)
+        check_no_engine_monitor(b)
         check_no_stock_features(b)
         check_prod_record(b, args.records)
     else:
@@ -2313,6 +2399,7 @@ def main():
         row(BUS_STATE_ROW, None, "no image to inspect", ref_missing=True)
         row(RESTART_GUARD_ROW, None, "no image to inspect", ref_missing=True)
         row(HOLD_URI_ROW, None, "no image to inspect", ref_missing=True)
+        row(ENGMON_ROW, None, "no image to inspect", ref_missing=True)
         row("prod-build record present", None,
             "no image to inspect", ref_missing=True)
     check_test_only_refused(b)
