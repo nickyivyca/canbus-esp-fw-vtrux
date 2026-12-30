@@ -2,7 +2,9 @@
 """Mutants of suite_judges.py; test_suite_judges.py must fail on each BY A CHECK.
 A crash is not a kill, and an edit that does not apply is an error.
 
-    GI_BASELINE_DIR=<.../runs/baseline_e3d9437> py -3.14 test_suite_judges_mutants.py
+    GI_BASELINE_DIR=<.../runs/baseline_e3d9437> python3.13 -B test_suite_judges_mutants.py [--only=N,M]
+
+--only=N,M runs the control and those mutants only (a re-run after a fix, 2026-12-29).
 
 Each mutant copies suite_judges.py and the test into a fresh folder in the worktree's
 scratch/, applies one edit, and runs the test there. Gen-inhibit tester, 2026-10-18.
@@ -50,13 +52,14 @@ MUTANTS = [
     ("B22: an arm not run for its reboot FAILs, not VOID (the reviewer's answer to ba92acf0)",
      '            void.append("%s: not run (%s)" % (arm, rb.group(1)))', '            bad.append("%s: not run (%s)" % (arm, rb.group(1)))'),
     # B20 never PASSes with a requested scenario unjudged (run cb08; reviewer, 2026-11-19)
-    ("B20: an unjudged case passes, as in run cb08", "    if unjudged:\n        return [result(\"B20\", \"VOID\"",
-     "    if False:\n        return [result(\"B20\", \"VOID\""),
+    # (the judge is interlock_cases(), shared with FC and FCforce, since 834c1abe: result(cid, ...))
+    ("B20: an unjudged case passes, as in run cb08", "    if unjudged:\n        return [result(cid, \"VOID\"",
+     "    if False:\n        return [result(cid, \"VOID\""),
     ("B20: only the cases with a verdict line count",
      '    requested = re.findall(r"^(\\S+) +\\d+ frames +[\\d.]+ s +sha ", t, re.M)',
      '    requested = re.findall(r"^(\\S+) +(?:NOT )?AS SPECIFIED +\\(interlock_", t, re.M)'),
-    ("B20: a NOT AS SPECIFIED beside a VOID reads VOID", "    if notspec:\n        return [result(\"B20\", \"FAIL\"",
-     "    if notspec and not unjudged:\n        return [result(\"B20\", \"FAIL\""),
+    ("B20: a NOT AS SPECIFIED beside a VOID reads VOID", "    if notspec:\n        return [result(cid, \"FAIL\"",
+     "    if notspec and not unjudged:\n        return [result(cid, \"FAIL\""),
     ("B20: a verdict for a case not asked for is ignored", "    if not requested or extra:", "    if not requested:"),
     # B3 and B11 read VOID on void arms or a window the witness left short, and never raise (2026-11-19)
     ("B3: a void arm counted twice, by label and by run, as before",
@@ -386,11 +389,18 @@ def main():
     if not os.environ.get("GI_BASELINE_DIR"):
         print("ERROR GI_BASELINE_DIR is not set; the test cannot run, so no mutant can be killed")
         return 1
+    only = [a[len("--only="):] for a in sys.argv[1:] if a.startswith("--only=")]
+    only = {int(x) for x in only[0].split(",")} if only else set(range(1, len(MUTANTS) + 1))
+    if not only or not only <= set(range(1, len(MUTANTS) + 1)):
+        print("ERROR --only names a mutant that is not there: 1 to %d" % len(MUTANTS))
+        return 1
     base = gi_paths.scratch("mutants-suite_judges")
     killed = errors = 0
     # the unmutated copy runs first as the control (2026-10-29): where the copied test cannot
     # pass, every mutant would read killed; and a crash is not a kill
     for n, (name, old, new) in enumerate([("the control: the unmutated copy", None, None)] + MUTANTS):
+        if n and n not in only:
+            continue
         d = os.path.join(base, "m%d" % n)
         gi_paths.remove_tree(d)
         os.makedirs(d)
@@ -421,8 +431,8 @@ def main():
             ", CRASHED" if crashed else "", ("; " + fails[0][:90]) if fails else ""))
         sys.stdout.flush()
     gi_paths.remove_tree(base)
-    print("\n%d of %d killed by a check, %d errors; the control passes" % (killed, len(MUTANTS), errors))
-    return 0 if killed == len(MUTANTS) and not errors else 1
+    print("\n%d of %d killed by a check, %d errors; the control passes" % (killed, len(only), errors))
+    return 0 if killed == len(only) and not errors else 1
 
 
 if __name__ == "__main__":
