@@ -85,8 +85,8 @@ truck. `shared/models/engine/engine.md` says how well it matches the truck.
   braking, and M6.2 allows 40.
 - **The inverter:** measured (`shared/models/gene/gene.md`).
 - **The ECM's sequence and the holding torques:** the drive of 2026-06-17, and the *model*.
-- **Status:** basis pending: the simulation of M9.1 must show that the controller holds the
-  band with these figures.
+- **The controller holds the band with these figures** in the simulation of M9.1 (M9 below).
+- **Status:** validated. The basis is the simulation, not the truck.
 
 ## M6. The torque limits
 - **The cap:** user, Q176, 2026-12-29: "err on the side of simplicity here". So it is one
@@ -111,11 +111,20 @@ truck. `shared/models/engine/engine.md` says how well it matches the truck.
   with each run (user, Q187).
 - **3000 rpm:** user, Q138. *Model,* with the module stuck at 50 Nm: the peak is 3060 rpm, and
   the VCM's own command brings the speed under 2100 rpm after 0.6 s (`cap_latch.txt`).
-- **Status:** basis pending for the numbers in brackets.
+- **5 s, and 15 Nm for 0.3 s:** user, Q189, 2026-12-30, on the simulation (M9 below). A run
+  needed 1.51 s at most to reach the band. The torque differed from the command by at most
+  6.2 Nm over 0.3 s, and by 31 Nm in one frame.
+- **Status:** validated. The basis is the simulation, not the truck.
 
 ## M8. Control and diagnostics
 - **Separate from the inhibit's:** user, Q140.
-- **Status:** basis pending: the diag frame's ID.
+- **The requests, the status and items 4 to 6:** user, Q188, 2026-12-30, on the implementor's
+  proposal.
+- **`monitors_done` is a count:** the two bits have never differed in the logs, so which one
+  is the catalyst is not known (M2).
+- **No upload while armed:** the module transmits torque, so the inhibit's reason holds for it
+  too (`gen-inhibit/VALIDATION.md` 9.3).
+- **Status:** validated, except the diag frame's ID: basis pending.
 
 ## M9. Tests
 - **The simulation first, with the old script as its control:** user, Q141, 2026-12-28.
@@ -123,7 +132,23 @@ truck. `shared/models/engine/engine.md` says how well it matches the truck.
 - **The truck's steps and the routine:** user, Q182 and Q183.
 - **No scan tool:** the VCM asks the ECM for its status and its spark timing only while no
   scan tool does (M2).
-- **Status:** basis pending for the numbers in brackets.
+- **M9.1's numbers:** user, Q189, 2026-12-30, on the tester's simulation of the module's real
+  code (`gen-inhibit/tools/engine_sim/`, `d57f17ea`, 2026-12-29):
+
+  | Case | Result | Required |
+  |---|---|---|
+  | stuck at the cap, highest speed | 2114 rpm; 2301 rpm with the zero point at 2300 rpm | under 2500 rpm |
+  | the cap taken away, peak | 3080 rpm | recorded |
+  | in the band after the first 5 s | 100 % (the old script 65.7 %) | 99 % |
+  | swing over 10 min | 1.1 rpm (the old script 993 rpm) | no limit cycle |
+
+- **2500 rpm, not 2300:** the cap's other zero point already gives 2301 rpm. 2500 is still
+  500 rpm under the overspeed trip.
+- **Any of the module's own trips:** without the cap, another trip can come before the
+  overspeed trip. What matters is that the run ends.
+- **Status:** validated.
 
 ## M10. Open
-- **The ending:** user, Q142, 2026-12-28: to be decided, leaning towards sudden.
+- **The ending is sudden:** user, Q189, 2026-12-30 (Q142 had left it open, leaning towards
+  sudden). In the simulation the lowest speed after a run was 658 to 678 rpm, with a sudden
+  end and with a ramp.

@@ -230,7 +230,10 @@ the change is applied between frames, before the setter replies, and no
 frame received before it is left queued for the new mode. It is checked
 between the request leaving the client and the reply reaching it, with the
 witness and the device's receive queue showing no backlog; the exact frame
-it lands on is not judged. On a quiet bus it can take up to
+it lands on is not judged. A change to OFF is applied before the setter
+replies, but the worker releases the bus just after the reply, in the same
+pass (about 1 ms later). The device counts the bus as owned until the driver
+is down (*added 2026-12-30, user, Q191*). On a quiet bus it can take up to
 the receive timeout (200 ms), because a wake cannot interrupt a blocked
 receive. The worker's states and every transition between them are the
 table in section 8.1; the only other caller allowed to take the bus is the
@@ -713,9 +716,12 @@ holds is a section 12 test on a full-replay bus.
    A model that knows only the documented no-op would pass cases the
    hardware fails.
 
-   Until the WiCAN Pro's own measurement is done, the model's figures are the
-   C3's. If the S3's outcomes differ, the emulator models each chip apart
-   (*added 2026-12-29, user, Q166*).
+   The emulator models each chip apart (*2026-12-29, user, Q166*), because
+   the WiCAN Pro's S3 differs in one outcome (*measured 2026-12-29; added
+   2026-12-30, user, Q193*). If the abort lands in our frame's arbitration
+   field, and the frame then loses, the S3 removes the frame and reports a
+   success. The C3 mostly has "no effect" there. The S3's other outcomes are
+   the C3's.
 10. **One case catalogue, two runners.** Each scheduler case is defined once
     -- stimulus and pass criteria -- and run first in emulation (the mock-HAL
     build and the E4 load model), then on the bench against hardware, with
@@ -1329,8 +1335,8 @@ trip it, even when the device is not live).
   250-270 us apart, and a node at the wrong bit timing then does not trip.
   A continuous error storm still counts about one event per W, so it
   trips at once. "Error frame" in this section means one error event.
-  W was measured on the WiCAN OBD's chip. It is measured again on the WiCAN
-  Pro before that board's results count (*added 2026-12-29, user, Q166*).
+  W is measured on each board's chip. 200 us holds on the WiCAN OBD and on
+  the WiCAN Pro (*the Pro: 2026-12-30, user, Q193*).
 - **No count before the controller has received a frame** (*added
   2026-12-10, user, Q58 and Q61*). After each driver start, error interrupts
   before the first frame received without error are not recorded for
@@ -1562,7 +1568,7 @@ switching itself off.
 | 3 | IDLE | mode request OFF | -- | reply OK | IDLE |
 | 4 | IDLE | the OTA handler posts an update request | -- | confirm the worker is outside the driver; the handler then tears down | UPDATING |
 | 5 | ARMED(m) | mode request, another non-OFF mode | withdraw pending answers (stand-downs, 5.2 item 5); reinstall the driver only if the new mode needs other driver settings (OBSERVE listen-only, the filter), first waiting up to 1 ms for a frame already on the wire to complete (*added 2026-12-08, user, F5*) | re-arm the scheduler, set the core's mode; reply OK. If the reinstall fails, reply with the reason and go to IDLE, because the old driver is already gone | ARMED(m2) |
-| 6 | ARMED(m) | mode request OFF | withdraw pending answers; wait up to 1 ms for a frame already on the wire to complete, then release the bus whether or not it did (*added 2026-12-08, user, F5*) | reply OK | IDLE |
+| 6 | ARMED(m) | mode request OFF | withdraw pending answers | reply OK; then, in the same pass, wait up to 1 ms for a frame already on the wire to complete, and release the bus whether or not it did (*added 2026-12-08, user, F5; the reply comes first: 2026-12-30, user, Q191*) | IDLE |
 | 7 | ARMED(m) | the core switches itself off (receive errors, section 7) | withdraw pending answers; release the bus | report why | IDLE |
 | 8 | ARMED(m) | the OTA handler posts an update request | -- | refused; the handler replies 403 (9.3) with nothing touched | ARMED(m) |
 | 9 | ARMED(m) | **backstop**: another caller tears the bus down | withdraw pending answers; mode OFF | report the forced quiesce (JSON reason and log line), count a violation; confirm the worker is outside the driver before the caller goes on | IDLE |
@@ -1573,6 +1579,13 @@ switching itself off.
 
 **Not state changes.** Trips and latches (sections 6 and 7) end a live inhibit
 inside ARMED; the worker stays ARMED until a mode request or row 7.
+
+**The engine monitor module** (*added 2026-12-30, user, Q188*). In an image
+with the module, the module can own the bus too, with the inhibit's mode OFF
+(engine-monitor M8). The worker installs the driver for it in normal mode, as
+in row 1. It releases the bus, as in row 6, only when the module and the
+inhibit are both off. While the module is armed, an update request is refused
+as in row 8, and a mode request for OBSERVE is refused with its reason.
 
 **The sleep state machine is removed.** Nothing is wanted from it here --
 the switched supply is its power management (section 2.1). `can_disable()`,
@@ -1686,7 +1699,9 @@ refusal is judged at the client: the whole 403 with its reason must reach
 it. How the connection ends afterwards (FIN or RST) is recorded, not
 judged. (OTA is one of
 several flash writers; section 5.1 item 3 extends the same refusal to every
-path that writes flash while the bus is owned.)
+path that writes flash while the bus is owned.) An armed engine monitor
+module owns the bus too, so the same refusals apply (8.1) (*added 2026-12-30,
+user, Q188*).
 Reflashing under an armed transmitter is never wanted, and `can_disable()` at
 the top of the handler would otherwise tear the TWAI driver down under the
 worker (section 8). It also excludes the one case where an IRAM-resident ISR
@@ -1837,6 +1852,11 @@ transmitting**. `/gen_inhibit` reports `bus_on`, `bus_ours`,
 `rx_errors`, `tx_ok`, `tx_fail`, `ctr_bad`, `disabled`, `disable_reason`,
 `soc_x100` and `hold` (6.7), so bus state is visible rather than inferred, and the counters
 confirm the device is actually seeing traffic.
+
+**The engine monitor module's requests and status** are in its own spec
+(engine-monitor M8). In an image with the module, `/gen_inhibit` carries the
+object `engine_monitor`, as part of the page's one snapshot (below). Other
+images do not carry it (*added 2026-12-30, user, Q188*).
 
 Two histograms are reported: `rx_gap` (`0x051` inter-arrival as the ESP32 sees
 it) and `response` (RX to probe TX), with bucket edges
@@ -2006,7 +2026,9 @@ counters at a higher priority. Every counter on the page must come from a
 single consistent copy. The CAN worker makes the copy itself, between two
 frames, when the page asks for it (`shared/state_copy`). The page is built
 from that copy, never from the live counters. The worker never waits for the
-page. A copy must take at most 50 us when nothing interrupts it. The page
+page. When nothing interrupts it, a copy must take at most 50 us on the WiCAN
+OBD and at most 200 us on the WiCAN Pro (*the Pro's limit: 2026-12-30, user,
+Q194; it was 50 us on both*). The page
 shows the time of the last one and the longest one. "One snapshot" covers
 every value the page shows, not only the scheduler's.
 
@@ -2461,7 +2483,7 @@ board's own chip.
 | RX queue depth >= 64 whenever the driver is installed (E1 reads the depth the driver was installed with; E3 or a source check pins it) | host mock-HAL | 5.1 item 1 |
 | **abort behaviour of the C3 TWAI**, measured before the scheduler is built on it: abort removes a frame awaiting arbitration; abort during transmission is a no-op and the frame completes; what the driver reports afterwards (alerts, `msgs_to_tx`, internal count); time to free the buffer. The emulator's abort model is checked against these numbers | bench | 5.2 item 9 |
 | **transmit scheduler case catalogue** (5.2 item 10), every case run in emulation (mock-HAL + E4) and then on the bench against hardware with identical pass criteria | host mock-HAL + E4, then bench | 5.2 |
-| **abort-and-recheck loop** (5.2 item 4): frees the buffer within 1 ms under contention, including when the first abort has no effect; the emulator's abort model reproduces item 9's three TS = 1 outcomes. | bench + host mock-HAL | 5.2 items 4, 9 |
+| **abort-and-recheck loop** (5.2 item 4): frees the buffer within 1 ms under contention, including when the first abort has no effect; the emulator's abort model reproduces item 9's TS = 1 outcomes for each board's chip (*each chip: 2026-12-30, user, Q193*). | bench + host mock-HAL | 5.2 items 4, 9 |
 | **skipped inhibit frames** (5.2 item 5, section 7 trip 7): a frame not on the wire by the VCM's next `0x051` is withdrawn and never sent late; skips are counted on the status page and in a diag page; 3 within 1 s trip 7 and 2 do not (strictly less than 1 s); a frame that went out late, or may have (still in the buffer at the deadline), counts as a skip; TX_FAILED or a driver refusal trips at once; when the device sees a completion with frames in the queue, it decides after it removes them, and the frame is a skip if the VCM's next `0x051` is one of them *(changed 2026-11-23, user)*; the bench witness confirms no frame went out late undetected. Bench method (user, 2026-10-04): the stimulus sends VCM N and N+1 back to back, then ~2 ms of filler below `0x051`, so our answer to N loses arbitration and is withdrawn. With no filler it goes out late and must count as a late skip. Three events within 1 s must trip 7 (reason 15); two, or a third at ~1.1 s, must not. The witness classifies each event by wire order, and the device's counts are judged against it on totals: device late >= witness late, and device withdrawn <= witness never on the wire. A frame still in the controller at the deadline is booked late (trip 7), so the device may book as late a frame the witness saw never reach the wire. *(Changed 2026-10-12, user.)* These strict checks verify the implementation tightly; they are not a claim that the truck needs that exact threshold | host (golden) + E1, then bench | 5.2 item 5, 7 trip 7, 10, 11 |
 | **no stale answers on going live** (added 2026-10-10, user): the first inhibit frame after going live answers the VCM's newest `0x051`, never one it has already passed. Run under full-bus replay on every entry into INHIBIT: from OFF, OBSERVE, RESPOND and PASSIVE, and from an auto-arm boot. The witness shows no device `0x051` with a counter the VCM had already passed | host (a case with frames waiting at go-live) + bench | 3 (mode change), 7 condition 9 |
 | **the private TWAI abort is confined**: `twai_ll_set_cmd_abort_tx` appears at exactly one site in the shipping source, `twai_port`'s abort-if-awaiting (twai_port T8), where the status read and the abort run in one critical section, and gen-inhibit reaches it only through the scheduler's device HAL. On the WiCAN Pro, `twai_port`'s ESP32-S3 file has two more sites, both of the kept-driver switch (twai_port T17). They are allowed only while no gen-inhibit source sets `kept_driver_switch`; the check names each site by its function and looks for that setting (added 2026-12-29, user, Q179). `twai_transmit` appears only in `twai_port`'s send (user, 2026-09-27; port step 1b, 2026-10-31) | E3 (source rows) | 5.2 items 1, 4, 9 |
@@ -2498,15 +2520,11 @@ tracker B6; cut 2026-12-11, user, Q71*). Trip 6 counts the controller's
 bus-error interrupts, grouped into events (7), and these do not always
 match error frames on the bus:
 
-- **An error frame can go uncounted:** 1 of 1,212 on the bench's
-  measurement build. That delays trip 6 by one error frame.
+- **An error frame can go uncounted:** 1 of 1,212 on the WiCAN OBD, and 1 of
+  1,598 on the WiCAN Pro (*the Pro: 2026-12-30, user, Q193*), on the bench's
+  measurement builds. That delays trip 6 by one error frame.
 - Why the controller sometimes raises several interrupts for one error
   frame is not shown (tracker B6 hypothesis).
-
-**The worker's own copy for the status page** (11) and **the exclusion of the
-error interrupt on two cores** (7, trip 6). The code takes the page's copy in
-a critical section, which works on one core only, and it refuses to build for
-two (*added 2026-12-29*).
 
 **Mode 3 is bench-only until the hardware test suite has been run against the
 build that will fly.** Transmitting a real `0x051` onto a live powertrain bus

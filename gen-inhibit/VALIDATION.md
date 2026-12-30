@@ -129,8 +129,9 @@ missing.
 - **Basis:** left as is (user, 2026-10-10): on the bench INHIBIT dropped no
   frames under a WiFi flood, on entry into live traffic, or over 300 s.
 - **The WiCAN Pro's two cores:** user, 2026-12-29, Q156, Q161 and Q165. The
-  reasons are in `shared/boards/VALIDATION.md` B12. How much the worker's delay
-  falls is not measured yet (12.4, "the network does not delay the worker").
+  reasons are in `shared/boards/VALIDATION.md` B12. Measured on the bench Pro,
+  2026-12-29, with web traffic all the time: the longest `decide` time was
+  283 us with two cores and 1771 us with one.
 - **Status:** validated.
 
 ### The mode table and RESPOND
@@ -492,6 +493,12 @@ has no VCM and no inverter:
   allowed while armed and not live, and gate condition 10 holds the device
   back from going live until they are done. A normal boot has neither
   write, so it goes live as before.
+- **Item 3 on the WiCAN Pro** (measured on the bench, 2026-12-29): one sector
+  erase takes 10.6 to 12.2 ms, and the worker's longest gap was 12.6 ms. The
+  second core does not help, because a flash write stops both. So the rule
+  stands for the Pro too. The spec gives no figure for the device's behaviour
+  during an erase while armed, because the rule does not allow one (user,
+  2026-12-30, Q193).
 - **Item 4, diag placement.** Changed 2026-09-26 (user). This item
   previously added "and if no inhibit completion has been observed for 1 s
   the normal cadence resumes". **That 1 s fallback is withdrawn**, and the
@@ -611,6 +618,16 @@ hardware after emulated)"*.
 
   The abort has been issued by `twai_port`'s abort-if-awaiting since port
   step 1b.
+- **Item 9 on the WiCAN Pro** (user, 2026-12-30, Q193). Measured on the
+  bench Pro, 2026-12-29 (reverse-it
+  `projects/vtrux/notes/artifacts/gen-inhibit/runs/pro_bringup_20261229/`):
+  - the same as the C3: awaiting arbitration, removed; transmitting on an
+    idle bus, no effect, and the frame completes; empty buffer, no alert;
+    the item 4 loop freed 78 of 78, none on the wire, in 7/8/39 us
+    (min/median/max);
+  - different: an abort in our frame's arbitration field, where the frame
+    then loses, removed it in 16 of 16 and reported a success. On the C3 it
+    had no effect in 7 of 8.
 - **Item 10:** both halves replay recorded truck traffic (user,
   2026-10-02). *Why the existing harnesses did not do it:* the replay
   harness compiled only the core, so replayed traffic never reached the
@@ -1261,6 +1278,16 @@ stop mid-drive for no observed reason.
     witness gives the error, not the interrupt spread. If one wire error's
     10-12 interrupts span more than 200 us, it counts as 2 or more events.
     The bench's largest measured spread is the jammer's 32 us.
+- **W on the WiCAN Pro** (user, 2026-12-30, Q193). Measured on the bench Pro,
+  2026-12-29 (reverse-it
+  `projects/vtrux/notes/artifacts/gen-inhibit/runs/pro_bringup_20261229/`):
+  - jammer, 1598 error frames: 1597 events, so 1 was not counted. The
+    longest spread was 36 us;
+  - a node 1.05 % off the bit timing: its closest separate error frames are
+    238 us apart. W 200 us keeps its 74 frames apart, and W 300 us joins
+    some of them (56 events);
+  - against a slow sender, the closest separate error frames are 186 us apart
+    (the C3: 185 us).
 - **An interrupt that carries the first frame and an error:** user,
   2026-12-11 (Q66). Its error is counted. The code already did this, and
   the host case `ev_both` (`trip6ev_test.c`) shows it: err_n 10 and trip 6
@@ -1495,6 +1522,14 @@ was read as a logger on the truck dropping frames).
   other nodes then send an error frame. The wait is in gen-inhibit's worker:
   the interposer reviewer answered on 2026-12-08 that the interposer does
   not need it in shared code.
+- **Row 6, the reply comes before the release** (user, 2026-12-30, Q191):
+  the text had the release first. In the code, the reply goes out about 1 ms
+  before the worker releases the bus. The user kept the code and changed the
+  text. It does no harm: the bus counts as owned until the driver is down, and
+  an update request waits for a later update point.
+- **The engine monitor module** (user, 2026-12-30, Q188): it can run with the
+  inhibit off (Q140), so it needs the bus by itself. OBSERVE is listen-only,
+  and the module transmits.
 - **Status:** validated.
 
 ## 9. Firmware integrity
@@ -1733,6 +1768,10 @@ was read as a logger on the truck dropping frames).
     include an interrupt or a task between the copy and the clock reading, so
     the limit is for a copy that nothing interrupts. The shortest gap between
     two `0x051` is 3.97 ms.
+  - *200 us on the WiCAN Pro* (user, 2026-12-30, Q194): on the bench Pro,
+    2026-12-29, the median copy was 35 us and the longest 110 us. In the
+    first run, 186 of 2603 were over 50 us. It is not known whether something
+    interrupted those. 200 us is about 5 % of the shortest gap.
   - *1 s:* the worker's longest receive wait is 200 ms.
 - **Uptime and reset reason without the worker** (user, 2026-12-29, Q177):
   both come from the chip (`esp_timer_get_time()`, and `esp_reset_reason()`

@@ -2,8 +2,9 @@
 
 **Owner:** gen-inhibit reviewer. **Status:** approved by the user on 2026-12-29 (Q186), in
 the gen-inhibit reviewer's session. Added the same day (user, Q187): M2.7, M2.8, M3.6, M3.7,
-the 0.1 s in M4, M5.6, M7.3, M7.4 and the switches in M9.1. M2 to M7 are in code, and no
-image has it yet. The simulation (M9.1) comes first.
+the 0.1 s in M4, M5.6, M7.3, M7.4 and the switches in M9.1. Approved on 2026-12-30: M8's
+requests, status and rules (user, Q188), and the numbers in M7 and M9.1 and the sudden end
+(user, Q189). M2 to M7 are in code, and no image has it yet.
 
 - **Why** each requirement is written as it is: `VALIDATION.md`, beside this file.
 - **The project's spec,** `gen-inhibit/SPEC.md`, covers the shared `0x051` intercept, the
@@ -123,26 +124,63 @@ The page keeps the first trip's reason.
 | Trip | When |
 |---|---|
 | Overspeed | the engine speed is 3000 rpm or more, on 2 frames in a row |
-| Out of the band | after a run's first [5 s], the speed is outside the band for 3 s in total within any 20 s |
-| Generator does not follow | `0x471` differs from the command by over [15] Nm for [0.3 s] |
+| Out of the band | after a run's first 5 s, the speed is outside the band for 3 s in total within any 20 s |
+| Generator does not follow | `0x471` differs from the command by over 15 Nm for 0.3 s |
 | VCM fault or lost signal | `0x617` B7 reads `0xCA`, or a signal of M4.1 is not fresh (M3.7) during a run |
 | The intercept's trips | link loss, error frames, failed transmits, a short VCM frame |
 
 1. The overspeed trip reads the raw speed in its own check, before the controller runs.
 2. After a trip the VCM's own command brakes the engine. The module adds nothing to it.
-3. The first [5 s] and the 20 s window start new with each run.
+3. The first 5 s and the 20 s window start new with each run.
 4. A lost engine speed ends the run first (M4.2). If it then stays lost until it is 0.5 s
    old, it is a trip. With no run on, a lost signal only keeps a run from starting.
 
 ## M8. Control and diagnostics
 
-1. Arm and disarm are POST requests of their own, separate from the inhibit's. A refusal
-   names its reason.
-2. The status page shows the mode, whether a run is on, what a start waits for, the reason
-   of the last end and of a trip, the engine speed, the torque sent, the cap, the running time
-   used, and both monitor bits.
+1. **The requests** are the module's own, separate from the inhibit's (*names, answers and
+   items 2 and 4 to 6: 2026-12-30, user, Q188*):
+
+   | Request | What it does |
+   |---|---|
+   | `POST /engine_monitor_arm?mode=dry_run` | arms Dry run |
+   | `POST /engine_monitor_arm?mode=until_passed` | arms Until passed |
+   | `POST /engine_monitor_disarm` | ends in Off |
+
+   | Answer | When |
+   |---|---|
+   | 200 | done. The body is the status page |
+   | 400 | no mode, or an unknown one |
+   | 403 | a firmware update holds the bus |
+   | 405 | not a POST |
+   | 409 | refused. The body names the reason |
+   | 500 | the worker did not take the request within 1 s. It is withdrawn and never applied later |
+
+2. **The status** is the object `engine_monitor` in `GET /gen_inhibit`:
+
+   | Field | What |
+   |---|---|
+   | `mode` | `off`, `dry_run` or `until_passed` |
+   | `off_reason` | why the mode is Off: `boot`, `request`, `key_off`, `passed` or `time_limit` |
+   | `run` | whether a run is on |
+   | `wait` | what a start waits for: `signals`, `vcm_idle`, `engine_speed`, `road_speed`, `hold` (the 1 s of M4.1) or `intercept_busy` (item 6) |
+   | `last_end` | why the last run ended: `speed_old`, `vcm` or `road_speed` (M4.2) |
+   | `trip` | the first trip (M7): `overspeed`, `out_of_band`, `not_following`, `vcm_fault`, `lost_051`, `lost_054`, `lost_471`, `lost_5a2`, `lost_617` or `intercept` |
+   | `trip_intercept` | which of the intercept's trips it was |
+   | `engine_rpm`, `torque_nm`, `cap_nm` | the engine speed, the torque sent (in a dry run, the torque that it would send), and the cap |
+   | `cap_zero_rpm` | the cap's zero point in this image (M6.3) |
+   | `running_ms` | the running time used (M2.8) |
+   | `monitors_done` | how many of the two monitors are complete: 0, 1 or 2, or `null` if `0x63C` was not received. It is a count, because it is not known which bit is which monitor |
+   | `monitors_live` | whether that status is live (M2.4) |
+
 3. The same goes on the bus in a diag frame of its own, ID [to be chosen, not `0x7F4`],
    generated from the published DBC.
+4. **The module can be armed with the inhibit off.** An arm brings the bus up in normal mode.
+   The bus is released when the module and the inhibit are both off. The module cannot be
+   armed in OBSERVE, and OBSERVE is refused while the module is armed.
+5. **A firmware upload is refused (403) while the module is armed,** as it is for the inhibit
+   (gen-inhibit SPEC 9.3). So is every other flash write (gen-inhibit SPEC 5.1 item 3).
+6. **If the inhibit already answers the VCM,** the module waits: no run starts, and it does
+   not trip. `wait` then reads `intercept_busy`.
 
 ## M9. Tests
 
@@ -150,9 +188,12 @@ The page keeps the first trip's reason.
    inverter models, in both cylinder modes, both extra-fuel states and the model's range for
    the ECM's torque. The fueling is driven in four ways: measured, sudden steps, random, and
    the worst case. Required:
-   - with the controller stuck at the cap, the speed stays below [2300] rpm;
-   - with the cap taken away, the overspeed trip ends the run, and the peak is recorded;
-   - the speed stays in the band for [95 %] of the time, with no limit cycle over [10 min];
+   - with the controller stuck at the cap, the speed stays below 2500 rpm, with either zero
+     point of the cap (M6.3);
+   - with the cap taken away, any of the module's own trips ends the run, and the peak is
+     recorded;
+   - after a run's first 5 s, the speed is in the band for at least 99 % of the time, with no
+     limit cycle over 10 min;
    - every end and every trip happens, each from its own cause.
 
    The first two cases use two test switches: the controller stuck at the cap, and no cap,
@@ -175,7 +216,7 @@ The page keeps the first trip's reason.
 1. **Does the ECM start a fuel cut-off in a steady hold at 1800 to 2100 rpm?** Not known. All
    that we have seen started while the speed rose. The first runs hold 1800, 1900, 2000 and
    2100 rpm for 25 s each, and M6.3 has the fallback.
-2. Whether a run ends suddenly, as written here, or with a ramp. The simulation shows both.
-3. The numbers in [brackets].
+2. *Closed 2026-12-30 (user, Q189):* a run ends suddenly, with no ramp (M4.2).
+3. The diag frame's ID (M8.3).
 4. Above about 3000 rpm the engine model rests on one event, the runaway of 2026-06-17. The
    cap's results do not.
