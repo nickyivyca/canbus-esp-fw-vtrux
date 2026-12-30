@@ -101,6 +101,8 @@ def main():
           pro["release"] == "watchdog_reset" and "watchdog" in pro["release_line"], pro)
     check("the port is the chip's own on the OBD, a bridge's on the Pro",
           v3["port_is_chips"] is True and pro["port_is_chips"] is False, (v3, pro))
+    check("a baud rate for long reads on the Pro's bridge only", v3["read_baud"] is None and pro["read_baud"] == 921600,
+          (v3, pro))
     v3["slots"]["ota_1"] = 0
     check("a caller's change does not reach the table", GB.named("wican_v3")["slots"]["ota_1"] != 0)
 
@@ -197,6 +199,7 @@ MUTANTS = [
      '"supply_ratio": (11, 1),\n                  "release": "watchdog_reset"',
      '"supply_ratio": (11, 1),\n                  "release": "hard_reset"'),
     ("the Pro's port drops with the chip", '"port_is_chips": False', '"port_is_chips": True'),
+    ("the Pro's long reads are at esptool's default rate", '"read_baud": 921600', '"read_baud": None'),
     ("unset is the OBD", "    name = environ.get(ENV)\n", '    name = environ.get(ENV) or "wican_v3"\n'),
     ("an unknown name is the OBD", "        raise Refused(\"%s: no WiCAN board %r: one of %s (shared/boards' names)\"\n"
      '                      % (where, name, ", ".join(sorted(BOARDS))))\n', '        name = "wican_v3"\n'),

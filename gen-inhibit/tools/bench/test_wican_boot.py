@@ -363,6 +363,22 @@ def cases(b):
           sorted(os.listdir(d)))
     check("data: no partition's bytes in the record or the output",
           SECRET.hex() not in json.dumps(rec) and SECRET.decode() not in json.dumps(rec) + out)
+    check("data, OBD: no baud rate given", "--baud" not in " ".join(cli), cli)
+    # the Pro's reads go through a USB bridge (2026-12-29: 6 MB ran into the limit at 115200)
+    rc, out, rec, cli, st, fl = b.run(op="data", tail=tail, no_built_arg=True, pro=True)
+    got = [(p["label"], p["offset"], p["size"], p["sha256"]) for p in ((rec or {}).get("data") or {}).get("partitions", [])]
+    reads = [ln for ln in cli if "read_flash" in ln]
+    check("data, Pro: exit 0, the same partitions and sha256, every read at 921600, released", rc == 0 and got == want
+          and len(reads) == 1 + len(want) and all("--baud 921600 --before default_reset" in ln for ln in reads)
+          and st == "app", (rc, got, cli))
+    p = subprocess.run([sys.executable, "-B", "-c", "import sys, json; sys.path[:0] = sys.argv[1:3]; import wican_boot as W; "
+                        "import gi_board as G; print(json.dumps([W.read_rate(G.named(b), n) for b in "
+                        "('wican_v3', 'wican_pro') for n in (0x4000, 0x600000)]))", TOOL_DIR, HERE],
+                       capture_output=True, text=True, timeout=60)
+    lim = json.loads(p.stdout) if p.returncode == 0 else [[None, 0]] * 4
+    check("read limits: the OBD's as before; the Pro's 6 MB gets at least twice its own time at that rate (68 s), "
+          "and never less than 180 s", [x[0] for x in lim] == [[], [], ["--baud", "921600"], ["--baud", "921600"]]
+          and [x[1] for x in lim[:3]] == [180, 180, 180] and 180 < lim[3][1] <= 300, (lim, p.stderr[-300:]))
     rc, out, rec, cli, st, fl = b.run(op="data", tail=tail, no_built_arg=True,
                                       extra={"FAKE_ESPTOOL_FAIL": "read_flash"})
     d = os.path.join(b.work, "r%d" % b.n)
@@ -434,8 +450,10 @@ MUTANTS = [
     ("data: the table read at 0x9000", "PTABLE_OFFSET = 0x8000", "PTABLE_OFFSET = 0x9000"),
     ("data: the table ends at the first data entry", "        if magic != PART_MAGIC:\n            break",
      "        if magic != PART_MAGIC or typ == 1 and out:\n            break"),
-    ("data: no release", "        return run_data(rec, argv, port, out_bin, environ, release)\n",
-     "        return run_data(rec, argv, port, out_bin, environ, done)\n"),
+    ("data: no release", "        return run_data(rec, argv, port, out_bin, environ, release, board)\n",
+     "        return run_data(rec, argv, port, out_bin, environ, done, board)\n"),
+    ("data: the Pro's reads at esptool's default rate", "    if not baud:\n", "    if True:\n"),
+    ("data: one limit for every size", "max(CALL_TIMEOUT_S, 3 * n * 10 // baud)", "CALL_TIMEOUT_S"),
 ]
 
 
