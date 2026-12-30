@@ -475,6 +475,14 @@ esp_err_t twai_port_install(void)
         }
     }
 
+    /*
+     * MEASUREMENT ONLY, NEVER MERGED: the can-fail of gen-inhibit spec 12.4's
+     * row "No error frame at an arm". The controller's wait for 11 recessive
+     * bits, 22 us at 500 kbit/s, ends here on the cut-off line, so the release
+     * below connects a controller that takes the bus for idle.
+     */
+    esp_rom_delay_us(50);
+
     /* Normal operation. "Not supported" is a board with no standby line. */
     (void)board_can_standby(s_cfg.board_port, false);
     return ESP_OK;
