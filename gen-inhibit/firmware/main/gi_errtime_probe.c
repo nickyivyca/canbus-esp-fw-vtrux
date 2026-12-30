@@ -79,9 +79,8 @@ static uint32_t    s_read_last;         /* the worker's last read count */
  * refuses to build. sdkconfig sets none of those for the ESP32-C3; it sets
  * CONFIG_TWAI_ERRATA_FIX_LISTEN_ONLY_DOM, which this function does not read.
  */
-#if ESP_IDF_VERSION != ESP_IDF_VERSION_VAL(5, 4, 2)
-#error "gi_errtime_probe.c copies twai_hal_get_events() from ESP-IDF v5.4.2; re-check the copy against this IDF"
-#endif
+_Static_assert(ESP_IDF_VERSION == ESP_IDF_VERSION_VAL(5, 4, 2),
+               "gi_errtime_probe.c copies twai_hal_get_events() from ESP-IDF v5.4.2; re-check the copy against this IDF");
 #if defined(CONFIG_TWAI_ERRATA_FIX_BUS_OFF_REC) || defined(CONFIG_TWAI_ERRATA_FIX_TX_INTR_LOST) || \
     defined(CONFIG_TWAI_ERRATA_FIX_RX_FRAME_INVALID) || defined(CONFIG_TWAI_ERRATA_FIX_RX_FIFO_CORRUPT)
 #error "gi_errtime_probe.c's copy of twai_hal_get_events() leaves out this errata option's branch"
