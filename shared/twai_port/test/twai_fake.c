@@ -1971,7 +1971,7 @@ static const twai_fake_assumption_t k_assumptions[] = {
     {TWAI_FAKE_MEASURED, "gen-inhibit 5.2 item 9: the C3 (2026-09-27); the WiCAN Pro's S3, b_txabort (2026-12-29)",
      "an abort issued as our frame enters arbitration, which it then loses: on the C3 7 of 8 "
      "left in the buffer (KEPT), on the Pro's S3 16 of 16 aborted out (ABORTED), the buffer "
-     "free 18 to 41 us after the abort. twai_fake_race_next_abort() puts the next abort there"},
+     "free 17 to 41 us after the abort. twai_fake_race_next_abort() puts the next abort there"},
     {TWAI_FAKE_SOURCE, "soc_caps.h (S3 two cores, C3 one); esp_cpu.h; twai_port T12 (2026-11-27)",
      "the S3's other core can queue frames through the driver until it is stalled; "
      "the C3 has no other core to stall"},

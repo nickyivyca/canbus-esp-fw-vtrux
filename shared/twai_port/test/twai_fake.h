@@ -273,8 +273,11 @@ void     twai_fake_set_arb_loss(twai_fake_arb_loss_t a);
  * time with 0, as twai_fake_set_arb_loss() says; with NONE it wins and is
  * sent. One abort only. gen-inhibit SPEC 5.2 item 9 measured it on each
  * board's chip: KEPT on the C3 (7 of 8), ABORTED on the WiCAN Pro's S3 (16 of
- * 16). The choice is the test's, not the chip's: the X2's S3 gave both
- * (above).
+ * 16). The choice is the test's, not the chip's. The X2's S3 gave both
+ * (above), and they separate by timing (charge-interposer reviewer's reading of
+ * its two T19 runs, 2026-12-30): an abort 2 to 4 us after the requested delay
+ * had no effect in 38 of 38, and one 9 or 10 us after it removed the frame in
+ * 5 of 5, as for a frame that awaits. So the X2's S3 behaves as the C3.
  */
 void     twai_fake_race_next_abort(int64_t lose_after_us);
 uint32_t twai_fake_arb_lost_aborted(void);
