@@ -76,8 +76,7 @@ Requirements are numbered T1 to T22. The numbers are stable.
   **The transceiver is awake before the controller starts** (*added
   2026-12-30, user, Q192*). An install takes the transceiver out of standby
   and waits for it to wake. Only then does it start the controller. So the
-  controller waits for an idle bus on the real bus, and not on a line that
-  is cut off from it.
+  controller looks for an idle bus with the transceiver in normal mode.
   - The release comes after the driver's install, so the controller's reset
     and the TX pin's connection happen with the transceiver in standby.
   - The wait is longer than the longest wake time in the datasheet of each

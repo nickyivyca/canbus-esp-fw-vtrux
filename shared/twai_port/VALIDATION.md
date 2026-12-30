@@ -108,12 +108,21 @@ verification"; charge-interposer reviewer, 2026-10-31).
   - **In all 11,** the controller reported a receive error 66 to 263 us after
     its start, before it had received any whole frame. The errors were stuff
     errors, and errors at the end of the CRC.
-  - **Likely cause, not proven:** a CAN controller joins the bus only after 11
-    recessive bits in a row. No frame has 11 in a row before its end, so
-    that wait keeps a new node from joining in the middle of a frame. The
-    receive line of a transceiver in standby reads recessive. So the
-    controller can finish its wait while it is cut off, and then take the
-    middle of a frame for a new one. Its error flag then destroys that frame.
+  - **What this shows:** the controller joined the bus in the middle of a
+    frame, and its error flag then destroyed that frame. A CAN controller
+    joins only after 11 recessive bits in a row, and no frame has 11 in a row
+    before its end. So the controller saw 11 that were not on the bus.
+  - **Why it saw them is not known.** The first explanation was that the
+    receive line of a transceiver in standby always reads recessive. It is
+    contradicted (gen-inhibit tester, 2026-12-30):
+    - With the release 50 us after the start, it predicts an error frame in
+      about 9 of 100 arms, because a frame is on the bus for about 9 % of the
+      time. There were 3 in 100.
+    - The TJA1044's datasheet (Rev. 8.0, 7.1.2 and 7.2) says that after a
+      wake-up request, the receive line follows the bus in standby too, but
+      for phases shorter than a filter time of 0.5 to 3 us.
+  - **Hypothesis, not tested:** the filter can hide a single dominant bit
+    (2 us). Then two recessive runs in a frame can look like one run of 11.
   - **The wake times, from the datasheets:** TJA1044 (`wican_pro`) 7 us min,
     25 us typical, 47 us max; MCP2561/2 (`wican_v3`) 5, 25 and 40 us. The
     11 bits take 22 us at 500 kbit/s.
