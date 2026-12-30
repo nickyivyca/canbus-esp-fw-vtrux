@@ -1980,8 +1980,8 @@ was read as a logger on the truck dropping frames).
   tag `2026.12.29.4`. With the transceiver out of standby before the
   controller starts, it was 0 in 1200 (Fisher's exact test, two-sided,
   p = 0.001). The arms of the two images were alternated, on the error-timing
-  build. `shared/twai_port` T4 has the order, and its `VALIDATION.md` the
-  likely cause.
+  build. `shared/twai_port` T4 has the order, and its `VALIDATION.md` what is
+  known of the cause.
 - **Why 500 arms:** at 11 in 1200, a run of 500 arms sees no error frame about
   1 time in 100. A run takes about 40 minutes.
 - **Both boards:** the WiCAN OBD showed 0 in 421 arms with the old order.
