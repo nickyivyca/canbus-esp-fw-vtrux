@@ -122,6 +122,11 @@ verification"; charge-interposer reviewer, 2026-10-31).
   - **The exception for the kept-driver port** keeps T14's order as it was:
     released first, that port would be on the bus in normal mode for a
     moment.
+  - **The release after the driver's install** (charge-interposer reviewer,
+    2026-12-30, reading of ESP-IDF v5.4.2, `twai_driver_install_v2()`): the
+    install resets the peripheral and routes the TX pin. With the transceiver
+    awake, a glitch there could reach the bus. The 1200 arms with the new
+    order ran in this order.
 - **Status:** validated.
 
 ### T5. The one alert reader
