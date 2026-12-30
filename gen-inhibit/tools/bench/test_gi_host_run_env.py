@@ -51,7 +51,8 @@ folder of this run, a fake make, and a shim_test or $PY that write down what the
      install, so no network), says where, and stages vtrux_pins. The sync ships
      tools/bench/vtrux_pins/, file for file the pinned shared/tools' vtrux_pins, its
      record vtrux_pins.json naming the pin and every file's sha256, and the pin's folder
-     at <copy>/canre/<commit>/ with no __pycache__. The copy's canre_pin, with no git
+     at <copy>/canre/<commit>/ with no __pycache__, though the test plants one in the
+     install while the sync runs. The copy's canre_pin, with no git
      (stood in for), takes vtrux_pins from the staged copy and canre from the shipped
      folder when CANRE_DIR names it, and is refused, naming CANRE_DIR, when it is unset.
      A CANRE_DIR set on this side does not change what the host command checks.
@@ -74,6 +75,7 @@ folder of this run, a fake make, and a shim_test or $PY that write down what the
 the copy, with host_identity.sh and host_target.sh beside it). Gen-inhibit tester,
 2026-10-26; rewritten 2026-12-17 for the run's own copy.
 """
+import contextlib
 import json
 import os
 import re
@@ -268,6 +270,29 @@ def staged_checks(base, bench):
           and not os.path.lexists(gone), r and (r.returncode, r.stdout[-200:], r.stderr[-300:]))
 
 
+@contextlib.contextmanager
+def planted_pycache():
+    """A bytecode file in this worktree's canre install, while the script runs; True when it is
+    there. In a worktree where Python always ran with -B, the script has nothing to leave
+    out, and the mutant that ships __pycache__ survived (2026-12-29). As in
+    test_baseline_host_run.py. The runs before it have installed canre."""
+    pkg = os.path.join(TOP, "scratch", "canre", CANRE_COMMIT, "canre")
+    if not os.path.isdir(pkg):
+        yield False
+        return
+    d = os.path.join(pkg, "__pycache__")
+    f = os.path.join(d, "planted_%d.pyc" % os.getpid())
+    os.makedirs(d, exist_ok=True)
+    try:
+        with open(f, "wb") as fh:
+            fh.write(b"planted by test_gi_host_run_env.py\n")
+        yield True
+    finally:
+        os.remove(f)
+        if not os.listdir(d):
+            os.rmdir(d)
+
+
 def canre_checks(root):
     """11. canre, installed here and shipped (batch 2026-12-03 group (b) item 3, 2026-12-04),
     in the unpacked copy (root)."""
@@ -396,8 +421,10 @@ def checks():
               (rc, out[-300:], cmds[-2:]))
 
         # 8. the sync, unpacked for real
-        rc, out, cmds, cwds, cp, home = run_mode(base, bindir, "--sync-only", None)
-        archive = os.path.join(base, "calls_%d_synconly.in" % len(RUNS), "0")
+        with planted_pycache() as planted:
+            rc, out, cmds, cwds, cp, home = run_mode(base, bindir, "--sync-only", None)
+        check("11 the install had bytecode to leave out while the sync ran", planted, CANRE_COMMIT)
+        archive =os.path.join(base, "calls_%d_synconly.in" % len(RUNS), "0")
         check("8 --sync-only: exit 0, the archive sent, and its host command only unpacks into the copy",
               rc == 0 and os.path.isfile(archive) and cmds[:1] == ["tar xzf - -C " + shlex.quote(cp)],
               (rc, out[-200:], cmds[:1]))

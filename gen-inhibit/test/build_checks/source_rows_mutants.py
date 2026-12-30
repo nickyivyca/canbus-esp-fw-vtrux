@@ -161,6 +161,13 @@ MUTANTS += [
      # stage both read (re-pointed 2026-10-31: e99236e moved the line from table_switches())
      "    out = [(\"project table\", BS.SWITCHES)]",
      "    out = []", RT),
+    # the two boards (2026-12-29)
+    ("r07_other_board_kept", "test_refusal_pairs.py",
+     "            shared.pop(BO.board_ref.component(b), None)\n", "            pass\n", RT),
+    ("r08_own_board_not_asked_for", "test_refusal_pairs.py",
+     "        shared[BO.board_ref.component(board)] = BO.board_ref.managed_folder(project, board)\n", "", RT),
+    ("r09_no_board_accepted", "test_refusal_pairs.py",
+     "        problems.append(\"the build's record names no WiCAN board's chip\")\n", "        pass\n", RT),
 ]
 TABLE_MUTANTS = [
     # the project's table as before the change: the stock switches are back in it

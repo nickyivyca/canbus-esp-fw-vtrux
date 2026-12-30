@@ -360,7 +360,7 @@ def part_baseline(base, me):
 def part_gi_host(base, me):
     print("4. gi_host_run.sh --sched")
     shared = os.path.join(base, "sharedco")
-    for comp in ("wican", "can_port", "twai_port", "diag"):
+    for comp in ("wican", "can_port", "twai_port", "state_copy", "diag"):
         os.makedirs(os.path.join(shared, "shared", comp))
         open(os.path.join(shared, "shared", comp, "README.md"), "w").close()
 

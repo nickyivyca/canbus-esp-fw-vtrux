@@ -101,13 +101,23 @@ NEEDS_CONTROL = {"WICAN_FEATURE_AUTOPID": ("WICAN_FEATURE_MQTT", "WICAN_FEATURE_
 def tables(off):
     """([(label, {switch: entry})] for the project's table and each shared component's
     that has one, from the copies the build of `off` downloaded; [problems]). An entry
-    is build_switches.load_table()'s (class, kind, reason, refusal rules)."""
+    is build_switches.load_table()'s (class, kind, reason, refusal rules). Of the two
+    boards' components only the build's own is read, whatever the project's list names, as
+    in build_output.shipping_sources(): the other's is not in managed_components/ (2026-12-29)."""
     out = [("project table", BS.SWITCHES)]
     problems = []
-    project = BO.project_path(os.path.dirname(os.path.abspath(off)))
+    build_dir = os.path.dirname(os.path.abspath(off))
+    project = BO.project_path(build_dir)
     shared = BO.shared_folders(project)
     if not shared:
         problems.append("%s names no shared component" % os.path.join(project, BO.BUILD_FILE))
+    board = BO.board_of_build(build_dir)
+    if board is None:
+        problems.append("the build's record names no WiCAN board's chip")
+    elif shared:
+        for b in BO.board_ref.BOARDS:
+            shared.pop(BO.board_ref.component(b), None)
+        shared[BO.board_ref.component(board)] = BO.board_ref.managed_folder(project, board)
     for name, folder in sorted(shared.items()):
         p = os.path.join(folder, os.path.basename(BS.TABLE_FILE))
         if not os.path.isdir(folder):
