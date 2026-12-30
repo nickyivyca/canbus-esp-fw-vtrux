@@ -77,6 +77,8 @@ MUTANTS = [
     ("the document's sha256 not in the header",
      '            "# document sha256 %s" % hashlib.sha256(doc_raw).hexdigest(),\n',
      '            "# document sha256 -",\n'),
+    ("every manifest names gen-inhibit's own document",
+     '            % doc_name,\n', '            % "gen-inhibit/VERIFICATION.md",\n'),
     ("check always current",
      '    if have == want:\n', '    if True:\n'),
     ("no REVERSE_IT_DIR not refused",

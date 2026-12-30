@@ -1,0 +1,6 @@
+# The hash manifest of gen-inhibit/engine-monitor/VERIFICATION.md: every SeaDrive file or folder it cites, by path under
+# $REVERSE_IT_DIR. Written by gen-inhibit/tools/verification_manifest.py; do not edit.
+# document sha256 681128d8b487c22120b5b2be6c4792d888df5c06e338e5325898927d2dfe3318
+# 2 rows: 0 file, 1 tree, 1 root, 0 living, 0 moved, 0 absent, 0 missing, 0 pattern
+-  root     projects/vtrux/notes/artifacts/gen-inhibit/runs/  L9
+9058c77eefa9da7053069d6d256ffbbe8b9cd61267942298812a544ababf4d27  tree     projects/vtrux/notes/artifacts/gen-inhibit/runs/engmon_sim_20261230/  L56

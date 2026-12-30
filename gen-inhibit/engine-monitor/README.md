@@ -11,3 +11,5 @@ it yet. Owners are in the project's file map,
 |---|---|
 | `SPEC.md` | the module's requirements, M1 to M10 (the gen-inhibit reviewer's) |
 | `VALIDATION.md` | why each requirement is written as it is (the gen-inhibit reviewer's) |
+| `VERIFICATION.md` | the test results (the gen-inhibit tester's) |
+| `VERIFICATION-manifest.txt` | the hashes of the run files that it cites, made by `../tools/verification_manifest.py write --doc ... --manifest ...` |

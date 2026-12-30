@@ -152,6 +152,8 @@ def main():
           (w.returncode, w.stdout[-200:], w.stderr[-300:]))
     check("the header names the document's sha256", "# document sha256 %s" % sha(DOC.encode()) in text,
           text[:400])
+    check("the header names the document given, not gen-inhibit's own",
+          "VERIFICATION.md:" in text.split("\n")[0] and "gen-inhibit/VERIFICATION.md:" not in text.split("\n")[0], text[:200])
     c = subprocess.run(base + ["check", "--doc", doc_p, "--manifest", man_p], capture_output=True, text=True,
                        env=env)
     check("check of a fresh manifest exits 0", c.returncode == 0 and "OK" in c.stdout, (c.returncode, c.stdout))
