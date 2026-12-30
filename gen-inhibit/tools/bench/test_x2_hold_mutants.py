@@ -26,7 +26,11 @@ TEST = "test_x2_hold.py"
 BESIDE = ("gi_paths.py", "gi_esptool.py", "gi_serial.py", "x2_hold_inputs.py", "gi_core_pin.py")
 MUTANTS = [
     ("pins and hold: the dashed read-mem", '"read_mem", "0x%08x" % addr)', '"read-mem", "0x%08x" % addr)'),
-    ("release: the dashed read-mem", '"hard_reset", "read_mem"', '"hard_reset", "read-mem"'),
+    ("release: the dashed read-mem", '"watchdog_reset", "read_mem"', '"watchdog_reset", "read-mem"'),
+    # the X2 stayed in its ROM loader after no_reset and a hard reset (2026-12-30)
+    ("release: the hard reset", '"no_reset", "watchdog_reset"', '"no_reset", "hard_reset"'),
+    ("release: esptool's reset line is not asked for", ' and rec["reset_line"]) or', ") or"),
+    ("release: the reset line is not recorded as seen", '"reset_line": RELEASE_LINE in txt', '"reset_line": True'),
     ("the version is not checked", "        _ET.update(GE.checked())\n",
      '        _ET.update({"argv": GE.from_env(), "version": None})\n'),
     ("the record has no esptool argv or version",
