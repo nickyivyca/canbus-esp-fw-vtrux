@@ -1924,6 +1924,19 @@ was read as a logger on the truck dropping frames).
   `twai_port`'s ESP32-S3 file. Two belong to T17, and only the kept-driver
   switch calls them. `twai_port.h` gives `kept_driver_switch` as false, and
   no gen-inhibit source sets it, so they cannot run.
+- **No error frame at an arm** (user, 2026-12-30, Q192): the tester's bench
+  runs on the WiCAN Pro found error frames on the witness just after an arm.
+  The rate was 11 in 1200 arms, with the driver's start order of `twai_port`
+  tag `2026.12.29.4`. With the transceiver out of standby before the
+  controller starts, it was 0 in 1200 (Fisher's exact test, two-sided,
+  p = 0.001). The arms of the two images were alternated, on the error-timing
+  build. `shared/twai_port` T4 has the order, and its `VALIDATION.md` the
+  likely cause.
+- **Why 500 arms:** at 11 in 1200, a run of 500 arms sees no error frame about
+  1 time in 100. A run takes about 40 minutes.
+- **Both boards:** the WiCAN OBD showed 0 in 421 arms with the old order.
+  Why it differs is not known. At the Pro's rate, 421 arms would see none
+  about 1 time in 50.
 - **Status:** validated.
 
 ## 13. Known not to be implemented
