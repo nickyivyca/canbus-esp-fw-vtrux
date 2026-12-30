@@ -97,10 +97,12 @@ def main():
     v3, pro = GB.named("wican_v3"), GB.named("wican_pro")
     check("release: the OBD by the watchdog reset, as measured 2026-12-05",
           v3["release"] == "watchdog_reset" and "watchdog" in v3["release_line"], v3)
-    check("release: the Pro by the hard reset, as the jammer checks reset it",
-          pro["release"] == "hard_reset" and "RTS" in pro["release_line"], pro)
+    check("release: the Pro by the watchdog reset, as measured 2026-12-29",
+          pro["release"] == "watchdog_reset" and "watchdog" in pro["release_line"], pro)
     check("the port is the chip's own on the OBD, a bridge's on the Pro",
           v3["port_is_chips"] is True and pro["port_is_chips"] is False, (v3, pro))
+    check("a baud rate for long reads on the Pro's bridge only", v3["read_baud"] is None and pro["read_baud"] == 921600,
+          (v3, pro))
     v3["slots"]["ota_1"] = 0
     check("a caller's change does not reach the table", GB.named("wican_v3")["slots"]["ota_1"] != 0)
 
@@ -191,9 +193,13 @@ MUTANTS = [
     ("the OBD's supply ratio is the Pro's", '"supply_ratio": (116, 16)', '"supply_ratio": (11, 1)'),
     ("the Pro's --chip is the OBD's",'"esptool_chip": "esp32s3"', '"esptool_chip": "esp32c3"'),
     ("the Pro's chip name is the OBD's", '"chip": "ESP32-S3"', '"chip": "ESP32-C3"'),
-    ("the OBD is released by the hard reset", '"release": "watchdog_reset"', '"release": "hard_reset"'),
-    ("the Pro is released by the watchdog", '"release": "hard_reset"', '"release": "watchdog_reset"'),
+    ("the OBD is released by the hard reset", '"supply_ratio": (116, 16),\n                 "release": "watchdog_reset"',
+     '"supply_ratio": (116, 16),\n                 "release": "hard_reset"'),
+    ("the Pro is released by the hard reset (as until its first take, 2026-12-29)",
+     '"supply_ratio": (11, 1),\n                  "release": "watchdog_reset"',
+     '"supply_ratio": (11, 1),\n                  "release": "hard_reset"'),
     ("the Pro's port drops with the chip", '"port_is_chips": False', '"port_is_chips": True'),
+    ("the Pro's long reads are at esptool's default rate", '"read_baud": 921600', '"read_baud": None'),
     ("unset is the OBD", "    name = environ.get(ENV)\n", '    name = environ.get(ENV) or "wican_v3"\n'),
     ("an unknown name is the OBD", "        raise Refused(\"%s: no WiCAN board %r: one of %s (shared/boards' names)\"\n"
      '                      % (where, name, ", ".join(sorted(BOARDS))))\n', '        name = "wican_v3"\n'),

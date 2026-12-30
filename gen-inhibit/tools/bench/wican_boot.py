@@ -215,12 +215,24 @@ def parse_ptable(blob):
     return out
 
 
-def read_gone(rec, argv, port, off, n, path, environ, what):
+def read_rate(board, n):
+    """(esptool's options, the call's limit in s) for a read of n bytes from the board. Behind a USB
+    bridge (the Pro's), the board's read_baud, and three times the read's own time (10 bits a byte)
+    where that is over CALL_TIMEOUT_S; on the chip's own USB, neither (2026-12-29: the Pro's 6 MB
+    storage ran into CALL_TIMEOUT_S at esptool's default 115200)."""
+    baud = board["read_baud"]
+    if not baud:
+        return [], CALL_TIMEOUT_S
+    return ["--baud", str(baud)], max(CALL_TIMEOUT_S, 3 * n * 10 // baud)
+
+
+def read_gone(rec, argv, port, off, n, path, environ, what, board):
     """read_flash off n into path, its bytes returned and path REMOVED at once, read or not: a
     data partition (NVS) holds the WiFi credentials, so its bytes are never kept or printed."""
     try:
-        c = WR.call(argv, port, ["--before", "default_reset", "--after", "no_reset", "read_flash",
-                                 "0x%x" % off, "0x%x" % n, path], environ, CALL_TIMEOUT_S)
+        rate, limit = read_rate(board, n)
+        c = WR.call(argv, port, rate + ["--before", "default_reset", "--after", "no_reset", "read_flash",
+                                        "0x%x" % off, "0x%x" % n, path], environ, limit)
         rec["calls"].append(dict(c, what=what))
         blob = open(path, "rb").read() if c["rc"] == 0 and os.path.exists(path) else b""
     finally:
@@ -229,11 +241,12 @@ def read_gone(rec, argv, port, off, n, path, environ, what):
     return c, blob
 
 
-def run_data(rec, argv, port, out_bin, environ, release):
+def run_data(rec, argv, port, out_bin, environ, release, board):
     """The data op (2026-12-16, spec 6.7 "RAM only"): the partition table at 0x8000, then every
     data partition (type 1) it lists, each read whole into out_bin and removed at once. Only each
     one's sha256, offset and size are recorded."""
-    c, pt = read_gone(rec, argv, port, PTABLE_OFFSET, PTABLE_LEN, out_bin, environ, "read the partition table")
+    c, pt = read_gone(rec, argv, port, PTABLE_OFFSET, PTABLE_LEN, out_bin, environ, "read the partition table",
+                      board)
     rec["chip"] = chip_in(c)
     if len(pt) != PTABLE_LEN:
         return release(1, "the partition table read failed (esptool exit %s, %d bytes)" % (c["rc"], len(pt)))
@@ -243,7 +256,7 @@ def run_data(rec, argv, port, out_bin, environ, release):
     if not data:
         return release(1, "the partition table lists no data partition (%d entries)" % len(parts))
     for p in data:
-        c, blob = read_gone(rec, argv, port, p["offset"], p["size"], out_bin, environ, "read " + p["label"])
+        c, blob = read_gone(rec, argv, port, p["offset"], p["size"], out_bin, environ, "read " + p["label"], board)
         if len(blob) != p["size"]:
             return release(1, "the read of %s failed (esptool exit %s, %d of %d bytes)"
                            % (p["label"], c["rc"], len(blob), p["size"]))
@@ -299,7 +312,7 @@ def run(op, built, environ=None, sleep=time.sleep, usb_wait_s=USB_WAIT_S, out_bi
     if op == "read":
         return run_read(rec, argv, port, facts, out_bin, environ, release)
     if op == "data":
-        return run_data(rec, argv, port, out_bin, environ, release)
+        return run_data(rec, argv, port, out_bin, environ, release, board)
     first = WR.call(argv, port, VERIFY + [OFFSET, facts["path"]], environ, CALL_TIMEOUT_S)
     rec["calls"].append(dict(first, what="verify"))
     rec["chip"] = chip_in(first)

@@ -20,6 +20,10 @@ BOARDS holds, per board:
   release_line  what esptool 4.13.0 prints for it
   port_is_chips True where the USB port is the chip's own (USB-Serial-JTAG), so it drops when the
                 chip resets; False where it is a USB bridge's, which stays while the chip resets
+  read_baud     esptool's --baud for a read of a whole partition; None where the port is the chip's
+                own USB, which has no baud rate. At esptool's default of 115200 the Pro's 6 MB
+                storage partition takes about 9 minutes; 921600 is the rate that the shared flasher
+                writes the Pro at
   image_prefix  how the board's image files and project names start (firmware/CMakeLists.txt)
   builds        the bench suite's WiCAN images: {image: its variant in firmware/vtrux_build.json},
                 in the suite's order. The Pro's txabort is a one-core image: twai_port T22 refuses
@@ -32,10 +36,11 @@ test_gi_board.py compares them with those files.
 release, per board:
   wican_v3   watchdog_reset. hard_reset (RTS) left it in the ROM loader, watchdog_reset took it
              out (measured 2026-12-05, wican_rom.py).
-  wican_pro  hard_reset. The CH342F's lines drive the S3's EN and IO0 through esptool's
-             auto-reset circuit. The charge-interposer's jammer checks reset the Pro this way
-             (shared/wican_test_images/jammer/VERIFICATION.md, 2026-12-28, jam-boot-silence).
-             watchdog_reset has not been measured on it.
+  wican_pro  watchdog_reset (measured 2026-12-29, on the Pro's first take). wican_rom.py's release
+             opens the port with --before no_reset, and after that hard_reset (RTS) left the chip
+             in its ROM loader, 2 of 2. After --before default_reset the same hard_reset takes it
+             out: that is how the charge-interposer's jammer checks reset the Pro. This table had
+             hard_reset, from those checks, until then.
 
     python3.13 -B gi_board.py                 prints the board GI_WICAN_BOARD names, as JSON
     python3.13 -B gi_board.py image_prefix    prints its image_prefix
@@ -54,14 +59,14 @@ BOARDS = {
                  "slots": {"ota_0": 0x10000, "ota_1": 0x1D0000}, "slot_size": 0x1B3000,
                  "supply_ratio": (116, 16),
                  "release": "watchdog_reset", "release_line": "Hard resetting with a watchdog",
-                 "port_is_chips": True, "image_prefix": "wican-fw_obd_",
+                 "port_is_chips": True, "read_baud": None, "image_prefix": "wican-fw_obd_",
                  "builds": {"man": "man", "rt": "rt", "txabort": "txabort", "abortwin": "abortwin",
                             "rxq": "rxq", "forceinh": "forceinh", "autoarm": "autoarm"}},
     "wican_pro": {"what": "WiCAN Pro", "chip": "ESP32-S3", "esptool_chip": "esp32s3",
                   "slots": {"ota_0": 0x10000, "ota_1": 0x500000}, "slot_size": 0x4EE000,
                   "supply_ratio": (11, 1),
-                  "release": "hard_reset", "release_line": "Hard resetting via RTS pin",
-                  "port_is_chips": False, "image_prefix": "wican-fw_pro_",
+                  "release": "watchdog_reset", "release_line": "Hard resetting with a watchdog",
+                  "port_is_chips": False, "read_baud": 921600, "image_prefix": "wican-fw_pro_",
                   "builds": {"man": "pro_man", "rt": "pro_rt", "txabort": "pro_uni_txabort",
                              "abortwin": "pro_abortwin", "rxq": "pro_rxq", "forceinh": "pro_forceinh",
                              "autoarm": "pro_autoarm"}},
