@@ -14,7 +14,8 @@ per call:
   FAKE_ESPTOOL_VERSION  the version it reports (default 4.13.0)
   FAKE_ESPTOOL_LOG      a file each call appends one line to: "cli <argv>" or "api <call>"
   FAKE_ESPTOOL_REGS     JSON {"0x60004020": value, ...}: what read_mem and read_reg read
-                        (0 for an address not named)
+                        (0 for an address not named). From 2026-12-30 read_mem prints the
+                        line of its --after (FAKE_ESPTOOL_WDT "noline": not the watchdog's)
   FAKE_ESPTOOL_FLASH    a file read_flash copies to its output path
   FAKE_ESPTOOL_FAIL     a command name that fails (exit 2, "A fatal error occurred")
   FAKE_ESPTOOL_CHIP_FLASH  a whole-flash image (2026-11-13, x2_flash_custody verify-row):
@@ -176,6 +177,14 @@ if cmd == "chip_id":
 elif cmd == "read_mem":
     a = int(rest[0], 16)
     print("0x%08x = 0x%08x" % (a, regs.get(a, 0)))
+    after = argv[argv.index("--after") + 1] if "--after" in argv else "hard_reset"
+    if after == "watchdog_reset":
+        if os.environ.get("FAKE_ESPTOOL_WDT") != "noline":
+            print("Hard resetting with a watchdog...")
+    elif after == "hard_reset":
+        print("Hard resetting via RTS pin...")
+    else:
+        print("Staying in bootloader.")
 elif cmd == "read_flash" and chip is not None:
     off = int(rest[0], 0)
     data = chip[off:] if rest[1] == "ALL" else chip[off:off + int(rest[1], 0)]

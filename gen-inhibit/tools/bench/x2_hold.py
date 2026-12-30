@@ -28,7 +28,7 @@ is not, and `decode` says so. GPIO6 reads the bus as the transceiver sees it
 
     py -3.14 x2_hold.py hold      # reset into download mode, read the pins
     py -3.14 x2_hold.py pins      # read the pins again, no reset
-    py -3.14 x2_hold.py release   # hard reset into the app
+    py -3.14 x2_hold.py release   # watchdog reset into the app
 Each writes runs/x2_hold_<cmd>_<stamp>.json. Identify the app afterwards with
 interposer-firmware/bench_identify_board.py --require-witness.
 
@@ -54,6 +54,12 @@ killed so, or one that printed "Write timeout", ends the reads: the rest are ski
 since each would block the same way. The record's "blocked" names that call and why
 (null when no call blocked), and "call_timeout_s" the limit used. GI_X2_HOLD_CALL_TIMEOUT_S
 sets another limit, for the harness test only.
+
+`release` uses --after watchdog_reset (2026-12-30). After --before no_reset, --after
+hard_reset left the X2 in its ROM loader: a no-reset read still got an answer, and the app
+gave no banner. The watchdog reset took it out, 2 of 2. release exits 0 only if esptool
+printed its line for that reset ("reset_line" in the record). That line does not show that
+the app runs: identify it afterwards, as above.
 """
 import argparse
 import json
@@ -74,6 +80,7 @@ INPUTS = os.path.join(HERE, "x2_hold_inputs.py")
 # "No serial data received" in about 5 s (2026-11-27 runs).
 CALL_TIMEOUT_S = float(os.environ.get("GI_X2_HOLD_CALL_TIMEOUT_S") or 15)
 BLOCKED_RX = re.compile(r"Write timeout", re.I)
+RELEASE_LINE = "Hard resetting with a watchdog"     # 4.13.0's line for --after watchdog_reset
 _ET = {}    # {"argv", "version"} once checked in this process (esptool_info)
 
 
@@ -253,9 +260,9 @@ def main():
               % (a.cmd, TX, rec["pins"]["verdict"], rec["pins"].get("why"), RX,
                  rec["pins"].get("rx_level")))
     else:
-        rc, txt = esptool(a.port, "no_reset", "hard_reset", "read_mem", "0x%08x" % REGS["GPIO_IN"])
+        rc, txt = esptool(a.port, "no_reset", "watchdog_reset", "read_mem", "0x%08x" % REGS["GPIO_IN"])
         why = blocked_why(rc, txt)
-        rec.update({"rc": rc, "blocked": why and "GPIO_IN %s" % why,
+        rec.update({"rc": rc, "blocked": why and "GPIO_IN %s" % why, "reset_line": RELEASE_LINE in txt,
                     "tail": [ln for ln in txt.splitlines()
                              if "reset" in ln.lower() or "error" in ln.lower()
                              or "timed out" in ln.lower()][-4:]})
@@ -264,7 +271,7 @@ def main():
     with open(path, "w", encoding="utf-8") as f:
         json.dump(rec, f, indent=1)
     print("wrote", path)
-    return 0 if (a.cmd == "release" and rec["rc"] == 0) or \
+    return 0 if (a.cmd == "release" and rec["rc"] == 0 and rec["reset_line"]) or \
         (a.cmd != "release" and rec["pins"]["verdict"] != "unknown") else 1
 
 

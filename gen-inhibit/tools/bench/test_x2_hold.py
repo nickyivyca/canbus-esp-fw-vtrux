@@ -94,10 +94,10 @@ class Bench:
         self.port = ports["x2"]
 
     def run(self, args, argv="good", version="4.13.0", regs=None, device="good", block=None,
-            fail=None, call_timeout=None, wait=120):
+            fail=None, call_timeout=None, wait=120, wdt=None):
         """(rc, stdout, [records], [fake log lines]) of `x2_hold.py <args>`. device: "good"
         (the X2's IDs), None (GI_X2_DEVICE unset) or the variable's text. block, fail: the
-        stand-in's FAKE_ESPTOOL_BLOCK and FAKE_ESPTOOL_FAIL; call_timeout: x2_hold's
+        stand-in's FAKE_ESPTOOL_BLOCK and FAKE_ESPTOOL_FAIL; wdt: its FAKE_ESPTOOL_WDT; call_timeout: x2_hold's
         GI_X2_HOLD_CALL_TIMEOUT_S (unset when None). wait: how long the test waits for
         x2_hold.py before it kills it (rc None). Sets self.took, the run's seconds."""
         self.n += 1
@@ -106,7 +106,9 @@ class Bench:
         log = os.path.join(d, "esptool.log")
         env = {k: v for k, v in os.environ.items() if k not in (
             "GI_ESPTOOL_ARGV", "GI_X2_DEVICE", "GI_X2_HOLD_CALL_TIMEOUT_S", "FAKE_ESPTOOL_BLOCK",
-            "FAKE_ESPTOOL_FAIL")}
+            "FAKE_ESPTOOL_FAIL", "FAKE_ESPTOOL_WDT")}
+        if wdt:
+            env["FAKE_ESPTOOL_WDT"] = wdt
         if block:
             env["FAKE_ESPTOOL_BLOCK"] = block
         if fail:
@@ -231,9 +233,14 @@ def esptool_checks(b):
                 and all("--before no_reset --after no_reset" in c for c in reads[1:]), reads))
     rc, txt, recs, lines = b.run(["release"], regs=HELD)
     reads = [c for c in cli(lines) if "read_mem" in c]
-    out.append(("release: one read_mem with a hard reset after, recorded with the version",
-                rc == 0 and len(reads) == 1 and "--before no_reset --after hard_reset read_mem" in reads[0]
-                and bool(recs) and recs[0].get("esptool_version") == "4.13.0", (rc, reads, txt[-200:])))
+    out.append(("release: one read_mem with the watchdog reset after, recorded with the version",
+                rc == 0 and len(reads) == 1 and "--before no_reset --after watchdog_reset read_mem" in reads[0]
+                and bool(recs) and recs[0].get("esptool_version") == "4.13.0"
+                and recs[0].get("reset_line") is True, (rc, reads, txt[-200:])))
+    rc, txt, recs, lines = b.run(["release"], regs=HELD, wdt="noline")
+    out.append(("release, esptool exits 0 without its watchdog line: exit 1, recorded",
+                rc == 1 and bool(recs) and recs[0].get("rc") == 0 and recs[0].get("reset_line") is False,
+                (rc, recs[0].get("reset_line") if recs else None, txt[-200:])))
     for label, kw in (("GI_ESPTOOL_ARGV unset", {"argv": None}),
                       ("an argv of another form", {"argv": [sys.executable, "esptool.py"]}),
                       ("esptool 5.0.2", {"version": "5.0.2"}),
