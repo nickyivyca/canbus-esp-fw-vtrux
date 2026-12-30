@@ -181,6 +181,8 @@ static twai_fake_abort_report_t  g_abort_report;
 static bool     g_ack_errors;
 static bool     g_tec_model, g_abort_hides_bus_error;
 static twai_fake_arb_loss_t      g_arb_loss;
+static bool     g_race;         /* the next abort lands in the arbitration field (twai_fake_race_next_abort) */
+static int64_t  g_race_lose, g_buf_lose;   /* and the frame loses this long after it; 0 = one air time */
 
 /* Logs and counts. */
 static flog_t   g_sent, g_wire;
@@ -419,6 +421,7 @@ static void put_in_buf(const qframe_t *q, int64_t start)
     g_attempts = 0;
     g_buf_loads++;
     g_buf_arb_done = false;
+    g_buf_lose = 0;
 }
 
 static void load_next(int64_t start)
@@ -643,9 +646,10 @@ static void tx_advance(int64_t t, bool ignore_air)
             if (g_buf_full && g_buf_loads == loads) { return; }
             continue;
         }
-        done = ignore_air ? t : g_buf_start + air_for(&g_buf.f);
+        const bool loses = g_abort_pend && !failed && g_arb_loss != TWAI_FAKE_ARB_LOSS_NONE && !g_buf_arb_done;
+        done = ignore_air ? t : g_buf_start + (loses && g_buf_lose > 0 ? g_buf_lose : air_for(&g_buf.f));
         if (!ignore_air && t < done) { return; }
-        if (g_abort_pend && !failed && g_arb_loss != TWAI_FAKE_ARB_LOSS_NONE && !g_buf_arb_done)
+        if (loses)
         {
             arb_lost_at(done);
             continue;
@@ -1326,6 +1330,14 @@ void twai_ll_set_cmd_abort_tx(twai_dev_t *hw)
     if (!ll_usable(hw)) { return; }
     g_ll_aborts++;
     if (!g_buf_full || in_reset_mode()) { return; }
+    if (g_race && g_buf_tr && !buf_transmitting())
+    {
+        /* The controller entered arbitration after the caller's read. */
+        g_race = g_buf.stalled = false;
+        g_buf_start = twai_fake_now();
+        g_attempts = 0;
+        g_buf_lose = g_race_lose;
+    }
     if (buf_transmitting())
     {
         g_ll_aborts_tx++;
@@ -1669,6 +1681,7 @@ void twai_fake_set_ack_errors(bool on) { catch_up(); g_ack_errors = on; }
 void twai_fake_set_tec_model(bool on) { catch_up(); g_tec_model = on; }
 void twai_fake_set_abort_hides_bus_error(bool on) { catch_up(); g_abort_hides_bus_error = on; }
 void twai_fake_set_arb_loss(twai_fake_arb_loss_t a) { catch_up(); g_arb_loss = a; }
+void twai_fake_race_next_abort(int64_t lose_after_us) { catch_up(); g_race = true; g_race_lose = lose_after_us; }
 
 /* ---------------------------------------------------------- inspection -- */
 
@@ -1789,6 +1802,8 @@ void twai_fake_reset(void)
     g_ack_errors = false;
     g_tec_model = g_abort_hides_bus_error = false;
     g_arb_loss = TWAI_FAKE_ARB_LOSS_NONE;
+    g_race = false;
+    g_race_lose = g_buf_lose = 0;
     g_air_us = 0;
     g_n_air_id = 0;
     g_acked = true;
@@ -1953,6 +1968,10 @@ static const twai_fake_assumption_t k_assumptions[] = {
      "abort removes it; RESENT); off by default. The loss falls at the end of the "
      "attempt; a RESENT frame wins and is sent one air time later, and a KEPT one "
      "never wins again (assumed)"},
+    {TWAI_FAKE_MEASURED, "gen-inhibit 5.2 item 9: the C3 (2026-09-27); the WiCAN Pro's S3, b_txabort (2026-12-29)",
+     "an abort issued as our frame enters arbitration, which it then loses: on the C3 7 of 8 "
+     "left in the buffer (KEPT), on the Pro's S3 16 of 16 aborted out (ABORTED), the buffer "
+     "free 18 to 41 us after the abort. twai_fake_race_next_abort() puts the next abort there"},
     {TWAI_FAKE_SOURCE, "soc_caps.h (S3 two cores, C3 one); esp_cpu.h; twai_port T12 (2026-11-27)",
      "the S3's other core can queue frames through the driver until it is stalled; "
      "the C3 has no other core to stall"},

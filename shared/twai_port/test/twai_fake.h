@@ -265,6 +265,18 @@ typedef enum {
     TWAI_FAKE_ARB_LOSS_KEPT,
 } twai_fake_arb_loss_t;
 void     twai_fake_set_arb_loss(twai_fake_arb_loss_t a);
+/*
+ * The next abort on a frame that awaits arbitration lands just after the
+ * controller has entered it: the caller's read said awaiting (TS = 0), and
+ * the command finds TS = 1. No critical section can stop the controller. The
+ * frame then loses `lose_after_us` after the abort, or at the end of its air
+ * time with 0, as twai_fake_set_arb_loss() says; with NONE it wins and is
+ * sent. One abort only. gen-inhibit SPEC 5.2 item 9 measured it on each
+ * board's chip: KEPT on the C3 (7 of 8), ABORTED on the WiCAN Pro's S3 (16 of
+ * 16). The choice is the test's, not the chip's: the X2's S3 gave both
+ * (above).
+ */
+void     twai_fake_race_next_abort(int64_t lose_after_us);
 uint32_t twai_fake_arb_lost_aborted(void);
 uint32_t twai_fake_arb_lost_resent(void);
 uint32_t twai_fake_arb_lost_kept(void);
