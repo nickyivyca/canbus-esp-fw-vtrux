@@ -477,8 +477,8 @@ esp_err_t twai_port_install(void)
      * peripheral's reset and the TX pin's routing are inside the install, with
      * the transceiver still in standby.
      *
-     * Not for a kept-driver port set up in listen-only: the driver starts in
-     * normal mode there, so its transceiver stays in standby until the switch
+     * Not for a kept-driver port whose recorded mode is listen-only: its driver
+     * starts in normal mode, so the transceiver stays in standby until the switch
      * below (T14). "Not supported" is a board with no standby line: no wait.
      */
     const bool released = !kept_lom(s_mode);
@@ -510,9 +510,9 @@ esp_err_t twai_port_install(void)
     taskEXIT_CRITICAL(&s_lock);
 
     /*
-     * A kept-driver port set up in listen-only is switched there now, with
-     * the transceiver still in standby, so the controller is never on the
-     * bus in normal mode. Nothing has been sent, so nothing is held.
+     * A kept-driver port whose recorded mode is listen-only is switched there
+     * now, with the transceiver still in standby, so the controller is never on
+     * the bus in normal mode. Nothing has been sent, so nothing is held.
      */
     if (kept_lom(s_mode))
     {
