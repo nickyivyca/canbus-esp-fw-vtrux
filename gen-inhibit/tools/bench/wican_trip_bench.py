@@ -44,7 +44,9 @@ claims and the second is the one that matters on a truck.
 """
 
 import argparse
+import glob
 import json
+import re
 import os
 import sys
 import time
@@ -269,8 +271,9 @@ def play(pcan, kvaser, stim, seconds, mutate=None, drop=(), capture=True):
 # was wrong" are different claims and the first reads as the second.
 #
 # WHERE THESE STRINGS COME FROM. They are returned by gi_block_name() and
-# gi_abort_name() in main/gen_inhibit_core.c, which gen_inhibit.c:1402-1427
-# puts into the JSON verbatim. gi_types.h flags that table LOAD-BEARING
+# gi_abort_name() (in main/gen_inhibit_core.c until 2026-12-31, in
+# main/gi_inhibit_module.c since SPEC 3.4's split), and the page puts them
+# into the JSON verbatim. gi_types.h flags that table LOAD-BEARING
 # precisely because a harness matching on the strings is coupled to it with no
 # compiler error to catch a rename. A rename now breaks this harness LOUDLY
 # (every case reports the wrong reason) rather than silently, which is the
@@ -359,11 +362,16 @@ def check_reason_strings(fw_root):
     never as a pass -- a check whose failure is indistinguishable from success
     is not a check (AGENTS.md).
     """
-    src = os.path.join(fw_root, "main", "gen_inhibit_core.c")
-    if not os.path.isfile(src):
-        return None, ["NOT VERIFIED: no %s" % src]
-    with open(src, encoding="utf-8", errors="replace") as fh:
-        text = fh.read()
+    text, where = "", []
+    for src in sorted(glob.glob(os.path.join(fw_root, "main", "*.c"))):
+        with open(src, encoding="utf-8", errors="replace") as fh:
+            got = fh.read()
+        # the file that DEFINES a lookup, not one that calls it
+        if re.search(r"^[\w \t*]*\bgi_(?:block|abort)_name\s*\([^;{]*\)\s*\{", got, re.M):
+            text += got
+            where.append(os.path.basename(src))
+    if not where:
+        return None, ["NOT VERIFIED: no gi_block_name() or gi_abort_name() is defined in %s" % os.path.join(fw_root, "main")]
     notes = []
     ok = True
     for label, table in (("arm_block", EXPECT_BLOCK),
@@ -376,7 +384,7 @@ def check_reason_strings(fw_root):
             else:
                 ok = False
                 notes.append("  FAIL %-14s %s -> %r NOT FOUND in "
-                             "gen_inhibit_core.c" % (name, label, want))
+                             "%s" % (name, label, want, ", ".join(where)))
     return ok, notes
 
 
