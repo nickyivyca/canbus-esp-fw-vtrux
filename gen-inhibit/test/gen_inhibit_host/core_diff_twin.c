@@ -184,6 +184,12 @@ static void emits(const char *call, int64_t now, const gi_emit_t *a, const gi_em
         const gi_frame_t *x = &a->f[i], *y = &b->f[i];
 #define EM(f) snprintf(w, sizeof w, "emit[%d]." #f, i); cd_same(call, now, w, (int64_t)x->f, (int64_t)y->f);
         EM(id) EM(dlc) EM(kind) EM(have_due) EM(due_us) EM(have_t_rx) EM(t_rx)
+#ifdef GM_PORT_VEHICLE
+        /* spec 3.4 (2026-12-31): bytes that were padding, which the old core has no name for. In an image with
+         * one port and one module they say so, whatever the frame is. */
+        snprintf(w, sizeof w, "emit[%d] port, ext, owner", i);
+        cd_same(call, now, w, x->port | x->ext << 8 | x->owner << 16, GM_PORT_VEHICLE);
+#endif
         for (int k = 0; k < 8; k++)
         {
             snprintf(w, sizeof w, "emit[%d].data[%d]", i, k);
