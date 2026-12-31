@@ -136,8 +136,7 @@ typedef struct
     uint32_t err_min_trip;      /* errors within that window that trip it */
     uint32_t diag_period_ms;    /* per-page diag cadence; section 10 fixes the
                                  * FULL ROTATION at ~1.2 s, so this is
-                                 * 1.2 s / GI_DIAG_PAGES and both move
-                                 * together when a page is added */
+                                 * 1.2 s / the image's number of pages */
     uint32_t max_rx_errors;     /* consecutive hard RX errors -> self-disarm */
     uint32_t build_id;          /* reported in diag, 0x7F3 B0-B3; the image
                                  * hash's first four bytes, byte 0 most

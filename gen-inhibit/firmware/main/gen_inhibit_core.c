@@ -17,6 +17,17 @@
 
 /* ---------------------------------------------------------------- config -- */
 
+/* All the modules' diag pages in this image. */
+static int page_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < GM_N; i++)
+    {
+        n += GM_LIST[i].diag_pages;
+    }
+    return n;
+}
+
 void gi_config_defaults(gi_config_t *c)
 {
     memset(c, 0, sizeof(*c));
@@ -93,12 +104,12 @@ void gi_config_defaults(gi_config_t *c)
 
     /*
      * 240 ms, not 300 (user, 2026-09-29). Section 10's rule is 1.2 s per full
-     * rotation, so the per-page period is 1.2 s / GI_DIAG_PAGES -- five pages at
-     * the old 300 ms took 1.5 s, and the measured cost of that was abort_reason
+     * rotation, so the per-page period is 1.2 s / the image's pages -- five pages
+     * at the old 300 ms took 1.5 s, and the measured cost of that was abort_reason
      * coverage: a reason that clears before 0x7F8's turn never reaches the wire.
-     * A sixth page means 200 ms.
+     * With the engine monitor there are seven, at 171 ms (its spec, M8.3).
      */
-    c->diag_period_ms = 240;
+    c->diag_period_ms = GI_DIAG_ROTATION_MS / (uint32_t)page_count();
 
     /*
      * A run of hard receive errors means the driver is gone underneath us --
@@ -280,16 +291,6 @@ static void build_page(gi_state_t *st, const gi_bus_t *bus, int64_t now, int n,
         }
         n -= GM_LIST[i].diag_pages;
     }
-}
-
-static int page_count(void)
-{
-    int n = 0;
-    for (int i = 0; i < GM_N; i++)
-    {
-        n += GM_LIST[i].diag_pages;
-    }
-    return n;
 }
 
 /* Diag pages go out while a module that has some is armed (spec 10). */

@@ -160,7 +160,8 @@ extern "C" {
  * diag pages themselves.
  */
 #define GI_DIAG_ID_SKIPS    0x7F9
-#define GI_DIAG_PAGES       5
+#define GI_DIAG_PAGES       5       /* the inhibit's; a module can add its own */
+#define GI_DIAG_ROTATION_MS 1200    /* all the image's pages, once (spec 10) */
 
 /*
  * 2: added diag_flags bit4 (shutdown suppression) and bit5 (inhibit live).

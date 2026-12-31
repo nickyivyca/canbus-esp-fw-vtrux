@@ -83,6 +83,27 @@ static const char *trip_name(em_trip_t why)
     return "?";
 }
 
+em_wait_t em_shown_wait(const em_t *m)
+{
+    const bool starting = m->mode != EM_OFF && m->trip == EM_TRIP_NONE && !m->run.on;
+    return starting ? m->run.wait : EM_WAIT_NONE;
+}
+
+bool em_monitors_live(const em_signals_t *sig, int64_t now)
+{
+    return !sig->status_frozen && sig->monitors_seen.have
+           && now - sig->monitors_seen.at <= EM_FRESH_US;
+}
+
+uint8_t em_monitors_done(const em_signals_t *sig)
+{
+    if (!sig->monitors_seen.have)
+    {
+        return EM_MONITORS_NOT_RECEIVED;
+    }
+    return (uint8_t)((sig->bit_b5 ? 1 : 0) + (sig->bit_b7 ? 1 : 0));
+}
+
 /* A torque in Nm, with the sign of one under 1 Nm kept. */
 #define NM_FMT          "%s%d.%03d"
 #define NM_ARGS(mnm)    ((mnm) < 0 ? "-" : ""), abs((int)(mnm)) / 1000, \
@@ -92,13 +113,7 @@ int em_json(const em_t *m, const char *ic_trip, int64_t now, char *buf,
             size_t buflen)
 {
     const em_signals_t *s = &m->sig;
-    /* Nothing waits for a start in Off, after a trip or in a run. */
-    const bool starting = m->mode != EM_OFF && m->trip == EM_TRIP_NONE && !m->run.on;
-    const bool live = !s->status_frozen && s->monitors_seen.have
-                      && now - s->monitors_seen.at <= EM_FRESH_US;
-    const char *done = !s->monitors_seen.have ? "null"
-                     : (s->bit_b5 && s->bit_b7) ? "2"
-                     : (s->bit_b5 || s->bit_b7) ? "1" : "0";
+    static const char *const done[] = { "0", "1", "2", "null" };
 
     return snprintf(buf, buflen,
                     "\"engine_monitor\":{\"mode\":\"%s\",\"off_reason\":\"%s\","
@@ -111,11 +126,12 @@ int em_json(const em_t *m, const char *ic_trip, int64_t now, char *buf,
                     mode_name(m->mode),
                     m->mode == EM_OFF ? off_name(m->off_why) : "",
                     m->run.on ? "true" : "false",
-                    starting ? wait_name(m->run.wait) : "",
+                    wait_name(em_shown_wait(m)),
                     end_name(m->run.last_end),
                     trip_name(m->trip),
                     m->trip == EM_TRIP_INTERCEPT ? ic_trip : "",
                     (int)s->engine_rpm, NM_ARGS(m->torque_mnm),
                     NM_ARGS(em_cap_mnm(s->engine_rpm)), EM_CAP_ZERO_RPM,
-                    m->running_us / 1000, done, live ? "true" : "false");
+                    m->running_us / 1000, done[em_monitors_done(s)],
+                    em_monitors_live(s, now) ? "true" : "false");
 }
