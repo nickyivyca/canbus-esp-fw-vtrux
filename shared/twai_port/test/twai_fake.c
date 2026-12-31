@@ -2149,9 +2149,10 @@ static const twai_fake_assumption_t k_assumptions[] = {
      "an abort at the entry of a frame that wins: with the next frame loaded at TBS = 1, 668 "
      "error frames in 690 aborts and 655 in 665; with the load held back until TS = 0, none in "
      "691. So the frame is still on the wire at TBS = 1, and a load then spoils it"},
-    {TWAI_FAKE_MEASURED, "txabort_full.json (2026-09-27, C3) and b_txabort.json (2026-12-29, the Pro's S3), idle",
+    {TWAI_FAKE_MEASURED, "txabort_full.json (2026-09-27, C3), b_txabort.json (2026-12-29, the Pro's S3) and four T19 runs "
+     "(the X2's S3: bench_probe_35b59913, _deaf269f, _ea96a2ce, _eee1d24c_5), idle",
      "an abort a few us or more into the frame leaves TBS = 0 with TS = 1, and the frame completes: 37 of 37 "
-     "on each chip, the first 2 to 3 us after the driver took the frame. So the early free has "
+     "in each run, the first 2 to 4 us after the driver took the frame. So the early free has "
      "a window from the entry, which the test gives"},
     {TWAI_FAKE_ASSUMED, "the C3: no abort at the entry of a frame that wins is measured",
      "whether its buffer comes free early too. The test chooses, not the chip"},

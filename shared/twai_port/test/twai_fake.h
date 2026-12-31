@@ -305,6 +305,9 @@ uint32_t twai_fake_entries_lost(void);
  * at most `within_us` after the frame's start does this (0: only at the start
  * itself). A later abort does not: TBS stays 0 until the frame ends, as
  * measured on both chips. Less than 0 (the default): never. TIMED only.
+ *   The window counts from the frame's first attempt. An abort in a retry of a
+ *   frame that nobody acknowledges is not an early free, so do not give a
+ *   window longer than one air time there: it has no meaning.
  *   The frame then ends as it would have: sent, or lost as
  *   twai_fake_race_next_abort(), twai_fake_enter_arbitration() and
  *   twai_fake_set_arb_loss() say. A lost one is gone: ABORTED, RESENT and KEPT

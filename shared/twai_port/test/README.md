@@ -310,8 +310,12 @@ part rests on** (2026-12-30):
 | TS 1 to the frame's very end | assumed | assumed |
 | a load gives one bus error, and the loaded frame goes out whole | assumed. A few loads gave a frame with mixed data (5 in 690 aborts, 1 in 665), which is not modelled | assumed |
 
-The X2's S3 has no such measurement. So the test chooses, and not the fake's
-chip.
+On the X2's S3 only the third row is measured. In each of four T19 probe runs
+(`bench_probe_35b59913`, `bench_probe_deaf269f`, `bench_probe_ea96a2ce` and
+`bench_probe_eee1d24c_5`, phase idle), 37 of 37 aborts left TBS 0, the first 3
+or 4 us after the driver took the frame. The first two rows are not measured
+there: none of the 239 aborts in each run read TBS 1 with TS 1 straight after
+it. So the test chooses, and not the fake's chip.
 
 Not modelled: arbitration (but that one loss, and an entry at a time that the
 test gives), error frames, error counters that
