@@ -249,7 +249,30 @@ verification"; charge-interposer reviewer, 2026-10-31).
   where nothing is measured, and does not use the abort. Reporting it
   unsupported there, rather than shipping an unmeasured file, keeps the
   port from claiming behaviour nobody has checked.
-- **Status:** validated for the C3; unsupported elsewhere by design.
+- **"Empty" needs TS = 0 too** (user, 2026-12-31, Q201, in the gen-inhibit
+  reviewer's session). Until then "empty" was TBS = 1 alone.
+  - **What exposed it:** gen-inhibit's test build with T23, on the WiCAN Pro
+    (2026-12-30) and the WiCAN OBD (2026-12-31); gen-inhibit
+    `VERIFICATION.md` 12.4, `25838863` and `885ec416`. An abort that landed as
+    a page started released the buffer with the page still going out. The
+    project then loaded its next frame.
+  - **The effect, on the WiCAN OBD:** in 22 of 25 short arms one `0x051` was
+    the right answer up to a bit and then the last page's bits, with a good
+    CRC. Some of them had a torque command that nobody gave.
+  - **With TS = 0 in the rule** (`34d30c73`), the same test on the WiCAN OBD
+    gave no such frame, no error frame and no lost answer (gen-inhibit
+    `VERIFICATION.md` 12.4, `a309c337`).
+  - **The chip documents** do not describe the case, and none contradicts the
+    rule: the C3's and the S3's technical reference manuals (v1.4 and v1.8)
+    and both errata (v1.4).
+  - **Just after a start:** the SJA1000 data sheet, p. 30, note 3, says that
+    TS = 1 with RS = 1 can mean that the controller waits for an idle bus. The
+    state then reads "transmitting". That can delay a project's first frame.
+  - **The driver's own queue has no such look:** ESP-IDF loads its next queued
+    frame without reading TS (`twai.c:201, 235`). So the rule helps a project
+    that hands over one frame at a time. T17 clears the queue before its abort.
+- **Status:** validated for the C3 and, with T19, the S3; unsupported
+  elsewhere by design.
 
 ### T9. Rules
 - **Basis:** the contract: every wait inside the port is bounded within
@@ -525,9 +548,19 @@ verification"; charge-interposer reviewer, 2026-10-31).
   - **Why it stays:** at TEC 0 a success leaves the same register state.
     Counting those frames as removed would count most sends on a healthy
     bus as failed.
+- **The wait is for an empty buffer as T8 has it** (user, 2026-12-31, Q201):
+  the driver can hold no frame while an aborted frame is still going out, and
+  reset mode would cut that frame.
+  - **The state is not new** (charge-interposer reviewer, 2026-12-31): the
+    X2's T19 run `bench_t19_843558ae` entered reset mode with TBS = 1 and
+    TS = 1, in `held` and in the first switches of `switchloop-noack`.
+  - **No wait if no frame was sent since the install:** TS = 1 then means that
+    the controller waits for an idle bus.
 - **Status:** validated for the frames queued behind the head; basis
   pending for the abort and the wait: T19's no-acknowledge measurement on
-  the S3, of what an abort does during an attempt.
+  the S3, of what an abort does during an attempt. Also not measured: how
+  long TS stays 1 after such an abort with no acknowledge. The interposer
+  repeats T19's `held` and `switchloop-noack` before its next re-pin.
 
 ### T18. The bus-error count is exact up to the switch
 - **Basis:** requirement (f) (user, 2026-10-22, from the interposer's
