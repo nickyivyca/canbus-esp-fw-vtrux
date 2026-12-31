@@ -730,19 +730,19 @@ static void force_done(void)
  * driver then holds nothing, and reset mode would cut that frame. So the
  * step waits, in the same bound, while the buffer reads "transmitting". There
  * is no abort command, and nothing is counted: no frame of ours is left.
+ * Not called when no frame was sent since the install: TS = 1 then means that
+ * the controller waits for an idle bus, and there is no frame to cut.
+ * The bus state for T21 is from a read after the buffer read that ends the
+ * wait, so a frame that ends in bus-off just before that read is seen.
  * Returns false if the wait ran out, for the fallback.
  */
 static bool switch_wait_wire(twai_port_switch_report_t *rep, bool *ended_bus_off)
 {
-    if (twai_port_ll_buf_state() != TWAI_PORT_BUF_TRANSMITTING)
-    {
-        return true;
-    }
+    twai_status_info_t st;
     const int64_t t0 = esp_timer_get_time();
-    do
+    while (twai_port_ll_buf_state() == TWAI_PORT_BUF_TRANSMITTING)
     {
         const int64_t waited = esp_timer_get_time() - t0;
-        twai_status_info_t st;
         *ended_bus_off = read_status(&st) == ESP_OK && st.state != TWAI_STATE_RUNNING;
         rep->abort_wait_us = (waited <= 0) ? 0u
                            : (waited >= (int64_t)UINT32_MAX) ? UINT32_MAX
@@ -753,7 +753,8 @@ static bool switch_wait_wire(twai_port_switch_report_t *rep, bool *ended_bus_off
             return false;
         }
         esp_rom_delay_us(SWITCH_ABORT_WAIT_STEP_US);
-    } while (twai_port_ll_buf_state() == TWAI_PORT_BUF_TRANSMITTING);
+    }
+    *ended_bus_off = read_status(&st) == ESP_OK && st.state != TWAI_STATE_RUNNING;
     return true;
 }
 
@@ -789,13 +790,14 @@ static bool switch_wait_wire(twai_port_switch_report_t *rep, bool *ended_bus_off
  * on the C3 for a frame awaiting (2026-09-27, reverse-it
  * projects/vtrux/notes/artifacts/gen-inhibit/runs/txabort_full.json). So
  * the port goes by the buffer's state the abort met:
- *   - awaiting: removed by the abort, never sent;
+ *   - awaiting: counted as removed by the abort. The frame can start between
+ *     the read and the command, and can then be sent: a known limit;
  *   - empty: it had ended before the abort: sent, unless the driver counted
  *     a failure (single-shot);
  *   - in transmission: the attempt runs to its end. Sent only if the driver
  *     counted no failure, no bus error and no lost arbitration in the wait,
- *     and TEC, read with the count and at the read that finds the frame
- *     gone, fell or stayed at 0. A success lowers TEC by 1 (to no less than
+ *     and TEC, read with the count and after the wait's last buffer read,
+ *     fell or stayed at 0. A success lowers TEC by 1 (to no less than
  *     0); a failed attempt raises it by 8, or leaves it as it was when
  *     error-passive and nobody acknowledges (ISO 11898-1's exception). The
  *     bus error alone is not enough on the S3: in T19 run
@@ -827,11 +829,17 @@ static bool switch_wait_wire(twai_port_switch_report_t *rep, bool *ended_bus_off
  * 2026-11-28), and the 1 ms bound is 1 ms of elapsed time. Both are read
  * just after each status read, from just after the abort.
  *
+ * THE LAST STATUS READ comes after the buffer read that ends the wait. The
+ * driver can hold no frame while that frame is still going out (Q201), so it
+ * can fail, lose or take the controller to bus-off after the status read of
+ * the same turn. The errors, TEC and the bus state are from this last read.
+ *
  * `recorded` is s_ring_n with sends refused. Fills held, head_aborted,
  * head_sent, abort_wait_us, abort_timed_out and driver_tx_stuck. Returns
  * false if the wait ran out; the frame in the buffer is then still in held.
- * `ended_bus_off`: the step's last status read, the first one when there is
- * no wait, found the driver not running (bus-off or recovering), for T21.
+ * `ended_bus_off`: the step's last status read, the first one when no frame
+ * was sent since the install, found the driver not running (bus-off or
+ * recovering), for T21.
  */
 static bool switch_empty_buffer(twai_port_switch_report_t *rep,
                                 uint32_t recorded, bool *ended_bus_off)
@@ -858,7 +866,8 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
             return false;   /* T20: the fallback, without the wait */
         }
 #endif
-        return switch_wait_wire(rep, ended_bus_off);
+        /* No frame since the install: nothing to wait for (above). */
+        return recorded == 0 || switch_wait_wire(rep, ended_bus_off);
     }
 
     /* The events up to the abort, kept for the project (T18), so the head
@@ -877,8 +886,6 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
     int64_t waited = 0;
     bool gone = false;
     bool buf_empty = false;
-    bool bus_error = false;
-    bool arb_lost = false;
     for (;;)
     {
         const bool read = read_status(&st) == ESP_OK;
@@ -889,17 +896,11 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
                                                  : twai_port_ll_buf_state())
                     == TWAI_PORT_BUF_EMPTY;
         waited = esp_timer_get_time() - t0;
-        if (read && st.bus_error_count != bus_errors_before)
-        {
-            bus_error = true;
-        }
-        if (read && st.arb_lost_count != arb_lost_before)
-        {
-            arb_lost = true;
-        }
         if (read && st.msgs_to_tx == 0 && buf_empty && !FORCED_NOW())
         {
             gone = true;
+            (void)read_status(&st);     /* the last status read, above */
+            *ended_bus_off = st.state != TWAI_STATE_RUNNING;
             break;
         }
         if (waited >= SWITCH_ABORT_WAIT_MAX_US)
@@ -916,8 +917,10 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
      * refused and the queue empty, only the frame in the buffer can raise
      * either. */
     (void)switch_poll();
-    /* TEC from the read that found the frame gone: a success lowers it by 1
-     * or leaves it at 0 (see SENT OR REMOVED above). */
+    /* All three from the last status read. The driver's two counts only rise.
+     * A success lowers TEC by 1 or leaves it at 0 (see SENT OR REMOVED above). */
+    const bool bus_error = st.bus_error_count != bus_errors_before;
+    const bool arb_lost = st.arb_lost_count != arb_lost_before;
     const bool tec_says_sent = st.tx_error_counter < tec_before
                                || (tec_before == 0 && st.tx_error_counter == 0);
     taskENTER_CRITICAL(&s_lock);
