@@ -13,6 +13,8 @@
 #include "shim_harness.h"
 #include "gen_inhibit.h"
 #include "gen_inhibit_core.h"
+#include "gi_sched.h"           /* case 118 */
+#include "twai_fake.h"          /* case 117: an early free */
 
 #include "driver/twai.h"
 #include "esp_log.h"
@@ -7648,6 +7650,197 @@ static void case_no_arb_object_without_the_switch(void)
     case_end();
 }
 
+/* ------------- the buffer free while the frame still goes out (Q201), 2026-12-31 -- */
+
+/*
+ * Give frames until a page is handed over: the time, or -1. No frame follows. The
+ * worker books an answer as sent at the next received frame, and a page goes out
+ * then, so this gives a 0x592 after each 0x051 and looks (keep_alive() gives the
+ * other frames of the set, 10 ms apart, and a page is over by its return).
+ */
+static int64_t et_page_starts(uint8_t *ctr)
+{
+    static const uint8_t KEY[8] = { 0x10 };
+    ft_run(4000);                       /* a page already on the wire ends, */
+    ft_deliver(0x592, KEY, 8);          /* and is booked */
+    ft_run(50);
+    if (cls_num("telemetry", "held") == 1) { return ft_now(); }
+    for (int i = 0; i < 400; i++)
+    {
+        uint8_t cmd[6];
+        memcpy(cmd, VCM, sizeof(cmd));
+        cmd[5] = (uint8_t)((*ctr)++ & 0x0F);
+        ft_deliver(0x051, cmd, 6);
+        ft_run(1000);
+        ft_deliver(0x592, KEY, 8);
+        ft_run(50);
+        if (cls_num("telemetry", "held") == 1) { return ft_now(); }
+        keep_alive(1000, ctr);
+    }
+    return -1;
+}
+
+/*
+ * CASE 117 -- AN ANSWER BEHIND A PAGE THAT GOES ON AFTER ITS ABORT. The page
+ * awaits arbitration and enters it as the abort lands. That frees the buffer at
+ * once (TBS = 1) with the page still on the wire (TS = 1) for 3 ms. The answer
+ * must not be loaded before the page's end, and must go out within about 1 ms
+ * after it, with no other frame to wake the worker.
+ */
+static void case_answer_after_an_early_free(void)
+{
+    case_begin("case 117: an answer waits for the end of the page that it aborted, "
+               "and no longer (Q201)");
+    setup();
+    uint8_t ctr = 0x30;
+    go_live();
+    keep_alive(100000, &ctr);
+    CHECK(json_has("\"inhibit_live\":true"), "PRECONDITION: not live: %s", stats());
+    static const uint32_t PAGES[] = { 0x7F1, 0x7F2, 0x7F3, 0x7F8, 0x7F9 };
+    for (int i = 0; i < 5; i++) { ft_set_air_time_id(PAGES[i], 3000); }
+    ft_set_air_time_id(0x051, 200);
+    twai_fake_set_early_free(1000000);
+
+    for (int round = 0; round < 3; round++)
+    {
+        const uint32_t freed = twai_fake_early_frees();
+        for (int i = 0; i < 5; i++) { ft_stall_id(PAGES[i], 100); }
+        CHECK(et_page_starts(&ctr) >= 0, "PRECONDITION: no page in the controller: %s", stats());
+        const int wire = ft_wire_count_id(0x051);
+        uint8_t cmd[6];
+        memcpy(cmd, VCM, sizeof(cmd));
+        cmd[5] = (uint8_t)(ctr++ & 0x0F);
+        for (int i = 0; i < 5; i++) { ft_stall_id(PAGES[i], 0); }
+        twai_fake_race_next_abort(0);
+        const int64_t t0 = ft_now();
+        ft_deliver(0x051, cmd, 6);
+        ft_run(500);
+        CHECK(twai_fake_early_frees() == freed + 1,
+              "PRECONDITION: the page was not freed early: %s", stats());
+        CHECK(ft_wire_count_id(0x051) == wire && cls_num("inhibit", "handed") == cls_num("inhibit", "sent"),
+              "the answer was loaded with the page still on the wire: %s", stats());
+        /* Nothing more is received. The page ends 3 ms after its abort. */
+        while (ft_wire_count_id(0x051) == wire && ft_now() - t0 < 100000) { ft_run(100); }
+        CHECK(ft_wire_count_id(0x051) == wire + 1 && ft_now() - t0 <= 3000 + 1000 + 200 + 200,
+              "round %d: the answer went out %lld us after its command: %s", round,
+              (long long)(ft_now() - t0), stats());
+    }
+    CHECK(twai_fake_tx_spoilt() == 0, "%u frames were spoilt on the wire",
+          (unsigned)twai_fake_tx_spoilt());
+    CHECK(json_need("\"skipped\":") == 0, "an answer was skipped: %s", stats());
+    twai_fake_set_early_free(-1);
+    teardown();
+    case_end();
+}
+
+/* A controller for the scheduler alone: what the buffer reads, step by step. */
+static struct
+{
+    gs_buf_t state;
+    bool     busy;          /* the driver counts a frame */
+    int      submits, aborts, reads;
+    bool     refuse;
+} et_dev;
+
+static bool et_submit(void *ctx, const gi_frame_t *f)
+{
+    et_dev.submits++;
+    if (et_dev.refuse) { return false; }
+    et_dev.busy = true;
+    et_dev.state = GS_BUF_AWAITING;
+    return true;
+}
+static gs_buf_t et_abort(void *ctx)
+{
+    const gs_buf_t was = et_dev.state;
+    if (was == GS_BUF_AWAITING) { et_dev.aborts++; }
+    return was;
+}
+static gs_buf_t et_state(void *ctx) { et_dev.reads++; return et_dev.state; }
+static bool     et_out(void *ctx)   { return et_dev.busy; }
+static uint32_t et_rx(void *ctx)    { return 0; }
+static int64_t  et_now(void *ctx)   { static int64_t t; return t += 100; }
+static void     et_spin(void *ctx, uint32_t us) { }
+static const gs_hal_t ET_HAL = {
+    .submit = et_submit, .abort_if_awaiting = et_abort, .buf_state = et_state,
+    .outstanding = et_out, .rx_waiting = et_rx, .now_us = et_now, .spin_us = et_spin,
+};
+
+static bool et_queue(gs_t *s, gs_class_t cls, int64_t now)
+{
+    gi_frame_t f = { .id = cls == GS_CLASS_INHIBIT ? 0x051 : 0x7F1, .dlc = 6,
+                     .kind = cls == GS_CLASS_INHIBIT ? GI_TX_INHIBIT : GI_TX_DIAG };
+    if (cls == GS_CLASS_INHIBIT) { (void)gs_command_received(s, now); }
+    return gs_queue_frame(s, cls, &f, now);
+}
+
+/* CASE 118 -- THE SCHEDULER'S HALF: step 4, when an answer waits, and the longest
+ * abort without one from an earlier arm. */
+static void case_nothing_loaded_while_transmitting(void)
+{
+    static gs_t s;
+    case_begin("case 118: the scheduler loads nothing while the buffer reads "
+               "TRANSMITTING (Q201)");
+
+    /* A fresh arm, nothing held, the buffer transmitting: just after an install,
+     * or behind a frame of the last arm. A page and an answer both wait. */
+    memset(&et_dev, 0, sizeof et_dev);
+    et_dev.state = GS_BUF_TRANSMITTING;
+    gs_init(&s, &ET_HAL);
+    CHECK(!gs_answer_waits(&s), "an empty queue waits");
+    CHECK(et_queue(&s, GS_CLASS_TELEMETRY, 0), "not queued");
+    gs_tick(&s, 10);
+    CHECK(et_dev.submits == 0 && !gs_answer_waits(&s), "a page was loaded, or it wakes the worker");
+    CHECK(et_queue(&s, GS_CLASS_INHIBIT, 20), "not queued");
+    gs_tick(&s, 20);
+    CHECK(et_dev.submits == 0 && gs_answer_waits(&s), "the answer was loaded, or does not wait");
+    et_dev.state = GS_BUF_EMPTY;
+    gs_tick(&s, 900);
+    CHECK(et_dev.submits == 1 && !gs_answer_waits(&s), "the answer did not go at EMPTY");
+    CHECK(gs_stats(&s)->cls[GS_CLASS_INHIBIT].max_queue_us == 880, "its wait reads %u",
+          (unsigned)gs_stats(&s)->cls[GS_CLASS_INHIBIT].max_queue_us);
+
+    /* A refused hand-over still counts, and the answer still waits. */
+    memset(&et_dev, 0, sizeof et_dev);
+    et_dev.refuse = true;
+    gs_init(&s, &ET_HAL);
+    (void)et_queue(&s, GS_CLASS_INHIBIT, 0);
+    gs_tick(&s, 0);
+    CHECK(gs_stats(&s)->cls[GS_CLASS_INHIBIT].refused == 1, "a refusal was not counted");
+
+    /* A withdrawn answer held past the bound, with the next one queued: no short
+     * wait, because each pass reads the buffer for 1 ms. Before the bound, yes. */
+    memset(&et_dev, 0, sizeof et_dev);
+    gs_init(&s, &ET_HAL);
+    (void)et_queue(&s, GS_CLASS_INHIBIT, 0);
+    gs_tick(&s, 0);
+    et_dev.state = GS_BUF_TRANSMITTING;             /* and it never ends */
+    (void)et_queue(&s, GS_CLASS_INHIBIT, 10000);    /* its deadline: withdrawn */
+    gs_tick(&s, 10010);
+    CHECK(gs_answer_waits(&s), "before the bound the next answer does not wait");
+    gs_tick(&s, 12000);
+    CHECK(s.held && s.aborting && s.abort_past_bound && !gs_answer_waits(&s),
+          "past the bound the worker still looks at every tick");
+
+    /* An abort begun in an earlier arm is not in abort_max_us; the next one is. */
+    gs_rearm(&s, &ET_HAL, GS_CLASS_INHIBIT);
+    et_dev.state = GS_BUF_EMPTY;
+    et_dev.busy = false;
+    gs_tick(&s, 100000000);
+    CHECK(!s.held && gs_stats(&s)->abort_max_us == 0, "a carried abort reads %u us",
+          (unsigned)gs_stats(&s)->abort_max_us);
+    (void)et_queue(&s, GS_CLASS_TELEMETRY, 100000100);
+    gs_tick(&s, 100000100);
+    (void)et_queue(&s, GS_CLASS_INHIBIT, 100000200);
+    gs_tick(&s, 100000200);                         /* aborts the page */
+    et_dev.state = GS_BUF_EMPTY;
+    et_dev.busy = false;
+    gs_tick(&s, 100000500);
+    CHECK(gs_stats(&s)->abort_max_us == 300, "this arm's own abort reads %u us",
+          (unsigned)gs_stats(&s)->abort_max_us);
+    case_end();
+}
+
 /* ------------------------- trip 6, any 10 wherever they fall, 2026-12-13 -- */
 
 /* n rounds of gate_round()'s frames, 30 ms each (cases 93 and 94). */
@@ -9630,6 +9823,8 @@ int main(int argc, char **argv)
     case_error_interrupt_takes_the_lock();
     case_owned_when_the_stock_tasks_wake();
     case_no_arb_object_without_the_switch();
+    case_answer_after_an_early_free();
+    case_nothing_loaded_while_transmitting();
 
     printf("\n%s\n", g_fail ? "FAILURES" : "all shim cases pass");
     return g_fail ? 1 : 0;

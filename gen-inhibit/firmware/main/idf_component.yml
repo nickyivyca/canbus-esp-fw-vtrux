@@ -43,10 +43,12 @@ dependencies:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/can_port
     version: "2026.12.30.3"
+  # CANDIDATE, NOT FOR MERGE (Q201): twai_port alone is at a commit of
+  # shared/twai_port/empty-after-ts-2026.12.31, not at the tag.
   vtrux/twai_port:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/twai_port
-    version: "2026.12.30.3"
+    version: "24b602e5140f214dc8cff9f8f22e293cb846e24b"
   # Every software restart takes port 0 off the bus first (spec 3, port step
   # 1c): the guard sets its own link-time wrap, so depending on it is enough.
   vtrux/restart_guard:

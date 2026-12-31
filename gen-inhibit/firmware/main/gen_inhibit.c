@@ -753,6 +753,10 @@ static IRAM_ATTR gs_buf_t buf_from_port(twai_port_buf_t b)
 static gs_buf_t dev_buf_state(void *ctx)
 {
     (void)ctx;
+    if (!can_is_enabled())
+    {
+        return GS_BUF_EMPTY;    /* no driver: its registers say nothing */
+    }
     return buf_from_port(twai_port_buf_state());
 }
 
@@ -2162,7 +2166,16 @@ static void gen_inhibit_task(void *arg)
          */
         const uint32_t rx_waiting =
             gs_timed_in_flight(&s_sched) ? can_msgs_to_rx() : 0;
-        esp_err_t rx_err = twai_port_receive(&rx, pdMS_TO_TICKS(GEN_INHIBIT_RX_TIMEOUT_MS));
+        /*
+         * ONE TICK, 1 ms, WHILE AN ANSWER WAITS (Q201, a draft until the user's
+         * yes). A page that the answer aborted as it started goes on for up to
+         * its length, and nothing wakes the worker at its end. With the long
+         * wait the answer then went out after the next received frame, 3 to 10
+         * ms late (the tester's runs abort_arb_obd_885ec416).
+         */
+        const TickType_t rx_wait = gs_answer_waits(&s_sched)
+                                   ? 1 : pdMS_TO_TICKS(GEN_INHIBIT_RX_TIMEOUT_MS);
+        esp_err_t rx_err = twai_port_receive(&rx, rx_wait);
         if (rx_err != ESP_OK)
         {
             /*

@@ -209,6 +209,7 @@ void gs_rearm(gs_t *s, const gs_hal_t *hal, gs_class_t timed)
     s->abort_since = abort_since;
     s->abort_cmds_this = abort_cmds_this;
     s->abort_past_bound = abort_past_bound;
+    s->abort_carried = aborting;
     s->held_booked = held_booked;
     /*
      * SPEC 5.2 ITEM 6 (2026-09-29): declare the carried-over frame, because this
@@ -568,6 +569,7 @@ static void begin_abort(gs_t *s, int64_t now)
     s->abort_since = now;
     s->abort_cmds_this = 0;
     s->abort_past_bound = false;
+    s->abort_carried = false;
     s->st.aborts++;
 
     /*
@@ -674,7 +676,8 @@ static bool abort_step(gs_t *s, int64_t now)
     if (b == GS_BUF_EMPTY)
     {
         const int64_t took = now - s->abort_since;
-        if (took > 0 && (uint32_t)took > s->st.abort_max_us)
+        if (!s->abort_carried
+            && took > 0 && (uint32_t)took > s->st.abort_max_us)
         {
             s->st.abort_max_us = (uint32_t)took;
         }
@@ -927,6 +930,18 @@ void gs_tick(gs_t *s, int64_t now)
          * order, not a race.
          */
         if (sl->f.have_due && now < sl->f.due_us)
+        {
+            return;
+        }
+        /*
+         * NOT WHILE THE CONTROLLER IS STILL SENDING (Q201, a draft until the
+         * user's yes). The driver can hold nothing with a frame of ours still
+         * on the wire: an abort that met it as it started. What is loaded then
+         * takes its place on the wire. The step 3 loop does not cover it: past
+         * the bound a page's loop ends, and a new arm begins with no loop. The
+         * next look is soon if an answer waits (gs_answer_waits()).
+         */
+        if (s->hal->buf_state(s->hal->ctx) == GS_BUF_TRANSMITTING)
         {
             return;
         }
@@ -1269,6 +1284,13 @@ bool gs_timed_in_flight(const gs_t *s)
 {
     return s->held && s->held_class == s->timed_class && !s->aborting
         && s->held_deadline_n == s->deadline_n && !credit_held(s);
+}
+
+bool gs_answer_waits(const gs_t *s)
+{
+    return s->q[GS_CLASS_INHIBIT].n > 0
+        && !(s->held && s->held_class == GS_CLASS_INHIBIT && s->aborting
+             && s->abort_past_bound);
 }
 
 bool gs_inhibit_outstanding(const gs_t *s)

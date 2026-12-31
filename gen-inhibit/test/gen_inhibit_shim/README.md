@@ -95,6 +95,14 @@ counts themselves are tested in `shared/twai_port/`. Case 116, in `shim_test`,
 shows that the page has no such object without the switch. The mutants A01 to
 A04 are the can-fail.
 
+**Cases 117 and 118: nothing is loaded while the controller still sends** (Q201).
+An abort can free the buffer as its frame starts, with that frame still on the
+wire. Case 117 makes that with the fake's `twai_fake_set_early_free()`: the answer
+waits for the page's end and goes out within about 1 ms of it, with no received
+frame to wake the worker. Case 118 runs `gi_sched.c` alone against a controller of
+five variables: what the buffer reads, when an answer waits, and the longest abort
+without one from an earlier arm. The mutants Q01 to Q05 are the can-fail.
+
 `shim_test_pro` is `shim_test`'s sources and cases in the WiCAN Pro's
 configuration (`SHIM_TWO_CORES=1`; spec 2 and 12.4, "Per board"): two cores,
 the worker on core 1, and `vtrux/twai_port`'s ESP32-S3 register file. So
