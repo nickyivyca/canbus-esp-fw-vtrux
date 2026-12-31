@@ -4,7 +4,7 @@
 the gen-inhibit reviewer's session. Added the same day (user, Q187): M2.7, M2.8, M3.6, M3.7,
 the 0.1 s in M4, M5.6, M7.3, M7.4 and the switches in M9.1. Approved on 2026-12-30: M8's
 requests, status and rules (user, Q188, Q196), and the numbers in M7 and M9.1 and the sudden end
-(user, Q189). M2 to M7 are in code, and no image has it yet.
+(user, Q189). Approved on 2026-12-31: M8.3's diag frames (user, Q204). M2 to M7 are in code, and no image has it yet.
 
 - **Why** each requirement is written as it is: `VALIDATION.md`, beside this file.
 - **The project's spec,** `gen-inhibit/SPEC.md`, covers the shared `0x051` intercept, the
@@ -176,8 +176,10 @@ The page keeps the first trip's reason.
    module was armed. The causes are gen-inhibit SPEC 8.1 rows 7 and 9, and a driver reinstall
    that fails (row 5). The module goes to Off, and a run ends. This is not a trip.
 
-3. The same goes on the bus in a diag frame of its own, ID [to be chosen, not `0x7F4`],
-   generated from the published DBC.
+3. The same goes on the bus in two diag frames of the module's own, `0x7FA` and `0x7FB`
+   (*2026-12-31, user, Q204*). The layout, and when they are sent, are in
+   `diag/engmon_diag_schema.md`; the firmware's table is generated from the DBC beside it. The
+   schema has its own version. The inhibit's frames do not change.
 4. **The module can be armed with the inhibit off.** An arm brings the bus up in normal mode.
    The bus is released when the module and the inhibit are both off. The module cannot be
    armed in OBSERVE, and OBSERVE is refused while the module is armed.
@@ -221,6 +223,6 @@ The page keeps the first trip's reason.
    that we have seen started while the speed rose. The first runs hold 1800, 1900, 2000 and
    2100 rpm for 25 s each, and M6.3 has the fallback.
 2. *Closed 2026-12-30 (user, Q189):* a run ends suddenly, with no ramp (M4.2).
-3. The diag frame's ID (M8.3).
+3. *Closed 2026-12-31 (user, Q204):* the diag frames are `0x7FA` and `0x7FB` (M8.3).
 4. Above about 3000 rpm the engine model rests on one event, the runaway of 2026-06-17. The
    cap's results do not.

@@ -348,20 +348,28 @@ static void case_em_one_answer(void)
     gi_config_defaults(&cfg);
     memset(&ic, 0, sizeof ic);
     memset(&out, 0, sizeof out);
+    /* The list of this image (gm_list.h): the module is 0, the inhibit 1. */
+    CHECK(GM_N == 2 && GM_LIST[0].decide == gm_em_decide && GM_LIST[1].decide == gm_inh_decide,
+          "the list's order");
     gi_ic_take(&ic, &cfg, 6, VCM, 1000);
-    CHECK(gi_ic_answer_module(&ic, mine, 1000, &out) && out.n == 1, "the module's was refused");
-    CHECK(!gi_ic_answer_module(&ic, mine, 1000, &out) && out.n == 1, "the module answered twice");
+    gi_ic_set_asking(&ic, 0);
+    CHECK(gi_ic_answer_bytes(&ic, mine, 1000, &out) && out.n == 1, "the module's was refused");
+    CHECK(!gi_ic_answer_bytes(&ic, mine, 1000, &out) && out.n == 1, "the module answered twice");
+    gi_ic_set_asking(&ic, 1);
     CHECK(gi_ic_answer(&ic, GI_INHIBIT, GI_ANSWER_ZERO_TORQUE, 6, VCM, 1000, &out) == GI_ABORT_NONE
           && out.n == 1, "the inhibit answered after the module");
-    CHECK(ic.emit_refused == 2 && ic.module_sent, "refused %u", (unsigned)ic.emit_refused);
+    CHECK(ic.emit_refused == 2 && gi_ic_owner(&ic) == 0 && out.f[0].owner == 0,
+          "refused %u, owner %d", (unsigned)ic.emit_refused, gi_ic_owner(&ic));
 
     memset(&out, 0, sizeof out);
     gi_ic_take(&ic, &cfg, 6, VCM, 11000);
     (void)gi_ic_answer(&ic, GI_INHIBIT, GI_ANSWER_ZERO_TORQUE, 6, VCM, 11000, &out);
     CHECK(out.n == 1 && out.f[0].data[0] == 0x08, "the inhibit's was refused");
-    CHECK(!gi_ic_answer_module(&ic, mine, 11000, &out) && out.n == 1,
+    gi_ic_set_asking(&ic, 0);
+    CHECK(!gi_ic_answer_bytes(&ic, mine, 11000, &out) && out.n == 1,
           "the module answered after the inhibit");
-    CHECK(!ic.module_sent, "the inhibit's answer was taken for the module's");
+    CHECK(gi_ic_owner(&ic) == 1 && out.f[0].owner == 1,
+          "the inhibit's answer was taken for the module's");
     case_end();
 }
 

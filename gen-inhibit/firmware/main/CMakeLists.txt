@@ -54,10 +54,10 @@ endif()
 #   vtrux_tools.py build pro_engmon                    (-DGI_ENGINE_MONITOR=1)
 #
 # It can command a torque other than zero, so no other image compiles any of
-# it: its sources are in the component only here, and its calls in the shared
-# files are under the same switch.
+# it: its sources are in the component only here, and gm_list.h, the image's
+# list of modules (spec 3.4), has it only under the same switch.
 if(GI_ENGINE_MONITOR)
-    list(APPEND srcs "gi_engmon.c" "gi_engmon_page.c" "gi_engmon_web.c")
+    list(APPEND srcs "gi_engmon.c" "gi_engmon_module.c" "gi_engmon_page.c" "gi_engmon_web.c")
 endif()
 # hal and soc: the restart step's register reads are twai_port's now (T12),
 # and the abort command with them (T8), which E3 confines to its one site;
