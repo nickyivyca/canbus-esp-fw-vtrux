@@ -1256,7 +1256,7 @@ static bool controller_running(void)
 }
 
 /*
- * SPEC 8.1 ROWS 5 AND 6, THE WAIT BEFORE A TEARDOWN (added 2026-12-08, user,
+ * SPEC 8.1 ROWS 5 TO 7, THE WAIT BEFORE A TEARDOWN (added 2026-12-08, user,
  * F5): wait up to GI_TEARDOWN_WAIT_US for a frame already on the wire to
  * complete, then tear down whether or not it did.
  *

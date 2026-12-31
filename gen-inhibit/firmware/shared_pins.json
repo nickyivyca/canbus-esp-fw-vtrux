@@ -10,43 +10,43 @@
     "digest": "015f29014c6c460626114a1ff13e406f75c4918ef9253d2c2757f5aec66cf1f1"
   },
   "shared/twai_port": {
-    "tag": "34d30c73c7df26e97179a77228a0da1596080b1c",
-    "commit": "34d30c73c7df26e97179a77228a0da1596080b1c",
-    "digest": "b768de79ff83768c9341e2fbbc1071d51e8e36169c2b6c02a78421f43d803689"
+    "tag": "2026.12.31",
+    "commit": "c87a399a0790b8da1590577767cd4f97e000261c",
+    "digest": "6e93e4b2277704c3b4beff34a6c710fff4bdedc4285925ec4f0d5b96e02f4ca3"
   },
   "shared/can_port": {
-    "tag": "2026.12.30.3",
-    "commit": "8197219e87ed8b73cef4a8d2294a38a2d5dc4dff",
+    "tag": "2026.12.31",
+    "commit": "c87a399a0790b8da1590577767cd4f97e000261c",
     "digest": "9d74e6c4dcd6a0c31409c7f1c355c62700e6666c0f325f7fd2ea03c638826e9d"
   },
   "shared/boards/wican_v3": {
-    "tag": "2026.12.30.3",
-    "commit": "8197219e87ed8b73cef4a8d2294a38a2d5dc4dff",
+    "tag": "2026.12.31",
+    "commit": "c87a399a0790b8da1590577767cd4f97e000261c",
     "digest": "3f8ebdb85d4e044fcc45ca42ef1ac84da9626d9b2bbe0417ff2c73adc9a622f6"
   },
   "shared/boards/wican_pro": {
-    "tag": "2026.12.30.3",
-    "commit": "8197219e87ed8b73cef4a8d2294a38a2d5dc4dff",
+    "tag": "2026.12.31",
+    "commit": "c87a399a0790b8da1590577767cd4f97e000261c",
     "digest": "1750e28ed53191b1d4f85cee830ab27fa409c92833bc7591ff48ace2a69fa4b3"
   },
   "shared/wican": {
-    "tag": "2026.12.30.3",
-    "commit": "8197219e87ed8b73cef4a8d2294a38a2d5dc4dff",
+    "tag": "2026.12.31",
+    "commit": "c87a399a0790b8da1590577767cd4f97e000261c",
     "digest": "d3f8f837055ff284df15a9d3e271cf4667b75963375e2220a2cf4bd756ab49e1"
   },
   "shared/diag": {
-    "tag": "2026.12.30.3",
-    "commit": "8197219e87ed8b73cef4a8d2294a38a2d5dc4dff",
+    "tag": "2026.12.31",
+    "commit": "c87a399a0790b8da1590577767cd4f97e000261c",
     "digest": "d5e53cc14310e1e5f7cad9c77715acc549971e168b068931ba80a228010c5b3b"
   },
   "shared/web_ota": {
-    "tag": "2026.12.30.3",
-    "commit": "8197219e87ed8b73cef4a8d2294a38a2d5dc4dff",
+    "tag": "2026.12.31",
+    "commit": "c87a399a0790b8da1590577767cd4f97e000261c",
     "digest": "b80355dfa9c4db0a62e5fc5354808b8de83c1983f6981cfbf0fc47dd8ec153bf"
   },
   "shared/state_copy": {
-    "tag": "2026.12.30.3",
-    "commit": "8197219e87ed8b73cef4a8d2294a38a2d5dc4dff",
+    "tag": "2026.12.31",
+    "commit": "c87a399a0790b8da1590577767cd4f97e000261c",
     "digest": "2f3265294752d619941cd6095aeec98f86b380620722278f87782957bb71b53d"
   },
   "shared/models": {
