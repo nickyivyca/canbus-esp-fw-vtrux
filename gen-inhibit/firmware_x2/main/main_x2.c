@@ -63,7 +63,7 @@ static void hotspot_start(void)
         .ap_channel  = 6,
         .ap_ip       = "192.168.80.1",
         .ap_netmask  = "255.255.255.0",
-        .hostname    = ssid,
+        .hostname    = "gi-x2-bench",   /* not the hotspot's name: web_ota logs it */
     };
     wifi_network_init(&settings);
 }
