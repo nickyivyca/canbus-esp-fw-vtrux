@@ -227,6 +227,16 @@
       "reason": "whether the board has the WiCAN Pro's second OBD chip, from its board.h (shared/boards B5): main.c then holds that chip in reset from the application's start (spec 2)",
       "kind": "a board's value"
     },
+    "GM_SEVERAL": {
+      "class": "not a switch",
+      "reason": "whether the image's list of modules has more than one (spec 3.4). gm_image.h sets it from GI_ENGINE_MONITOR, in the same place as the list, and nothing outside that header can set it",
+      "kind": "a value that gm_image.h derives from GI_ENGINE_MONITOR"
+    },
+    "GM_ANSWERS_BYTES": {
+      "class": "not a switch",
+      "reason": "whether a module of the image makes its own answers to 0x051 (spec 3.4; engine-monitor SPEC M1.2): the intercept's way in for them, gi_ic_answer_bytes(), is compiled only then. Set as GM_SEVERAL is",
+      "kind": "a value that gm_image.h derives from GI_ENGINE_MONITOR"
+    },
     "GI_FORCE_INHIBIT": {
       "class": "test-only",
       "reason": "force-inhibit build (variant forceinh, armed by hand; spec 6.5, user Q87-Q91, 2026-12-13): POST /gen_inhibit_force turns off the 6.1 M-mode release, and the page carries force_inhibit. Spec 6.5: a prod build does not contain it, and the build checks refuse a prod image with the switch on (12.3 item 3). The markers are the two names the spec gives the feature, the URI (3.3, 6.5) and the page field (11: other builds do not carry it), not read from the source",

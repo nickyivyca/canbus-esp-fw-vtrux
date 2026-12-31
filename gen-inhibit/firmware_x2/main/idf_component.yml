@@ -1,0 +1,39 @@
+## IDF Component Manager Manifest File
+dependencies:
+  # The same shared/main tag as ../../firmware/main/idf_component.yml: the two
+  # move together, because the inhibit's sources are the same files.
+  vtrux/x2:
+    git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+    path: shared/boards/x2
+    version: "2026.12.30.3"
+  vtrux/web_ota:
+    git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+    path: shared/web_ota
+    version: "2026.12.30.3"
+  vtrux/can_port:
+    git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+    path: shared/can_port
+    version: "2026.12.30.3"
+  vtrux/twai_port:
+    git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+    path: shared/twai_port
+    version: "2026.12.30.3"
+  # The second CAN port's controller: this image only takes it off the bus.
+  vtrux/mcp2515_port:
+    git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+    path: shared/mcp2515_port
+    version: "2026.12.30.3"
+  vtrux/restart_guard:
+    git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+    path: shared/restart_guard
+    version: "2026.12.30.3"
+  vtrux/diag:
+    git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+    path: shared/diag
+    version: "2026.12.30.3"
+  vtrux/state_copy:
+    git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+    path: shared/state_copy
+    version: "2026.12.30.3"
+  idf:
+    version: "==5.4.2"

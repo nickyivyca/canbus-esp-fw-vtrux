@@ -17,6 +17,7 @@
 
 #include "gen_inhibit.h"
 #include "gi_engmon.h"
+#include "gi_engmon_dev.h"
 #include "gi_engmon_web.h"
 
 /* The reason of a refusal, or NULL if `err` is not one. */

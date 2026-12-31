@@ -21,17 +21,11 @@
 #define GI_FORCE_INHIBIT 0
 #endif
 
+#include "gm_image.h"       /* the image's modules, and GI_ENGINE_MONITOR */
+
 /*
- * THE ENGINE MONITOR MODULE (spec 1 goal 2; engine-monitor/SPEC.md): 1 in the
- * WiCAN Pro images that contain it (main/CMakeLists.txt) and 0 in every other,
- * where none of its code is compiled: it can make a torque other than zero.
- */
-#ifndef GI_ENGINE_MONITOR
-#define GI_ENGINE_MONITOR 0
-#endif
-/*
- * Its two switches for the host simulation stop every firmware build, with the
- * module or without (engine monitor spec M9.1). gi_engmon.h says the same to
+ * The engine monitor's two switches for the host simulation stop every firmware
+ * build, with the module or without (engine monitor spec M9.1). gi_engmon.h says the same to
  * who compiles the module alone. Here too, because every image reads this file:
  * a switch in the table must be tested in each of them (shared/tools R20).
  */
@@ -160,16 +154,20 @@ typedef enum
 {
     GI_TX_PROBE = 0,    /* 0x7F0 timing probe, honours due_us */
     GI_TX_INHIBIT,      /* 0x051: our answer to the VCM's. Zero torque, but for
-                         * the engine monitor module's (GI_ENGINE_MONITOR) */
+                         * a module that makes its own (GM_ANSWERS_BYTES) */
     GI_TX_DIAG,         /* 0x7F1-0x7F3 self-telemetry */
 } gi_tx_kind_t;
 
+/*
+ * A frame to send. `port`, `ext` and `owner` are for spec 3.4. They are in bytes
+ * that were padding, so a frame is as long as before.
+ */
 typedef struct
 {
     uint32_t id;
     uint8_t  dlc;
     uint8_t  data[8];
-    uint8_t  kind;      /* gi_tx_kind_t */
+    uint8_t  kind;      /* gi_tx_kind_t: the frame's class */
     /*
      * Send at or after this time. Only GI_TX_PROBE sets it non-zero; the
      * busy-wait that honours it is the caller's, because spinning is a
@@ -177,12 +175,15 @@ typedef struct
      * than due_us != 0, per the sentinel rule in gen_inhibit_core.h.
      */
     bool     have_due;
+    uint8_t  port;      /* the CAN port it goes to: GM_PORT_VEHICLE, 0 */
     int64_t  due_us;
     /*
      * The receive that caused this frame, so the caller can report the
      * RX-to-TX latency back without having to remember it. Zero for diag.
      */
     bool     have_t_rx;
+    bool     ext;       /* a 29-bit ID */
+    uint8_t  owner;     /* the module it is from: its place in gm_list.h */
     int64_t  t_rx;
 } gi_frame_t;
 

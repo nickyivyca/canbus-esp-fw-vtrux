@@ -11,8 +11,11 @@
 # without being listed below.
 #
 # The decision logic is gen_inhibit_core.c and its layers: gi_signals.c,
-# gi_intercept.c and gi_inhibit.c (gen_inhibit_core.h, "THE FILES").
-set(srcs "main.c" "gen_inhibit.c" "gen_inhibit_core.c" "gi_signals.c" "gi_intercept.c" "gi_inhibit.c"
+# gi_intercept.c, gi_inhibit.c and gi_inhibit_module.c (gen_inhibit_core.h, "THE
+# FILES"). On the device, gen_inhibit.c is the shared part's worker, gi_page.c the
+# status page and gi_inhibit_dev.c the inhibit's requests (gm_worker.h; spec 3.4).
+set(srcs "main.c" "gen_inhibit.c" "gi_page.c" "gen_inhibit_core.c" "gi_signals.c" "gi_intercept.c" "gi_inhibit.c"
+         "gi_inhibit_module.c" "gi_inhibit_dev.c"
          "gi_diag_table.c" "gi_sched.c" "gi_wican.c" "gi_err_isr.c")
 
 # ERROR-TIMING MEASUREMENT BUILD (spec 7 trip 6's W; user, 2026-12-10, Q58).
@@ -54,10 +57,10 @@ endif()
 #   vtrux_tools.py build pro_engmon                    (-DGI_ENGINE_MONITOR=1)
 #
 # It can command a torque other than zero, so no other image compiles any of
-# it: its sources are in the component only here, and its calls in the shared
-# files are under the same switch.
+# it: its sources are in the component only here, and gm_image.h, the image's
+# list of modules (spec 3.4), has it only under the same switch.
 if(GI_ENGINE_MONITOR)
-    list(APPEND srcs "gi_engmon.c" "gi_engmon_page.c" "gi_engmon_web.c")
+    list(APPEND srcs "gi_engmon.c" "gi_engmon_dev.c" "gi_engmon_module.c" "gi_engmon_page.c" "gi_engmon_web.c")
 endif()
 # hal and soc: the restart step's register reads are twai_port's now (T12),
 # and the abort command with them (T8), which E3 confines to its one site;

@@ -72,10 +72,16 @@
  *   gi_signals.[ch]     layer 3, the truck's signals
  *   gi_intercept.[ch]   layer 2, the 0x051 intercept
  *   gi_inhibit.[ch]     layer 4, the inhibit module
- *   gen_inhibit_core.c  the public functions below, which call the layers in
- *                       order, the diag pages, the config and the names
+ *   gm_image.h          the image's modules: the one list, and the call order
+ *   gm_module.h         what a module is to the shared part (spec 3.4)
+ *   gm_list.h           the core's table of the image's modules
+ *   gen_inhibit_core.c  the public functions below, which call the modules of the
+ *                       list; when a diag page goes; the config
+ *   gi_inhibit_module.[ch]  the inhibit's adapter to the list, its mode, its
+ *                       diag pages and the names of its reasons
  *   gi_engmon.[ch]      the engine monitor module, a second user of layer 2, only
- *                       in the WiCAN Pro images that have it (GI_ENGINE_MONITOR)
+ *                       in the WiCAN Pro images that have it, with its adapter
+ *                       gi_engmon_module.[ch]
  *
  * Layer 1, the transmit scheduler, is gi_sched.[ch]. This header includes all
  * of the core's others, so a caller needs only this one.
@@ -87,9 +93,7 @@
 #include "gi_signals.h"
 #include "gi_intercept.h"
 #include "gi_inhibit.h"
-#if GI_ENGINE_MONITOR
-#include "gi_engmon.h"
-#endif
+#include "gm_list.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -232,18 +236,16 @@ extern "C" {
  * harness can run several independent instances -- and so that "reset" is a
  * visible operation on a visible object rather than a scatter of assignments.
  */
-typedef struct
+typedef struct gi_state
 {
     gi_config_t cfg;
 
-    gi_mode_t mode;
+    gi_mode_t mode;             /* the inhibit's */
     uint32_t  offset_us;
 
     gi_signals_t sig;           /* layer 3 */
     gi_inhibit_t inh;           /* layer 4 */
-#if GI_ENGINE_MONITOR
-    em_t         em;            /* the engine monitor module, beside it */
-#endif
+    GM_MODULES(GM_STATE_OF)     /* the other modules of the image (gm_list.h) */
 
     /*
      * --- the boot's flash writes (spec 7 condition 10, 5.1 item 3; user
@@ -295,48 +297,80 @@ typedef struct
 } gi_state_t;
 
 /*
- * THE QUESTIONS THAT THE ENGINE MONITOR MODULE ALSO ANSWERS. Without the
- * module each is the plain test of the inhibit's state that stood at its call
- * sites before, so those images' code is as it was.
+ * THE QUESTIONS THAT ANY MODULE CAN SAY YES TO (spec 3.4). With the inhibit alone
+ * in the list each is the plain test of the inhibit's state.
  *
- * gi_module_armed()  the module is in one of its two modes;
  * gi_bus_wanted()    spec 8.1: something needs the bus. It is released only when
- *                    the inhibit and the module are both off (M8.4);
- * gi_answering()     our answers to 0x051 are going out, or would be: when this
- *                    ends, the pending answer is withdrawn (5.2 item 5).
+ *                    every module is off (engine monitor M8.4);
+ * gm_others_wish()   the mode that the modules beside `self` want the vehicle's
+ *                    port in, all together. `self` is a place in the list;
+ * gi_answering()     our answers to 0x051 are going out, or would be: when a
+ *                    module's end, its pending answer is withdrawn (5.2 item 5);
+ * gm_refused()       a module does not allow it now.
  */
-static inline bool gi_module_armed(const gi_state_t *st)
+static inline gm_port_mode_t gm_others_wish(const gi_state_t *st, int self)
 {
-#if GI_ENGINE_MONITOR
-    return st->em.mode != EM_OFF;
-#else
-    (void)st;
+    gm_port_mode_t most = GM_PORT_OFF;
+    for (int i = 0; i < GM_N; i++)
+    {
+        if (i != self)
+        {
+            const gm_port_mode_t m = GM_LIST[i].port_mode(st, GM_PORT_VEHICLE);
+            most = (m > most) ? m : most;
+        }
+    }
+    return most;
+}
+
+static inline bool gm_refused(const gi_state_t *st, gm_act_t act)
+{
+    for (int i = 0; i < GM_N; i++)
+    {
+        if (GM_LIST[i].refuses(st, act))
+        {
+            return true;
+        }
+    }
     return false;
-#endif
 }
 
 static inline bool gi_bus_wanted(const gi_state_t *st)
 {
-    return st->mode != GI_OFF || gi_module_armed(st);
+    for (int i = 0; i < GM_N; i++)
+    {
+        if (GM_LIST[i].port_mode(st, GM_PORT_VEHICLE) != GM_PORT_OFF)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
-/* The device lost the bus: the module goes to Off. Nothing without the module. */
-static inline void gi_module_bus_lost(gi_state_t *st)
+/*
+ * The device lost the bus: every module goes off, but for the one at `self`, for
+ * a caller that sees to that one itself. GM_N for `self` is none.
+ */
+static inline void gm_bus_lost(gi_state_t *st, int self, gi_self_off_t why)
 {
-#if GI_ENGINE_MONITOR
-    em_bus_lost(&st->em);
-#else
-    (void)st;
-#endif
+    for (int i = 0; i < GM_N; i++)
+    {
+        if (i != self)
+        {
+            GM_LIST[i].bus_lost(st, why);
+        }
+    }
 }
 
 static inline bool gi_answering(const gi_state_t *st)
 {
-#if GI_ENGINE_MONITOR
-    return st->inh.inhibit_live || st->em.run.on;
-#else
-    return st->inh.inhibit_live;
-#endif
+    for (int i = 0; i < GM_N; i++)
+    {
+        if (GM_LIST[i].answering(st))
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* ------------------------------------------------------------------- API -- */
@@ -381,7 +415,13 @@ void gi_notify_off(gi_state_t *st);
 void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
              gi_emit_t *out, gi_events_t *ev);
 
-/* One received frame. */
+/*
+ * One received frame. gi_on_frame() is gm_on_rx() for the vehicle's port. The
+ * worker calls it as long as there is one port, and it does not pass on whether
+ * the ID has 29 bits: a frame is told by its ID number alone, as it always was.
+ */
+void gm_on_rx(gi_state_t *st, uint8_t port, bool ext, uint32_t id, uint8_t dlc,
+              const uint8_t *data, int64_t now, gi_emit_t *out, gi_events_t *ev);
 void gi_on_frame(gi_state_t *st, uint32_t id, uint8_t dlc, const uint8_t *data,
                  int64_t now, gi_emit_t *out, gi_events_t *ev);
 
@@ -498,17 +538,6 @@ int gi_set_force_inhibit(gi_state_t *st, bool on);
  * with B5 at 90 or more does that, as it would on any frame. RAM only.
  */
 int gi_set_hold(gi_state_t *st, bool on);
-
-#if GI_ENGINE_MONITOR
-/*
- * Arm the engine monitor module (engine monitor spec M8.1). `new_bus`: the
- * driver was installed for it, so the link's counts start from zero, as at an
- * arm of the inhibit. What the inhibit remembers is left alone. A refusal
- * changes nothing. em_disarm() and em_bus_lost() need nothing of the core's.
- */
-em_arm_t gi_engmon_arm(gi_state_t *st, em_mode_t mode, bool new_bus,
-                       int64_t now);
-#endif
 
 #ifdef __cplusplus
 }

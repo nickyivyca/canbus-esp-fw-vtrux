@@ -83,8 +83,9 @@ LDFLAGS ?= -pthread -Wl,--wrap=twai_driver_install \
 SRC := shim_test.c shim_harness.c deliver_at_count.c abort_reads.c \
        fake_can.c fake_port.c page_copy.c \
        $(FAKEDIR)/twai_fake.c \
-       $(COREDIR)/gen_inhibit.c $(COREDIR)/gen_inhibit_core.c \
+       $(COREDIR)/gen_inhibit.c $(COREDIR)/gi_page.c $(COREDIR)/gen_inhibit_core.c \
        $(COREDIR)/gi_signals.c $(COREDIR)/gi_intercept.c $(COREDIR)/gi_inhibit.c \
+       $(COREDIR)/gi_inhibit_module.c $(COREDIR)/gi_inhibit_dev.c \
        $(COREDIR)/gi_sched.c $(COREDIR)/gi_diag_table.c \
        $(DIAGDIR)/diag_pack.c $(DIAGDIR)/diag_build_id.c \
        $(SHAREDDIR)/can_port/can_port.c $(SHAREDDIR)/can_port/can_stock.c \
@@ -139,7 +140,7 @@ shim_test_forceinh: $(SRC) $(C3) $(HDRS)
 # WITH THE ENGINE MONITOR MODULE (engine-monitor/SPEC.md), as the pro_engmon
 # variant builds it: the WiCAN Pro's two cores and GI_ENGINE_MONITOR=1. It runs
 # only engmon_cases.h.
-EM := $(COREDIR)/gi_engmon.c $(COREDIR)/gi_engmon_page.c
+EM := $(COREDIR)/gi_engmon.c $(COREDIR)/gi_engmon_dev.c $(COREDIR)/gi_engmon_module.c $(COREDIR)/gi_engmon_page.c
 shim_test_engmon: $(SRC) $(EM) $(S3) $(HDRS) engmon_cases.h
 	$(CC) $(CFLAGS) -Wno-unused-function -DSHIM_TWO_CORES=1 -DSHIM_ENGMON_BUILD=1 -DGI_ENGINE_MONITOR=1 -o $@ $(SRC) $(EM) $(S3) $(LDFLAGS)
 

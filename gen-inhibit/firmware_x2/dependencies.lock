@@ -1,0 +1,115 @@
+dependencies:
+  idf:
+    source:
+      type: idf
+    version: 5.4.2
+  vtrux/can_port:
+    component_hash: b3e6dcd643cc6c52b2720afd6632f539f0b63692517b8b852edc03f631837112
+    dependencies:
+    - name: idf
+      version: '>=5.4'
+    source:
+      git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+      path: shared/can_port
+      type: git
+    version: 8197219e87ed8b73cef4a8d2294a38a2d5dc4dff
+  vtrux/diag:
+    component_hash: 80e1f2569f10358b03ad2b664821575d2b1f1bad551c325ce77c7c8cd9ee9c1e
+    dependencies:
+    - name: idf
+      version: '>=5.4'
+    source:
+      git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+      path: shared/diag
+      type: git
+    targets:
+    - esp32c3
+    - esp32s3
+    version: 8197219e87ed8b73cef4a8d2294a38a2d5dc4dff
+  vtrux/mcp2515_port:
+    component_hash: 05af3d848dbed5e6ac729424451e8cad2d34a81a40d8ad36123072add58b327b
+    dependencies:
+    - name: idf
+      version: '>=5.4'
+    source:
+      git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+      path: shared/mcp2515_port
+      type: git
+    targets:
+    - esp32c3
+    - esp32s3
+    version: 8197219e87ed8b73cef4a8d2294a38a2d5dc4dff
+  vtrux/restart_guard:
+    component_hash: e61f3db1cd5d2514a0c10b94f1753c3ae427af017b2d926b8b66658273a65acd
+    dependencies:
+    - name: idf
+      version: '>=5.4'
+    source:
+      git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+      path: shared/restart_guard
+      type: git
+    targets:
+    - esp32c3
+    - esp32s3
+    version: 8197219e87ed8b73cef4a8d2294a38a2d5dc4dff
+  vtrux/state_copy:
+    component_hash: 914c4ca2147682c6d99ab848e092d00759af9ebcb557177abc973a8d716832b8
+    dependencies:
+    - name: idf
+      version: '>=5.4'
+    source:
+      git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+      path: shared/state_copy
+      type: git
+    targets:
+    - esp32c3
+    - esp32s3
+    version: 8197219e87ed8b73cef4a8d2294a38a2d5dc4dff
+  vtrux/twai_port:
+    component_hash: 71cdd6ee2781032ed082ebbe95b80ba315f6046fbd0d3e864671260d776ee715
+    dependencies:
+    - name: idf
+      version: '>=5.4'
+    source:
+      git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+      path: shared/twai_port
+      type: git
+    targets:
+    - esp32c3
+    - esp32s3
+    version: 8197219e87ed8b73cef4a8d2294a38a2d5dc4dff
+  vtrux/web_ota:
+    component_hash: c7275a1e84e04808f631bdd6c75b7d98cd43aeb364558b66c87e91326037cbac
+    dependencies:
+    - name: idf
+      version: '>=5.4'
+    source:
+      git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+      path: shared/web_ota
+      type: git
+    version: 8197219e87ed8b73cef4a8d2294a38a2d5dc4dff
+  vtrux/x2:
+    component_hash: ef4fa521bd470027116858d573ec0367003c42d841964802d7b5cda83e3d341c
+    dependencies:
+    - name: idf
+      version: '>=5.4'
+    source:
+      git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+      path: shared/boards/x2
+      type: git
+    targets:
+    - esp32s3
+    version: 8197219e87ed8b73cef4a8d2294a38a2d5dc4dff
+direct_dependencies:
+- idf
+- vtrux/can_port
+- vtrux/diag
+- vtrux/mcp2515_port
+- vtrux/restart_guard
+- vtrux/state_copy
+- vtrux/twai_port
+- vtrux/web_ota
+- vtrux/x2
+manifest_hash: c57617f5488bef09f83944d0dd3aa9221148200eb0e7d790d33e26d84c94ce6b
+target: esp32s3
+version: 2.0.0
