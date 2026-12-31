@@ -64,7 +64,10 @@ static void ec_round(void)
 {
     uint8_t d[8];
     const bool run = json_has("\"run\":true");
-    const ft_frame_t *mine = run ? ec_last_answer() : NULL;
+    const ft_frame_t *a = run ? ec_last_answer() : NULL;
+    const bool mine = a != NULL;
+    /* Copied now: each feed() can grow the log, and move it. */
+    const uint8_t lo = mine ? a->data[1] : 0, hi = mine ? a->data[2] : 0;
 
     memset(d, 0, 8); d[0] = ec.key;                              feed(0x592, d, 8, 1000);
     memset(d, 0, 8); d[7] = 0xC8;                                feed(0x617, d, 8, 1000);
@@ -73,8 +76,8 @@ static void ec_round(void)
     memset(d, 0, 8); d[5] = ec.b5; d[7] = ec.b7;                 feed(0x63C, d, 8, 1000);
     memset(d, 0, 8); ec_le16(d, ec.rpm + 32767);                 feed(0x054, d, 8, 1000);
     memset(d, 0, 8);
-    if (mine != NULL) { d[0] = mine->data[1]; d[1] = mine->data[2]; }
-    else              { ec_le16(d, ec_idle_counts()); }
+    if (mine) { d[0] = lo; d[1] = hi; }
+    else      { ec_le16(d, ec_idle_counts()); }
     feed(0x471, d, 8, 1000);
     if (!ec.quiet_cmd)
     {
