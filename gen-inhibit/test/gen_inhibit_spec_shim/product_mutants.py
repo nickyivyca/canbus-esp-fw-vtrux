@@ -415,8 +415,8 @@ ENGMON_TESTER_MUT = {
     "X97_busy_has_no_name": (_PAGE, [('return "intercept_busy";', 'return "hold";')]),
     "X98_no_intercept_reason": (_PAGE, [('m->trip == EM_TRIP_INTERCEPT ? ic_trip : ""', '""')]),
     "X99_one_monitor_reads_2": (_PAGE, [('(s->bit_b5 || s->bit_b7) ? "1" : "0"', '(s->bit_b5 || s->bit_b7) ? "2" : "0"')]),
-    "X100_not_received_reads_0": (_PAGE, [('!s->monitors_seen.have ? "null"', '!s->monitors_seen.have ? "0"')]),
-    "X101_live_with_a_scan_tool": (_PAGE, [("    const bool live = !s->status_frozen && ", "    const bool live = ")]),
+    "X100_not_received_reads_0": (_EM, [("    if (!sig->monitors_seen.have)\n", "    if (0)\n")]),
+    "X101_live_with_a_scan_tool": (_EM, [("    return !sig->status_frozen && sig->monitors_seen.have", "    return sig->monitors_seen.have")]),
     "X102_time_in_seconds": (_PAGE, [("m->running_us / 1000, done", "m->running_us / 1000000, done")]),
     "X103_cap_at_a_fixed_speed": (_PAGE, [("NM_ARGS(em_cap_mnm(s->engine_rpm))", "NM_ARGS(em_cap_mnm(1800))")]),
     "X104_torque_without_its_sign": (_PAGE, [("(int)s->engine_rpm, NM_ARGS(m->torque_mnm),", "(int)s->engine_rpm, NM_ARGS(m->torque_mnm / 2),")]),
@@ -448,7 +448,7 @@ ENGMON_TESTER_MUT = {
     "X121_a_release_stops_the_module": (_MOD, [
         ("    em_set_busy(&st->em, others_answer(st));\n    em_tick(", "    em_set_busy(&st->em, others_answer(st) || st->inh.disabled);\n    em_tick("),
         ("    em_set_busy(&st->em, others_answer(st));\n    const bool answers", "    em_set_busy(&st->em, others_answer(st) || st->inh.disabled);\n    const bool answers")]),
-    "X122_diag_pages_in_off": (_CORE, [("    if (!pages_wanted(st))\n", "    if (!gi_bus_wanted(st))\n")]),
+    # X122 (diag pages with the module alone armed) went on 2026-12-31: M8.3 wants them. The old rule is X159's fault.
     # SPEC 5.1 item 3 and 7 condition 10; M8.2's off_reason bus_lost (Q196), SPEC 8.1 rows 5, 7 and 9
     "X123_arms_before_the_boot_writes": (_DEV, [("    if (st->boot_writes_pending)\n", "    if (0)\n")]),
     "X124_receive_errors_leave_it_armed": (_CORE, [("        gm_bus_lost(st, GM_N, GI_SELF_OFF_RX_ERRORS);\n",
@@ -587,6 +587,8 @@ ENGDIAG_TESTER_MUT = {
     "X157_dlc_7": (_EDIAG, [("    f->dlc = msg->dlc;\n", "    f->dlc = 7;\n")]),
     "X158_one_page_of_the_two": ("firmware/main/gen_inhibit_core.c", [("        st->diag_page = (uint8_t)((st->diag_page + 1) % page_count());\n",
         "        st->diag_page = (uint8_t)((st->diag_page + 1) % page_count());\n        if (page_count() == 7 && st->diag_page == 1) st->diag_page = 2;\n")]),
+    "X159_pages_only_with_the_inhibit_armed": ("firmware/main/gen_inhibit_core.c", [("        if (GM_LIST[i].diag_pages > 0\n",
+        "        if (GM_LIST[i].diag_pages > 0 && GM_LIST[i].port_mode == gm_inh_port_mode\n")]),
 }
 
 

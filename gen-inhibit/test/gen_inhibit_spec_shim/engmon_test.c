@@ -1247,6 +1247,8 @@ static void em_diag_names(void)
         T.vcm_dlc = 0;
         drive(S);
     }
+    post(DISARM, NULL); drive(S); bad += !is("trip", "intercept");              /* off, with its trip still on the page */
+    T.rpm = -3; drive(S); bad += !is("engine_rpm", "-3");                       /* 0x054 can say it; the frame says 0 */
     SAY("%d states not reached (want 0)", bad);
     judge(cs, "states", bad == 0, D);
 }

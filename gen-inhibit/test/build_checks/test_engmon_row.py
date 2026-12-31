@@ -395,7 +395,8 @@ MUTANTS = [
     ("nm without the file symbols", '(tools[0], "-a", "--defined-only", elf)', '(tools[0], "--defined-only", elf)'),
     ("a failed ninja is an empty, good record", "        if d.returncode != 0:\n            return None\n        out +=",
      "        out +="),
-    ("no reference not marked as one", "row(n, ok, detail, ref_missing=ok is None)", "row(n, ok, detail)"),
+    ("no reference not marked as one", "        row(n, ok, detail, ref_missing=ok is None)", "        row(n, ok, detail)"),
+    ("the zero point: no reference not marked as one", "or []))\n    row(n, ok, detail, ref_missing=ok is None)", "or []))\n    row(n, ok, detail)"),
     # the zero point (engine-monitor SPEC M6.3)
     ("the zero point: the name is not compared", "    bad = {f: v for f, v in sorted(defines.items()) if v != want}\n", "    bad = {}\n"),
     ("the zero point: one file is enough", "for f, v in sorted(defines.items()) if v != want}", "for f, v in sorted(defines.items())[:1] if v != want}"),
