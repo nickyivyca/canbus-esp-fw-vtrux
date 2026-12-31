@@ -382,7 +382,9 @@ class Launcher(unittest.TestCase):
 # image (spec 6.5), armed by hand; from 2026-12-29 (the port to the WiCAN
 # Pro), the Pro's: pro_man, pro_rt and the one-core pro_uni, and those its
 # measurements and bench rows need; from 2026-12-30 (gen-inhibit reviewer,
-# user Q188), pro_engmon, the first with the engine monitor module.
+# user Q188), pro_engmon, the first with the engine monitor module; and (user
+# Q199) abortarb and pro_abortarb, whose first abort of each frame waits for the
+# arbitration field (vtrux/twai_port T23).
 VARIANTS = {
     "man": {},
     "man2": {},
@@ -390,6 +392,7 @@ VARIANTS = {
     "rxq": {"GI_INSTRUMENT_RXQ": "1"},
     "txabort": {"TWAI_PORT_TXABORT_PROBE": "1"},
     "abortwin": {"GI_INSTRUMENT_ABORTWIN": "1"},
+    "abortarb": {"TWAI_PORT_ABORT_IN_ARBITRATION": "1"},
     "errtime": {"GI_INSTRUMENT_ERRTIME": "1"},
     "flt": {"OTA_HEALTH_FAULT_INJECT": "1"},
     "autoarm": {"GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_INHIBIT"},
@@ -419,6 +422,8 @@ VARIANTS = {
                     "GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_INHIBIT"},
     "pro_forceinh": {"GI_BOARD": "wican_pro", "GI_FORCE_INHIBIT": "1"},
     "pro_abortwin": {"GI_BOARD": "wican_pro", "GI_INSTRUMENT_ABORTWIN": "1"},
+    "pro_abortarb": {"GI_BOARD": "wican_pro",
+                     "TWAI_PORT_ABORT_IN_ARBITRATION": "1"},
     "pro_meas": {"GI_BOARD": "wican_pro", "GI_INSTRUMENT_BENCH": "1"},
     "pro_uni": {"GI_BOARD": "wican_pro", "GI_ONE_CORE": "1"},
     "pro_uni_meas": {"GI_BOARD": "wican_pro", "GI_ONE_CORE": "1",

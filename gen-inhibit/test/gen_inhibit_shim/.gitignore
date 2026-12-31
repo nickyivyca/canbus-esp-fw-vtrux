@@ -13,5 +13,6 @@ scenarios/
 shim_test
 shim_test_autoarm
 shim_test_forceinh
+shim_test_abortarb
 shim_test_pro
 shim_test_engmon

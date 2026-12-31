@@ -63,7 +63,7 @@ endif()
 # "the committed sdkconfig") has the release levels: ESP-IDF default and maximum none,
 # bootloader error. Release and bench builds take it as it is. A test-only
 # build keeps info, so the rollback rehearsal reads its log lines: with one of
-# the project table's test-only switches on (vtrux_checks.json, the eight
+# the project table's test-only switches on (vtrux_checks.json, the nine
 # below), the build uses its own sdkconfig in its build directory, layered
 # from the committed sdkconfig and then sdkconfig.log_info. The Pro's one-core
 # build is made the same way, with sdkconfig.one_core. It is deleted here
@@ -87,7 +87,8 @@ if(GI_INSTRUMENT_BENCH)
 endif()
 if(OTA_HEALTH_FAULT_INJECT OR RESTART_GUARD_TEST OR TWAI_PORT_TXABORT_PROBE
    OR GI_INSTRUMENT_RXQ OR GI_INSTRUMENT_ABORTWIN OR GI_INSTRUMENT_ERRTIME
-   OR GI_FORCE_INHIBIT OR GI_INSTRUMENT_BENCH)
+   OR GI_FORCE_INHIBIT OR GI_INSTRUMENT_BENCH
+   OR TWAI_PORT_ABORT_IN_ARBITRATION)
     list(APPEND GI_LAYERS sdkconfig.log_info)
 endif()
 if(GI_LAYERS)
@@ -244,7 +245,17 @@ if(GI_ENGINE_MONITOR)
 else()
     set(GI_EM_SUFFIX "")
 endif()
-set(PRJ_BIN "${PROJECT_PREF}_${HW_PREF}${GI_ARM_SUFFIX}${GI_EM_SUFFIX}${GI_CORE_SUFFIX}${GI_FAULT_SUFFIX}${GI_TEST_SUFFIX}")
+# AND THE ABORT IN THE ARBITRATION FIELD (spec 12.4; user, 2026-12-30, Q199),
+# by absence, for the fault build's reason: its CAN worker turns interrupts off
+# for up to 1 ms, so it must not be taken for the image it tests. The switch is
+# vtrux/twai_port's (T23), which reads it itself and passes the define on to
+# main/, whose status page has the figures; the suffix is this product's.
+if(TWAI_PORT_ABORT_IN_ARBITRATION)
+    set(GI_ARB_SUFFIX "_arb")
+else()
+    set(GI_ARB_SUFFIX "")
+endif()
+set(PRJ_BIN "${PROJECT_PREF}_${HW_PREF}${GI_ARM_SUFFIX}${GI_EM_SUFFIX}${GI_CORE_SUFFIX}${GI_FAULT_SUFFIX}${GI_TEST_SUFFIX}${GI_ARB_SUFFIX}")
 
 #
 # esp_app_desc.project_name is a 32-byte field -- 31 characters plus the NUL -- and
@@ -256,9 +267,9 @@ set(PRJ_BIN "${PROJECT_PREF}_${HW_PREF}${GI_ARM_SUFFIX}${GI_EM_SUFFIX}${GI_CORE_
 #
 # The name holds no commit (spec 12.3 item 3), so nothing in a build's tree
 # changes its length: the longest today is "wican-fw_pro" (12) with "_auto",
-# "_em", "_uni", "_flt" and "_rt", 31. It is kept for the suffix that would take it over
-# 31, which should produce this message instead of a static assert about a struct
-# field.
+# "_em", "_uni", "_flt" and "_rt", 31. With "_arb" too it would be 35, a mix that
+# no variant has. The check is kept for a mix that takes the name over 31, which
+# should produce this message instead of a static assert about a struct field.
 #
 string(LENGTH "${PRJ_BIN}" PRJ_BIN_LEN)
 if(PRJ_BIN_LEN GREATER 31)
@@ -266,7 +277,8 @@ if(PRJ_BIN_LEN GREATER 31)
         "project name '${PRJ_BIN}' is ${PRJ_BIN_LEN} characters; "
         "esp_app_desc.project_name holds 31 plus a NUL.\n"
         "  It is PROJECT_PREF, HW_PREF and this build configuration's "
-        "GI_ARM_SUFFIX, GI_EM_SUFFIX, GI_CORE_SUFFIX, GI_FAULT_SUFFIX and GI_TEST_SUFFIX "
+        "GI_ARM_SUFFIX, GI_EM_SUFFIX, GI_CORE_SUFFIX, GI_FAULT_SUFFIX, GI_TEST_SUFFIX "
+        "and GI_ARB_SUFFIX "
         "(CMakeLists.txt): "
         "shorten a suffix.\n"
         "  Left unchecked this surfaces as a _Static_assert in "

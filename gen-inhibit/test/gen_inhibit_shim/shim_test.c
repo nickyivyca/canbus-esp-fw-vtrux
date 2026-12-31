@@ -7630,6 +7630,24 @@ static void case_no_force_field_without_the_switch(void)
     case_end();
 }
 
+/*
+ * CASE 116 -- NO twai_port OBJECT OUTSIDE THE abortarb BUILDS (spec 12.4; user,
+ * 2026-12-30, Q199). The harness takes an image with the object for the test
+ * build, and one without it for the product's.
+ */
+static void case_no_arb_object_without_the_switch(void)
+{
+    case_begin("case 116: the page has no twai_port object without "
+               "TWAI_PORT_ABORT_IN_ARBITRATION (spec 12.4)");
+    setup();
+    CHECK(json_has("\"boot_sha256\":") && !json_has("twai_port")
+          && !json_has("aborts_in_arbitration"),
+          "the page has T23's figures, or the page could not be read: %s",
+          stats());
+    teardown();
+    case_end();
+}
+
 /* ------------------------- trip 6, any 10 wherever they fall, 2026-12-13 -- */
 
 /* n rounds of gate_round()'s frames, 30 ms each (cases 93 and 94). */
@@ -9479,6 +9497,10 @@ int main(void)
 /* The engine monitor module's cases, and that build's main(). */
 #include "engmon_cases.h"
 
+#elif SHIM_ABORTARB_BUILD
+/* The abort-in-arbitration build's page (spec 12.4), and that build's main(). */
+#include "abortarb_cases.h"
+
 #elif !SHIM_AUTOARM_BUILD
 int main(int argc, char **argv)
 {
@@ -9607,6 +9629,7 @@ int main(int argc, char **argv)
     case_worker_is_on_the_can_core();
     case_error_interrupt_takes_the_lock();
     case_owned_when_the_stock_tasks_wake();
+    case_no_arb_object_without_the_switch();
 
     printf("\n%s\n", g_fail ? "FAILURES" : "all shim cases pass");
     return g_fail ? 1 : 0;

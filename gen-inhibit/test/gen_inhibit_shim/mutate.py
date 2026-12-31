@@ -99,6 +99,9 @@ exact defect it was written to catch.
   X01-X28 the engine monitor module's hook, bus and requests (user, 2026-12-30,
       Q188): see their entries. Cases engmon 1 to 20 kill them, in
       shim_test_engmon
+  A01-A04 the page's object twai_port in the abort-in-arbitration build (user,
+      2026-12-30, Q199): see their entries. Cases arb 1 and arb 2 kill them,
+      in shim_test_abortarb, which score() runs too
   K06 an explicit re-arm no longer clears the section 7 abort latch
   K08 the key-on clear no longer resets rpm_ever -- the BUG 2 class
   K17 the SoC threshold becomes <=, moving the 21.00 % boundary by one count
@@ -844,6 +847,22 @@ MUT = {
   "        s_release_bus = true;                           /* the OFF branch, next */\n", "        ;\n")]),
  "X28_armed_before_the_boots_flash_writes": ("firmware/main/gen_inhibit.c", [(
   "    if (s_core.boot_writes_pending)\n", "    if (0)\n")]),
+ # The page's object twai_port (spec 12.4; user, 2026-12-30, Q199), cases arb 1
+ # and arb 2 in shim_test_abortarb: A01 two figures change places, A02 the
+ # longest time is another figure, A03 the counts are never read, A04 the web
+ # server's task reads them, not the worker.
+ "A01_arb_figures_swapped": ("firmware/main/gen_inhibit.c", [(
+  "(unsigned long)s_page.arb.aborts_in_arbitration,\n                     (unsigned long)s_page.arb.waits_ran_out,",
+  "(unsigned long)s_page.arb.waits_ran_out,\n                     (unsigned long)s_page.arb.aborts_in_arbitration,")]),
+ "A02_arb_longest_time_wrong": ("firmware/main/gen_inhibit.c", [(
+  "(unsigned long)s_page.arb.free_max_us)", "(unsigned long)s_page.arb.waits_ran_out)")]),
+ "A03_arb_counts_not_read": ("firmware/main/gen_inhibit.c", [(
+  "    twai_port_abort_arb_counts(&p->arb);\n", "")]),
+ "A04_arb_counts_read_by_the_page": ("firmware/main/gen_inhibit.c", [
+  ("    twai_port_abort_arb_counts(&p->arb);\n", ""),
+  ("    n = gi_clamp(n + snprintf(buf + n, buflen - n,\n                     \",\\\"twai_port\\\":{",
+   "    twai_port_abort_arb_counts(&s_page.arb);\n"
+   "    n = gi_clamp(n + snprintf(buf + n, buflen - n,\n                     \",\\\"twai_port\\\":{")]),
 }
 
 
@@ -930,6 +949,11 @@ def score(d):
                        text=True, timeout=300, env=ENV)
     out += e.stdout + e.stderr
     rc = rc or e.returncode
+    # The page of the abort-in-arbitration build (spec 12.4) is in its own too.
+    f = subprocess.run(["./shim_test_abortarb"], cwd=t, capture_output=True,
+                       text=True, timeout=300, env=ENV)
+    out += f.stdout + f.stderr
+    rc = rc or f.returncode
     # The same cases with two cores, the WiCAN Pro's configuration: only if the
     # others passed, because it takes as long as shim_test does.
     if not rc:

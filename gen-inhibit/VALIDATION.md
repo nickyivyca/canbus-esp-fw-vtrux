@@ -1988,6 +1988,19 @@ was read as a logger on the truck dropping frames).
   known of the cause.
 - **Why 500 arms:** at 11 in 1200, a run of 500 arms sees no error frame about
   1 time in 100. A run takes about 40 minutes.
+- **An abort in the arbitration field, on the hardware** (user, 2026-12-30,
+  Q199): the user asked for a test that proves the loop of 5.2 item 4 for both
+  chips' reactions. Before it, only the abort probe's own loop had been shown
+  to meet them on the hardware (item 9 of 5.2: the C3's needed 1 or 2 aborts;
+  on the Pro, 11 of 78 first aborts landed in arbitration, and each removed
+  the frame). The product's scheduler had been shown to meet them in
+  simulation only.
+- **A second abort is expected on the OBD, and possible on the Pro:** on the
+  Pro each such abort removed the frame. On the X2, with the same chip type, it
+  had no effect in 6 of 78 and 8 of 78 trials (`twai_port` VALIDATION T17,
+  T23). Why the two boards differ is not known.
+- **Why a test build:** the read and the abort are one critical section, so
+  normal traffic seldom puts an abort into the arbitration field.
 - **Both boards:** the WiCAN OBD showed 0 in 421 arms with the old order.
   Why it differs is not known. At the Pro's rate, 421 arms would see none
   about 1 time in 50.

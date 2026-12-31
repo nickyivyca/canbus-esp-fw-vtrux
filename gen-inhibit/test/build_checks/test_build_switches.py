@@ -497,6 +497,18 @@ def main():
         ("GI_FORCE_INHIBIT: its inert trigger is POST /gen_inhibit_force?on=1",
          ("POST", "/gen_inhibit_force?on=1") in (B.TRIGGERS.get("GI_FORCE_INHIBIT") or {}).get("probes", ()),
          B.TRIGGERS.get("GI_FORCE_INHIBIT")),
+        # spec 12.4's abort in the arbitration field (2026-12-30, user Q199; twai_port T23): the
+        # figures abort_arb_bench.py reads on the page are what refuses a prod image, and the
+        # image's name; the page is also where test_only_inert.py looks
+        ("TWAI_PORT_ABORT_IN_ARBITRATION: test-only, refused by the page's figure and by the name's _arb",
+         (B.SWITCHES.get("TWAI_PORT_ABORT_IN_ARBITRATION") or (None,))[0] == B.TEST
+         and {"bin_strings_absent": ['"aborts_in_arbitration":']} in B.SWITCHES["TWAI_PORT_ABORT_IN_ARBITRATION"][3]
+         and {"project_name_token_absent": "_arb"} in B.SWITCHES["TWAI_PORT_ABORT_IN_ARBITRATION"][3],
+         B.SWITCHES.get("TWAI_PORT_ABORT_IN_ARBITRATION")),
+        ("TWAI_PORT_ABORT_IN_ARBITRATION: its inert trigger is the page, by its twai_port object",
+         ("GET", "/gen_inhibit") in (B.TRIGGERS.get("TWAI_PORT_ABORT_IN_ARBITRATION") or {}).get("probes", ())
+         and "page_key:twai_port" in (B.TRIGGERS.get("TWAI_PORT_ABORT_IN_ARBITRATION") or {}).get("observe", ()),
+         B.TRIGGERS.get("TWAI_PORT_ABORT_IN_ARBITRATION")),
         ("classify: a stock feature off in this product is a class (2026-10-16)",
          B.classify({"S": []}, {"S": (B.STOCK, None, "why", ROW)}, {}) == ([], [], []), ""),
         ("classify: a stock feature needs a refusal row",

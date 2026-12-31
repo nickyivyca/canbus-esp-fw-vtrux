@@ -1,0 +1,391 @@
+#!/usr/bin/env python3
+"""The stimulus and the judge of abort_arb_bench.py (spec 12.4 "an abort in the arbitration field, on
+the hardware"), with no bench. Gen-inhibit tester, 2026-12-30.
+
+    python3.13 -B test_abort_arb_bench.py             the checks
+    python3.13 -B test_abort_arb_bench.py --mutants   and each broken form of the tool must fail them
+
+The wire is made by a small model: one bus, arbitration by ID, the adapter's queue in order, and a
+device that answers each VCM 0x051 and hands a page to its controller after an answer. The device is
+the correct one, or has one fault. The stimulus is made up here: no capture is read.
+"""
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.environ.get("ABORT_ARB_DIR") or HERE)
+sys.path.append(HERE)
+import abort_arb_bench as AB            # noqa: E402
+
+CHECKS = []
+
+
+def check(name, ok, detail=""):
+    CHECKS.append((name, bool(ok)))
+    print("%-4s %s%s" % ("ok" if ok else "FAIL", name, "" if ok else ": %s" % (detail,)))
+
+
+def slice_(n=1200, first=3, jitter=True):
+    """A slice like the real one: n 0x051 with uneven times and a running counter, and other frames."""
+    out = []
+    for i in range(n):
+        t = i * 0.01 + (0.004 * ((i * 7) % 3) if jitter else 0)
+        out.append((t, 0x051, bytes([8, 0, 0x80, 0xFF, 0x7F, (first + i) & 15])))
+        for a in (0x054, 0x639, 0x471):
+            out.append((i * 0.01 + 0.0031, a, bytes([a & 0xFF] * 7 + [i & 0xFF])))
+        if i % 5 == 0:
+            out.append((i * 0.01 + 0.0072, 0x440, bytes(8)))
+            out.append((i * 0.01 + 0.0015, 0x592, bytes(8)))        # in the quiet time, if i is odd
+    return sorted(out, key=lambda f: f[0])
+
+
+def wire(case, seconds=60.0, abort=True, resend=True, latency=60.0, gap_every=0, skip_every=0, extra_every=0, copies=1,
+         drop_page=False, page_every=0.09):
+    """(frames as the witness has them, the device's counts). Times in us inside."""
+    sched, span = AB.batches(slice_(), case)
+    q, ev, base = [], 0, 0.0
+    while base < seconds:
+        for t, batch in sched:
+            for k, (a, d, i, role) in enumerate(batch):
+                late = 60.0 if gap_every and len(batch) > 1 and ev % gap_every == 0 and k == len(batch) - 7 else 0.0
+                q.append(((base + t) * 1e6, a, AB.filler(ev, i, role) if d is None else d, late))
+            ev += len(batch) > 1
+        base += span
+    out, dev = [], {"in_arbitration": 0, "skipped": 0, "aborted": 0}
+    t, head, head_t = 0.0, 0, 0.0
+    buf = None                  # [id, data, ready]: what the controller holds
+    answer = None               # an answer that waits for the buffer: (data, ready)
+    pages, n_page, due, armed, n_vcm = [], 0, 0.0, None, 0
+    sent_again = set()
+    while head < len(q) and t < seconds * 1e6:
+        ready, a, d, late = q[head]
+        ready = max(ready, head_t + late) if late else ready
+        mine = buf is not None and buf[2] <= t
+        theirs = ready <= t
+        if not mine and not theirs:
+            t = min(ready, buf[2] if buf else ready)
+            continue
+        if armed is not None and mine and buf[0] != 0x051 and armed <= t:
+            dev["in_arbitration"] += 1          # the abort lands as this arbitration starts
+            won = not theirs or buf[0] < a
+            armed = None
+            page = buf[:2]
+            n = 1 if page[1] in sent_again else copies
+            sent_again.add(page[1])
+            if won:
+                end = t + AB.air_us(*page)
+                out.append((end / 1e6, page[0], page[1].hex()))
+                t = end
+                again = [page] * n if resend else []
+            else:
+                again = [page] * n
+            dev["aborted"] += 1
+            if not drop_page:
+                pages = again + pages
+            buf = [0x051, answer[0], t + 30.0]
+            answer = None
+            continue
+        if mine and (not theirs or buf[0] < a):
+            t += AB.air_us(buf[0], buf[1])
+            out.append((t / 1e6, buf[0], buf[1].hex()))
+            was, buf = buf[0], None
+            if answer is not None:
+                buf, answer, armed = [0x051, answer[0], max(t + 5.0, answer[1])], None, None
+            elif was == 0x051:
+                if not pages and t >= due:
+                    n_page += 1
+                    pages.append([AB.PAGES[n_page % 5], n_page.to_bytes(8, "big")])
+                    due = t + page_every * 1e6
+                if pages:
+                    p = pages.pop(0)
+                    buf = [p[0], p[1], t + 20.0]
+            continue
+        t += AB.air_us(a, d)
+        head, head_t = head + 1, t
+        out.append((t / 1e6, a, d.hex()))
+        if a == 0x051:
+            n_vcm += 1
+            if skip_every and n_vcm % skip_every == 0:
+                dev["skipped"] += 1
+                continue
+            data = d[:5] + bytes([(d[5] + 1) & 15])
+            if extra_every and n_vcm % extra_every == 0:
+                out.append((t / 1e6 + 1e-5, 0x051, data.hex()))
+            if buf is None:
+                buf = [0x051, data, t + latency]
+            else:
+                answer = (data, t + latency)
+                armed = t + latency if abort else None
+    return out, dev
+
+
+def counts(dev, **kw):
+    out = {"skipped": dev["skipped"], "in_arbitration": dev["in_arbitration"], "ran_out": 0, "aborted": dev["aborted"],
+           "requeued": dev["aborted"], "dropped": 0, "aborts": dev["aborted"], "abort_cmds": dev["aborted"], "abort_bound_hit": 0,
+           "longest_free_us": 400, "longest_free_us_before": 120}
+    out.update(kw)
+    return out
+
+
+WIRES = {}                  # each device's wire is made once
+
+
+def verdict(case, dev_kw=None, live=True, fail=0, errs=(), no_dev=False, **kw):
+    key = (case, tuple(errs), tuple(sorted(kw.items())))
+    if key not in WIRES:
+        fr, dev = wire(case, **kw)
+        WIRES[key] = AB.analyse(case, fr, list(errs), 0.05, 59.9), dev
+    an, dev = WIRES[key]
+    v, why = AB.judge(case, an, None if no_dev else counts(dev, **(dev_kw or {})), live, fail)
+    return v, "; ".join(why), an, dev
+
+
+def stimulus():
+    st = slice_()
+    for case, n_tail in (("loses", 8), ("wins", 1)):
+        sched, span = AB.batches(st, case)
+        held = [(t, b) for t, b in sched if len(b) > 1]
+        check("%s: a held batch at each second cycle, span 12 s" % case,
+              len(held) == 600 and span == 12.0 and all(abs(t - 0.02 * i) < 1e-9 for i, (t, _b) in enumerate(held)), (len(held), span))
+        shape = all(b[0][0] == 0x051 and [f[0] for f in b].count(0x051) == 2 and b[-1 - n_tail][0] == 0x051
+                    and all(f[0] == AB.FILLER and f[3] == AB.ROLE_TAIL for f in b[-n_tail:])
+                    and b[-2 - n_tail][3] == AB.ROLE_FILL for _t, b in held)
+        check("%s: VCM(k), the filler, VCM(k+1), then a tail of %d" % (case, n_tail), shape)
+        long_ = [sum(AB.air_us(a, AB.filler(0x155, i, r) if d is None else d) for a, d, i, r in b[:-n_tail]) for _t, b in held]
+        check("%s: VCM(k+1) ends 9.6 to 10.05 ms after the batch starts, the answer's 0.2 ms not counted" % case,
+              9500 < min(long_) and max(long_) < 10050, (min(long_), max(long_)))
+        loose = [t for t, b in sched if len(b) == 1]
+        check("%s: nothing else is sent for 3 ms after VCM(k+1)" % case,
+              loose and all(t % 0.02 >= 0.013 - 1e-9 for t in loose), loose[:3])
+        vcm = sum(1 for _t, b in sched for f in b if f[0] == 0x051)
+        rest = sum(1 for _t, b in sched for f in b if f[0] not in (0x051, AB.FILLER))
+        check("%s: each frame of the slice once" % case, vcm == 1200 and rest == sum(1 for f in st if f[1] != 0x051), (vcm, rest))
+        seq = [d[5] & 15 for _t, b in sched for a, d, _i, _r in b if a == 0x051]
+        check("%s: the VCM's counter runs on, at the wrap too" % case, all((x + 1) & 15 == y for x, y in zip(seq, seq[1:] + seq[:1])))
+    for name, bad in (("a counter that does not run on at the wrap", slice_(1198)), ("an odd number of 0x051", slice_(1201))):
+        try:
+            AB.batches(bad, "loses")
+            check("refused: " + name, False)
+        except ValueError:
+            check("refused: " + name, True)
+    # 0x555 with 8 bytes of 0x55: no stuff bit before the CRC field, so 111 bits and what the CRC adds.
+    # All zeros: a stuff bit after each 5 of the first 15 bits and of the 64 data bits, so 15 at the least.
+    check("a frame's time on the wire", 222.0 <= AB.air_us(0x555, bytes([0x55] * 8)) <= 228.0
+          and 252.0 <= AB.air_us(0x000, bytes(8)) <= 260.0,(AB.air_us(0x555, bytes([0x55] * 8)), AB.air_us(0, bytes(8))))
+
+
+class FakeBus(object):
+    def __init__(self, fail_at=None):
+        self.got, self.fail_at = [], fail_at
+
+    def send(self, m, timeout=None):
+        if len(self.got) == self.fail_at:
+            self.fail_at = None
+            raise RuntimeError("full")
+        self.got.append((m.arbitration_id, bytes(m.data)))
+
+
+class FakePace(object):
+    """canbench.replay's looped and pace, with no waiting: two passes."""
+    looped = staticmethod(lambda frames, span: [f for _ in range(2) for f in frames])
+
+    @staticmethod
+    def pace(frames, send, **_kw):
+        for _t, item in frames:
+            send(item)
+        return "paced"
+
+
+def sender():
+    sched, span = AB.batches(slice_(), "wins")
+    b = FakeBus()
+    s = AB.Sender(b, sched, span, pacer=FakePace)
+    s.run()
+    n = 2 * sum(len(x) for _t, x in sched)
+    ev = [AB.role_of((0, a, d.hex())) for a, d in b.got if a == AB.FILLER]
+    tails = [e[1] for e in ev if e[0] == "tail"]
+    check("the sender numbers each held cycle, over the passes", len(b.got) == n == s.sent and tails == list(range(1200)) and s.fail == 0,
+          (len(b.got), n, tails[:3]))
+    s = AB.Sender(FakeBus(fail_at=10), sched, span, pacer=FakePace)
+    s.run()
+    check("a frame that the adapter refuses is counted", s.fail == 1 and s.sent == n - 1 and len(s.first_errors) == 1, (s.fail, s.sent))
+
+
+def judging():
+    for case in ("loses", "wins"):
+        v, why, an, dev = verdict(case)
+        check("%s: the correct device passes, with 200 aborts and more" % case, v == "PASS" and dev["in_arbitration"] >= 200, (v, why, an, dev))
+        key = "after" if case == "loses" else "won"
+        check("%s: every abort is seen as its own class" % case, an["classes"][key] >= dev["in_arbitration"] - 2 and an["classes"]["broken"] == 0
+              and an["leaked"] == 0, an)
+        check("%s: skipped answers fail" % case, verdict(case, skip_every=501)[0] == "FAIL")
+        check("%s: a second answer fails" % case, verdict(case, extra_every=501, dev_kw={"skipped": 0})[0] == "FAIL")
+        check("%s: a skip on the page alone fails" % case, verdict(case, dev_kw={"skipped": 1})[0] == "FAIL")
+        check("%s: a missing answer on the wire alone fails" % case, verdict(case, skip_every=501, dev_kw={"skipped": 0})[0] == "FAIL")
+        check("%s: a bus-error frame fails" % case, verdict(case, errs=[30.0])[0] == "FAIL")
+        check("%s: not live throughout fails" % case, verdict(case, live=False)[0] == "FAIL")
+        check("%s: a dropped page fails" % case, verdict(case, dev_kw={"dropped": 1})[0] == "FAIL")
+        check("%s: 199 sure aborts are VOID" % case, verdict(case, dev_kw={"in_arbitration": 199})[0] == "VOID")
+        check("%s: an image without T23's figures is VOID" % case, verdict(case, dev_kw={"in_arbitration": None})[0] == "VOID")
+        check("%s: a stimulus frame that was not sent is VOID" % case, verdict(case, fail=1)[0] == "VOID")
+        check("%s: no page of the device is VOID" % case, verdict(case, no_dev=True)[0] == "VOID")
+        check("%s: more commands than aborts is no failure" % case, verdict(case, dev_kw={"abort_cmds": 900})[0] == "PASS")
+        check("%s: the 1 ms bound passed, with as many waits that ran out, passes" % case,
+              verdict(case, dev_kw={"abort_bound_hit": 2, "ran_out": 2})[0] == "PASS")
+        check("%s: passed once more than that fails" % case, verdict(case, dev_kw={"abort_bound_hit": 3, "ran_out": 2})[0] == "FAIL")
+    v, why, an, _dev = verdict("loses", abort=False, dev_kw={"in_arbitration": 500})
+    check("loses: the can-fail (no abort) fails, as BLOCKED", v == "FAIL" and an["classes"]["blocked"] > 200 and "behind the whole tail" in why, (v, why, an["classes"]))
+    v, why, an, _dev = verdict("wins", abort=False, dev_kw={"in_arbitration": 500})
+    check("wins: the can-fail gives the order of a correct device, but no page twice, so it is not counted: VOID",
+          v == "VOID" and an["twice"] == 0 and an["classes"]["won"] > 200, (v, why))
+    check("loses: a page sent twice fails", verdict("loses", copies=2)[0] == "FAIL")
+    v, _why, an, _dev = verdict("wins")
+    check("wins: the page goes out twice, and that passes", v == "PASS" and an["twice"] > 200 and an["most_copies"] == 2, an)
+    v, _why, an, _dev = verdict("wins", resend=False)
+    check("wins: once only is no fault, but the bound is too poor: VOID", v == "VOID" and an["twice"] == 0 and an["classes"]["won"] > 200, an)
+    check("wins: with enough aborts it passes", verdict("wins", resend=False, dev_kw={"in_arbitration": 900})[0] == "PASS")
+    v, _why, an, _dev = verdict("wins", copies=2)
+    check("wins: more than two times fails", v == "FAIL" and an["most_copies"] > 2, an)
+    good, dev = verdict("wins")[2:]
+    check("wins: exactly three times fails", AB.judge("wins", dict(good, most_copies=3), counts(dev), True, 0)[0] == "FAIL")
+    check("a FAIL outranks a VOID", verdict("loses", live=False, fail=1)[0] == "FAIL")
+    three = [(10.0 + 0.001 * i, 0x7F1, "0102030405060708") for i in range(3)]
+    check("three copies are counted as three, and a page of the same bytes 0.1 s later is another one",
+          [c[2] for c in AB.twice(three + [(10.2, 0x7F1, "0102030405060708")])] == [3])
+    check("loses: a buffer free after 1001 us fails", verdict("loses", dev_kw={"longest_free_us": 1001})[0] == "FAIL")
+    check("loses: after 1000 us it passes", verdict("loses", dev_kw={"longest_free_us": 1000})[0] == "PASS")
+    old = {"longest_free_us": 5000, "longest_free_us_before": 5000}
+    check("loses: a time over 1000 us from before the case is VOID", verdict("loses", dev_kw=old)[0] == "VOID")
+    check("loses: one that rose in the case fails", verdict("loses", dev_kw=dict(old, longest_free_us=5001))[0] == "FAIL")
+    check("wins: that time is not judged", verdict("wins", dev_kw=old)[0] == "PASS")
+    v, why, an, _dev = verdict("wins", latency=300.0)
+    check("wins: a worker later than the one tail frame gives no abort, so VOID", v == "VOID", (v, why, an["classes"]))
+    v, _why, an, dev = verdict("loses", gap_every=3)
+    check("loses: a gap in the tail lets pages win; they are taken off the count", an["classes"]["won"] > 0
+          and v == ("PASS" if dev["in_arbitration"] - an["classes"]["won"] >= 200 else "VOID"), (v, an["classes"], dev))
+    fr, dev = wire("wins")
+    check("a correct device mixes no frame", AB.mixed(fr) == [])
+    vcm = next(f[2] for f in fr if f[1] == 0x051)
+    k = next(i for i, f in enumerate(fr) if f[1] in AB.PAGES and f[0] > 30.0)
+    for name, bad in (("a page with a 0x051's data", (fr[k][0], fr[k][1], vcm)), ("a page of 6 bytes", (fr[k][0], fr[k][1], "0102030405ff"))):
+        got = fr[:k] + [bad] + fr[k + 1:]
+        v, why = AB.judge("wins", AB.analyse("wins", got, [], 0.05, 59.9), counts(dev), True, 0)
+        check("%s fails, and is named" % name, v == "FAIL" and "another frame's data" in why[0] and bad[2] in why[0], (v, why))
+    j = next(i for i, f in enumerate(fr) if f[1] == 0x051 and f[0] > 30.0)
+    check("a 0x051 with a payload of no other 0x051 is found", [m[1:] for m in AB.mixed(fr[:j] + [(fr[j][0], 0x051, "080080ffffff")] + fr[j + 1:])]
+          == [["0x051", "080080ffffff"]])
+    fr, _dev = wire("loses", seconds=5.0)
+    cut = [f for i, f in enumerate(fr) if not (f[1] == AB.FILLER and i > len(fr) // 2 and AB.role_of(f)[0] == "fill")]
+    check("frames that the witness lost make no false event", all(e["class"] != "blocked" for e in AB.events(cut, "loses")))
+    check("exit: PASS, PASS is 0; a FAIL is 1; a VOID is 2; none is 2",
+          [AB.exit_of(v) for v in (["PASS", "PASS"], ["VOID", "FAIL"], ["PASS", "VOID"], [])] == [0, 1, 2, 2])
+
+
+def the_page():
+    p = {"mode": 3, "inhibit_live": True, "abort_latched": False, "abort_reason": "none",
+         "sched": {"skipped": 4, "aborts": 7, "abort_cmds": 9, "abort_bound_hit": 1,
+                   "cls": {"inhibit": {"aborted": 1, "requeued": 0, "dropped": 0}, "telemetry": {"aborted": 6, "requeued": 6, "dropped": 2}}}}
+    d = AB.device(p)
+    check("the device's figures from its page", (d["skipped"], d["aborts"], d["abort_cmds"], d["aborted"], d["requeued"], d["dropped"]) == (4, 7, 9, 7, 6, 2)
+          and d["in_arbitration"] is None, d)
+    q = dict(d, skipped=5, abort_cmds=12, aborts=8)
+    x = AB.delta(d, q)
+    check("their differences over a case", (x["skipped"], x["commands_after_a_first"], x["in_arbitration"]) == (1, 2, None), x)
+    a = AB.device(dict(p, twai_port={"aborts_in_arbitration": 10, "waits_ran_out": 1, "free_max_us": 90}))
+    b = AB.device(dict(p, twai_port={"aborts_in_arbitration": 260, "waits_ran_out": 3, "free_max_us": 130}))
+    x = AB.delta(a, b)
+    check("T23's figures by their names on the page", (x["in_arbitration"], x["ran_out"], x["longest_free_us"], x["longest_free_us_before"])
+          == (250, 2, 130, 90), x)
+    check("no reading, no figures", AB.device(None) is None and AB.delta(None, d) is None)
+
+
+MUTANTS = [
+    ("the tail of loses is one frame", 'TAIL = {"loses": 8, "wins": 1}', 'TAIL = {"loses": 1, "wins": 1}'),
+    ("the slice goes on in the quiet time", "< CYCLE_S + QUIET_S:", "< CYCLE_S:"),
+    ("no filler", "n = int(left / fill_us)", "n = 4"),
+    ("a jump of the counter is taken", "if (a[5] + 1) & 15 != b[5] & 15:", "if False:"),
+    ("the event number stands still", "            self.event += 1\n", "            self.event += 0\n"),
+    ("a refused frame is not counted", "                self.fail += 1\n", "                self.fail += 0\n"),
+    ("missing answers are not seen", "sum(1 for r in bad if r[2] < 2)", "0"),
+    ("a second answer is not seen", "sum(1 for r in bad if r[2] > 2)", "0"),
+    ("blocked reads as won", '"blocked" if case == "loses" and tail_before_page >= n_tail else "won"', '"won"'),
+    ("won reads as blocked", "tail_before_page >= n_tail", "tail_before_page >= 0"),
+    ("a page before the answer is not looked for", "        if page is not None:\n", "        if False:\n"),
+    ("a page twice is not seen", "if s and t - s[0] <= TWICE_S:", "if False:"),
+    ("copies stop at two", "            s[1][2] += 1\n", "            s[1][2] = 2\n"),
+    ("the same page much later is a copy", "TWICE_S = 0.030", "TWICE_S = 0.300"),
+    ("blocked does not fail", '    if c["blocked"]:\n', "    if False:\n"),
+    ("bus errors do not fail", '    if an["errors"]:\n', "    if False:\n"),
+    ("a mixed frame does not fail", '    if an["mixed"]:\n', "    if False:\n"),
+    ("a page with a 0x051's data is not found", "(h in seen or len(h) != 16)", "len(h) not in (12, 16)"),
+    ("a page's length is not read", "(h in seen or len(h) != 16)", "h in seen"),
+    ("an odd 0x051 is not found", " or (a == VCM and seen[h] * 10 < most)", ""),
+    ("not live does not fail", "    if not live:\n", "    if False:\n"),
+    ("twice in loses does not fail", 'if case == "loses" and an["twice"] > c["won"]:', "if False:"),
+    ("three times in wins does not fail", 'an["most_copies"] > 2', 'an["most_copies"] > 3'),
+    ("a lost stimulus frame is no matter", "    if sender_fail:\n", "    if False:\n"),
+    ("a skip on the page does not fail", '        elif dev["skipped"]:\n', "        elif False:\n"),
+    ("a dropped page does not fail", '        if dev["dropped"]:\n', "        if False:\n"),
+    ("loses: the won pages stay in the count", 'sure = n - c["won"] if', "sure = n if"),
+    ("wins: a page after the answer stays in the count", 'n - c["after"]))', "n))"),
+    ("wins: a page twice does not count", 'max(an["twice"], n - c["after"])', 'n - c["after"]'),
+    ("the count is not judged", "            if sure < WANT:\n", "            if False:\n"),
+    ("the time to a free buffer is not judged", 'elif case == "loses" and dev["longest_free_us"] > FREE_US:', "elif False:"),
+    ("1000 us is too long", 'elif case == "loses" and dev["longest_free_us"] > FREE_US:',
+     'elif case == "loses" and dev["longest_free_us"] >= FREE_US:'),
+    ("a time from before the case fails it", ' and dev["longest_free_us"] == dev["longest_free_us_before"]:', " and False:"),
+    ("a time that rose is taken as one from before", 'dev["longest_free_us"] == dev["longest_free_us_before"]:', 'dev["longest_free_us_before"]:'),
+    ("T23's count by another name", '"aborts_in_arbitration"', '"in_arbitration"'),
+    ("T23's waits by another name", '"waits_ran_out"', '"ran_out"'),
+    ("T23's time by another name", '"free_max_us"', '"free_us"'),
+    ("the bound is not judged", "        if over > 0:\n", "        if False:\n"),
+    ("the waits that ran out are not taken off", '- (dev["ran_out"] or 0)', "- 0"),
+    ("a VOID outranks a FAIL", "    if fails:\n        return", "    if fails and not voids:\n        return"),
+    ("a VOID exits 0", 'all(v == "PASS" for v in verdicts)', 'all(v != "FAIL" for v in verdicts)'),
+    ("the classes' counts are not summed", "return sum(v) if v and", "return v[0] if v and"),
+]
+
+
+def mutants():
+    import shutil
+    import tempfile
+    src = open(os.path.join(HERE, "abort_arb_bench.py"), encoding="utf-8").read()
+    base = os.path.join(HERE, "..", "..", "..", "scratch", "gen-inhibit-tests")
+    os.makedirs(base, exist_ok=True)
+    bad = 0
+    for name, old, new in MUTANTS:
+        if src.count(old) != 1:
+            print("ERROR    %s: its text is there %d times" % (name, src.count(old)))
+            bad += 1
+            continue
+        d = tempfile.mkdtemp(prefix="abort_arb_", dir=base)
+        try:
+            with open(os.path.join(d, "abort_arb_bench.py"), "w", encoding="utf-8") as fh:
+                fh.write(src.replace(old, new))
+            r = subprocess.run([sys.executable, "-B", os.path.abspath(__file__)], env=dict(os.environ, ABORT_ARB_DIR=d),
+                               capture_output=True, text=True)
+            hit = [ln for ln in r.stdout.splitlines() if ln.startswith("FAIL")]
+            print("%-8s %s: %s" % ("KILLED" if hit else "SURVIVED" if r.returncode == 0 else "ERROR", name,
+                                   hit[0][:150] if hit else r.stderr[-200:]))
+            bad += not hit
+        finally:
+            shutil.rmtree(d)
+    print("%d of %d broken forms fail a check" % (len(MUTANTS) - bad, len(MUTANTS)))
+    return bad
+
+
+def main():
+    stimulus()
+    sender()
+    judging()
+    the_page()
+    bad = [n for n, ok in CHECKS if not ok]
+    print("%d checks, %d failed" % (len(CHECKS), len(bad)))
+    if bad:
+        return 1
+    return 1 if "--mutants" in sys.argv and mutants() else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
