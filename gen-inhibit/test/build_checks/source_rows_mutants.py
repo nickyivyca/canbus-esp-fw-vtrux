@@ -129,12 +129,12 @@ MUTANTS = [
     ("m32_literals_own_place_counted", "build_output.py",
      "            tgt = m.group(1) if m else None", "            tgt = re.findall(r\"<([^>]+)>\", ln)[0]", SW),
     ("m33_port_enable_not_held", "build_output.py",
-     "    \"can_port_stock_enable\": (\"apply_mode\", \"can_enable\"),\n", "", SW),
+     "    \"can_port_stock_enable\": (\"port_to\", \"can_enable\"),\n", "", SW),
     ("m34_port_enable_at_boot_not_seen", "build_output.py",
      "BUS_ENABLES = (\"can_enable\", \"can_port_stock_enable\", \"can_port_up\")", "BUS_ENABLES = (\"can_enable\",)", SW),
-    # the engine monitor module's image (2026-12-30)
-    ("m42_module_caller_in_every_image", "build_output.py", "and not (engmon and caller in", "and not (caller in", SW),
-    ("m43_module_image_free_for_all", "build_output.py", "and not (engmon and caller in BUS_STATE_ENGMON.get(fn, ())):", "and not engmon:", SW),
+    # one way to the port, for every module (spec 3.4, 2026-12-31)
+    ("m42_the_old_way_to_the_port_still_let_through", "build_output.py", "    \"can_disable\": (\"port_to\", ", "    \"can_disable\": (\"port_to\", \"apply_mode\", ", SW),
+    ("m43_a_modules_own_way_to_the_port", "build_output.py", "    \"can_port_stock_enable\": (\"port_to\", ", "    \"can_port_stock_enable\": (\"port_to\", \"inh_apply\", ", SW),
     # the S3's two more abort sites (spec 12.4, user, 2026-12-29, Q179)
     ("m35_kept_switch_not_looked_for", "build_output.py", "    if extra and keeps:\n", "    if False:\n", SR),
     ("m36_kept_switch_in_a_comment_counts", "build_output.py",

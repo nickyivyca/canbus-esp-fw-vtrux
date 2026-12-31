@@ -1130,18 +1130,16 @@ BUS_STATE_ROW = "bus state changed only by gen_inhibit and the OTA handler (ELF 
 # product has a can_enable(), and this row watched a name that was not there. The functions
 # of can_port that change the port's state or settings are now held to their callers too.
 BUS_STATE_CALLERS = {
-    "can_enable": ("apply_mode",),
-    "can_disable": ("apply_mode", "gen_inhibit_task", "wican_gate_begin"),
-    "can_port_stock_enable": ("apply_mode", "can_enable"),
+    "can_enable": ("port_to",),
+    "can_disable": ("port_to", "gen_inhibit_task", "wican_gate_begin"),
+    "can_port_stock_enable": ("port_to", "can_enable"),
     "can_port_up": ("can_port_stock_enable",),
     "can_port_down": ("can_disable",),
     "can_port_configure": ("can_port_stock_enable",),
     "can_port_flush_rx": ("can_port_stock_enable",),
 }
-# In an image with the engine monitor module (ENGMON_IN_ROW), the worker also installs the driver for the
-# module and releases it (spec 8.1, "The engine monitor module"; engine-monitor SPEC M8.4; user,
-# 2026-12-30, Q188). That is a function of gen_inhibit.c, allowed in such an image only.
-BUS_STATE_ENGMON = {"can_disable": ("gen_inhibit_apply_engmon",), "can_port_stock_enable": ("gen_inhibit_apply_engmon",)}
+# Since spec 3.4's step 2 (cb7bbfaa, 2026-12-31) one function of the worker brings the port up, or into another
+# mode, for every module: port_to(). apply_mode() and the engine monitor's own function did it before.
 BUS_ENABLES = ("can_enable", "can_port_stock_enable", "can_port_up")
 BUS_STATE_ABSENT = ("can_flush_rx", "can_send")
 _FUNC_RE = re.compile(r"^[0-9a-f]+ <([^>]+)>:\s*$")
@@ -1214,11 +1212,10 @@ def stock_image_rows(img):
     return out
 
 
-def stock_rows(defined, sites, engmon=False):
+def stock_rows(defined, sites):
     """[(row, ok, detail)] for the stock-feature rows, from the ELF's defined
     symbols and its call sites (call_sites over can_enable, can_disable, the
-    absent ones and WIFI_MODE_GETTER). engmon: the image is a WiCAN Pro one named for the engine
-    monitor module. Pure, so it is tested without a build."""
+    absent ones and WIFI_MODE_GETTER). Pure, so it is tested without a build."""
     out = []
     for flag, name, syms, prefixes in STOCK_FEATURES:
         hits = [x for x in syms if x in defined]
@@ -1247,7 +1244,7 @@ def stock_rows(defined, sites, engmon=False):
     bad = []
     for fn, allowed in sorted(BUS_STATE_CALLERS.items()):
         for caller, k in sorted(sites.get(fn, {}).items()):
-            if caller not in allowed and not (engmon and caller in BUS_STATE_ENGMON.get(fn, ())):
+            if caller not in allowed:
                 bad.append("%s from %s (%d)" % (fn, caller, k))
     present = [x for x in BUS_STATE_ABSENT if x in defined]
     seen = "; ".join("%s from %s" % (fn, ", ".join(sorted(sites.get(fn, {})))) for fn in sorted(BUS_STATE_CALLERS))
@@ -1298,9 +1295,7 @@ def check_no_stock_features(path):
                 os.path.basename(elf)), ref_missing=True)
         return
     sites = call_sites(d.stdout, tuple(BUS_STATE_CALLERS) + BUS_STATE_ABSENT + (WIFI_MODE_GETTER,))
-    desc = app_desc(path)
-    engmon = engmon_named(desc and desc[1]) and board_of_image(path) == MODULES["ENGMON"]["board"]
-    for n, ok, detail in stock_rows(defined_symbols(r.stdout), sites, engmon):
+    for n, ok, detail in stock_rows(defined_symbols(r.stdout), sites):
         row(n, ok, detail)
 
 

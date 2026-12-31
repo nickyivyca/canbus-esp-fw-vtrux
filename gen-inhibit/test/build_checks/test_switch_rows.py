@@ -280,9 +280,9 @@ DISASM_XTENSA = """
 42003c08:\tbeqz\ta9, 42017d38 <can_disable>
 42003c0b:\tl32r\ta9, 42000098 <can_disable>
 """
-PRODUCT_SITES = {"can_enable": {"apply_mode": 1},
-                 "can_disable": {"apply_mode": 1, "gen_inhibit_task": 1, "wican_gate_begin": 1},
-                 "can_port_stock_enable": {"apply_mode": 1}, "can_port_up": {"can_port_stock_enable": 1},
+PRODUCT_SITES = {"can_enable": {"port_to": 1},
+                 "can_disable": {"port_to": 1, "gen_inhibit_task": 1, "wican_gate_begin": 1},
+                 "can_port_stock_enable": {"port_to": 1}, "can_port_up": {"can_port_stock_enable": 1},
                  "can_port_down": {"can_disable": 1}, "can_port_configure": {"can_port_stock_enable": 1},
                  "can_port_flush_rx": {"can_port_stock_enable": 1},
                  "can_flush_rx": {}, "can_send": {}}
@@ -326,7 +326,7 @@ def stock_checks():
     # the start-up's functions (spec 3.3): app_main, and since port step 1a the stock
     # boot branches in vtrux/wican's wican_init()/wican_start()
     for fn in ("app_main", "wican_init", "wican_start"):
-        sites = dict(PRODUCT_SITES, can_enable={"apply_mode": 1, fn: 1})
+        sites = dict(PRODUCT_SITES, can_enable={"port_to": 1, fn: 1})
         r = rows(sites=sites)
         out.append(("stock_rows: %s calling can_enable fails the boot-enable row, naming it" % fn,
                     r[BO.REALDASH_ROW][0] is False and fn in r[BO.REALDASH_ROW][1]))
@@ -397,17 +397,11 @@ def stock_checks():
         r = rows(sites=sites)
         out.append(("stock_rows: %s from %s fails the bus-state row, naming it" % (fn, caller),
                     r[BO.BUS_STATE_ROW][0] is False and caller in r[BO.BUS_STATE_ROW][1]))
-    # an image with the engine monitor module (2026-12-30, spec 8.1, engine-monitor SPEC M8.4): the worker's
-    # function for it installs and releases the driver, in such an image only, and nothing more is allowed
-    em = dict(PRODUCT_SITES, can_disable=dict(PRODUCT_SITES["can_disable"], gen_inhibit_apply_engmon=1),
-              can_port_stock_enable=dict(PRODUCT_SITES["can_port_stock_enable"], gen_inhibit_apply_engmon=1))
-    judged = lambda sites, engmon: {n: ok for n, ok, _d in BO.stock_rows(base, sites, engmon)}[BO.BUS_STATE_ROW]     # noqa: E731
-    out.append(("stock_rows: the module's image may install and release the driver for it", judged(em, True) is True))
-    out.append(("stock_rows: ... and an image without the module may not", judged(em, False) is False))
-    for fn, caller in (("can_port_up", "gen_inhibit_apply_engmon"), ("can_disable", "em_web_arm"), ("can_port_stock_enable", "em_tick"),
-                       ("can_port_flush_rx", "gen_inhibit_apply_engmon")):
-        out.append(("stock_rows: in the module's image too, %s from %s fails the bus-state row" % (fn, caller),
-                    judged(dict(em, **{fn: dict(em[fn], **{caller: 1})}), True) is False))
+    # no module has a way of its own to the port (spec 3.4): the functions that had it before step 2, and a module's
+    for fn, caller in (("can_disable", "apply_mode"), ("can_port_stock_enable", "gen_inhibit_apply_engmon"),
+                       ("can_disable", "gm_em_apply"), ("can_port_stock_enable", "inh_apply"), ("can_port_up", "port_to")):
+        r = rows(sites=dict(PRODUCT_SITES, **{fn: dict(PRODUCT_SITES[fn], **{caller: 1})}))
+        out.append(("stock_rows: %s from %s fails the bus-state row" % (fn, caller), r[BO.BUS_STATE_ROW][0] is False))
     for absent in BO.BUS_STATE_ABSENT:
         r = rows({absent})
         out.append(("stock_rows: %s in the image fails the bus-state row" % absent,
