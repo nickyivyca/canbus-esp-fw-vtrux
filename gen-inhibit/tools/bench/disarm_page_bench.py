@@ -4,8 +4,8 @@ begins, and a bus that becomes free within the next millisecond (the gen-inhibit
 stop's own wait, and a stop that does not see it cuts it: an error frame. Gen-inhibit tester, 2026-12-31.
 
 THE STIMULUS (the PCAN sends, the Kvaser is the witness). Until the disarm it is abort_arb_bench's "wins" with every other frame of the
-slice in the held batch: each answer pushes a waiting page back, so a page waits nearly all the time. The stop comes 15 to 60 ms after the
-request, by the hotspot's delays. So from BURST_AT_S after the request, for BURST_S (the request waits for the sender's next event less that time), the bus becomes free for a page every BURST_CYCLE_S,
+slice in the held batch: each answer pushes a waiting page back, so a page waits nearly all the time. The stop comes 7 to 15 ms after the
+request (measured, below). So from BURST_AT_S against the request on, for BURST_S, the bus becomes free for a page every BURST_CYCLE_S,
 by priority and not by a pause, which no PC could time:
     VCM 0x051, one filler 0x7EF, one filler 0x7FE, then fillers 0x7EF to the end of the cycle
 The pages (0x7F1 to 0x7F9) lose to 0x7EF and win against 0x7FE. So a page that waits starts just after the first filler, and at no other time.
@@ -14,7 +14,8 @@ would let it out once more, and then no page waits.
 Not every page is put back (measured on the WiCAN OBD, 2026-12-31: 113, 40, 10 pages in the first three cycles of 150 bursts). So the first
 HOLD_CYCLES cycles give no chance, and the first chance falls where the stop is likely.
 THE REQUEST goes over a connection that is already open, so that the stop comes at nearly the same time in each arm: over a new connection
-it lay between 7 and 40 ms after the request. The record has each arm's stop, between the last answer and the next VCM frame ("stop_ms").
+it lay between 7 and 40 ms after the request, over an open one between 7 and 15 ms, median 11.4 ms (40 disarms). The page's first chance is
+at about 12.5 ms, because a frame that starts 0.76 to 1 ms after the stop begins is the one that is cut. The record has each arm's stop, between the last answer and the next VCM frame ("stop_ms").
 
 JUDGED:
   - 0 bus-error frames at any disarm: a frame of the board that is cut always gives one. FAIL on the first. 0 elsewhere too
@@ -23,7 +24,7 @@ JUDGED:
 RECORDED: per arm the pages that went out in the burst (the chances), the errors and their time after the last VCM frame's end.
 The can-fail is an image without the fix: man of a309c337.
 
-    python3.13 -B disarm_page_bench.py --out <folder> [--arms 150] [--want 100]
+    python3.13 -B disarm_page_bench.py --out <folder> [--arms 300] [--want 200]
     python3.13 -B disarm_page_bench.py --judge <record.json>
 GI_RUNS_DIR is the default --out. Writes disarm_page_<stamp>.json and its witness file. Exit 0 PASS, 1 FAIL, 2 VOID or refused.
 Tested by test_disarm_page_bench.py (no bench).
@@ -43,8 +44,8 @@ sys.path.insert(0, HERE)
 import abort_arb_bench as AB  # noqa: E402
 
 LOW = 0x7FE                     # a filler that every page beats
-BURST_AT_S, BURST_S, BURST_CYCLE_S = 0.008, 0.088, 0.004
-HOLD_CYCLES = 2                 # a page gets its first chance in the burst's cycle of this number (0: the first)
+BURST_AT_S, BURST_S, BURST_CYCLE_S = -0.012, 0.088, 0.004     # the burst's start against the request, its length, its cycle
+HOLD_CYCLES = 6                 # a page gets its first chance in the burst's cycle of this number (0: the first)
 WANT_AFTER = 2
 LIVE_TIMEOUT_S, HOLD_S, SETTLE_S = 15.0, (0.4, 1.0), 0.4
 NEAR_S = 0.0025                 # the board's answer is nearer than this to its VCM frame, and the burst's VCM frames are not
@@ -320,7 +321,7 @@ def run(a):
                 continue
             time.sleep(0.05)
             lead = BURST_AT_S + rnd.uniform(-0.002, 0.002)      # the stop's place in the 4 ms cycle must not always be the same
-            at = snd.burst_next(lead + 0.005)
+            at = snd.burst_next(max(lead, 0.0) + 0.005)
             time.sleep(max(0.0, at - snd.clock() - lead))
             c["posted"] = time.time()
             try:
@@ -368,8 +369,8 @@ def run(a):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default=os.environ.get("GI_RUNS_DIR"))
-    ap.add_argument("--arms", type=int, default=150)
-    ap.add_argument("--want", type=int, default=100)
+    ap.add_argument("--arms", type=int, default=300)
+    ap.add_argument("--want", type=int, default=200)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--judge", metavar="RECORD")
     ap.add_argument("--hold", type=int, default=HOLD_CYCLES, help="the burst's first cycles that give a page no chance")
