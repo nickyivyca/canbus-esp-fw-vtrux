@@ -34,6 +34,8 @@ static const char *refusal(esp_err_t err)
     case GEN_INHIBIT_ERR_EM_CONTROLLER:
         return "refused: the CAN controller is off the bus. Set the inhibit's "
                "mode again first";
+    case GEN_INHIBIT_ERR_EM_BOOT_WRITES:
+        return "refused: the boot's flash writes are not done yet. Try again";
     default:
         return NULL;
     }

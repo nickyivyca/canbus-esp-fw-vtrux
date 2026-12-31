@@ -96,8 +96,8 @@ exact defect it was written to catch.
       in shim_test_pro, the two-core build, which score() runs too
   P12-P13 the bus is ours from before the bring-up (gen-inhibit reviewer,
       2026-12-29): see their entries. Case 115 kills them
-  X01-X27 the engine monitor module's hook, bus and requests (user, 2026-12-30,
-      Q188): see their entries. Cases engmon 1 to 19 kill them, in
+  X01-X28 the engine monitor module's hook, bus and requests (user, 2026-12-30,
+      Q188): see their entries. Cases engmon 1 to 20 kill them, in
       shim_test_engmon
   K06 an explicit re-arm no longer clears the section 7 abort latch
   K08 the key-on clear no longer resets rpm_ever -- the BUG 2 class
@@ -777,7 +777,7 @@ MUT = {
   "                ESP_LOGE(")]),
  # The engine monitor module on the shim (engine-monitor/SPEC.md, user, 2026-12-30,
  # Q188), shim_test_engmon. Its code is in that build only, so no other suite can
- # judge them. The hook: X01 to X14; the bus and the requests: X15 to X27.
+ # judge them. The hook: X01 to X14; the bus and the requests: X15 to X28.
  "X01_one_answer_a_run": ("firmware/main/gi_intercept.c", [(
   "    ic->answered = false;\n", "")]),
  "X02_a_second_answer_of_the_module": ("firmware/main/gi_intercept.c", [(
@@ -842,6 +842,8 @@ MUT = {
   "            return GEN_INHIBIT_ERR_EM_CONTROLLER;\n", "            ;\n")]),
  "X27_the_bus_kept_after_the_disarm": ("firmware/main/gen_inhibit.c", [(
   "        s_release_bus = true;                           /* the OFF branch, next */\n", "        ;\n")]),
+ "X28_armed_before_the_boots_flash_writes": ("firmware/main/gen_inhibit.c", [(
+  "    if (s_core.boot_writes_pending)\n", "    if (0)\n")]),
 }
 
 

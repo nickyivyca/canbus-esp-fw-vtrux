@@ -175,6 +175,7 @@ esp_err_t gen_inhibit_set_hold(bool on);
 #define GEN_INHIBIT_ERR_EM_PASSED       0x7E02  /* both monitors are complete */
 #define GEN_INHIBIT_ERR_EM_BUS          0x7E03  /* the bus would not come up */
 #define GEN_INHIBIT_ERR_EM_CONTROLLER   0x7E04  /* off the bus, the inhibit armed */
+#define GEN_INHIBIT_ERR_EM_BOOT_WRITES  0x7E05  /* the boot's flash writes are not done */
 esp_err_t gen_inhibit_set_engmon(int mode);
 esp_err_t gen_inhibit_apply_engmon(int mode);
 

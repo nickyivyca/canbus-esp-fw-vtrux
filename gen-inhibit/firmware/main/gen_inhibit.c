@@ -3565,12 +3565,21 @@ static esp_err_t engmon_bus_up(void)
  * Arm the module. With the inhibit OFF this brings the bus up. With the inhibit
  * armed the bus is up already; if its controller is off the bus, that is for
  * an arm of the inhibit to end (spec 7), so the module's is refused.
+ *
+ * The boot's flash writes must be done (spec 5.1 item 3; reviewer, 2026-12-30):
+ * a write in a run stalls the worker, and answers are late or lost. The inhibit
+ * waits for them in its gate (condition 10). The module is armed by hand only,
+ * so its arm is refused and nothing waits.
  */
 static esp_err_t engmon_arm(em_mode_t mode)
 {
     if (s_core.mode == GI_OBSERVE)
     {
         return GEN_INHIBIT_ERR_EM_OBSERVE;
+    }
+    if (s_core.boot_writes_pending)
+    {
+        return GEN_INHIBIT_ERR_EM_BOOT_WRITES;
     }
     const bool new_bus = !controller_running();
     if (new_bus)
