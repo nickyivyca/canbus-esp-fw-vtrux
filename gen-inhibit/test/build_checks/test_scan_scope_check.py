@@ -18,6 +18,9 @@ IDF_PATH a folder of this test, twice: once with a components folder that does n
 (the copy fails), once through a wrapper whose copytree waits after it copies, with a
 SIGTERM sent while it waits. The worktree must be in <repo>/scratch/gen-inhibit-scanscope/, and after each run
 the record says it was removed and git lists no worktree of it.
+
+The pinned tooling (2026-12-31): while the second run waits, the worktree's own launcher
+is run with --help. It must find its pinned checkout, or every real run is REFUSED.
 """
 
 import contextlib
@@ -154,6 +157,10 @@ def removal_checks():
         while time.time() - t0 < 120 and p.poll() is None and not os.path.exists(mark):
             time.sleep(0.2)
         new = scanscope_trees() - before
+        helps = [subprocess.run([sys.executable, "-B", os.path.join(t, "gen-inhibit", "vtrux_tools.py"), "--help"],
+                                capture_output=True, text=True, timeout=60) for t in new]
+        out.append(("the worktree's own launcher finds its pinned tooling (--help, exit 0)",
+                    len(helps) == 1 and helps[0].returncode == 0 and "check-env" in helps[0].stdout))
         p.send_signal(signal.SIGTERM)
         try:
             p.communicate(timeout=120)
@@ -182,9 +189,19 @@ def removal_checks():
         absent = S.remove_base_if_empty(fb)
         os.makedirs(fb)
         empty = S.remove_base_if_empty(fb) and not os.path.exists(fb)
+        target, link, lb = os.path.join(d, "checkout"), os.path.join(fb, "shared-tag"), os.path.join(d, "linkbase")
+        os.makedirs(os.path.join(target, "shared"))
+        os.makedirs(lb)
+        os.symlink(target, os.path.join(lb, "shared-tag"), target_is_directory=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            linked = S.remove_base_if_empty(lb)
+        out.append(("remove_base_if_empty: a folder with only a link to a checkout is removed, the checkout is not",
+                    linked is True and not os.path.lexists(lb) and os.path.isdir(os.path.join(target, "shared"))))
         os.makedirs(os.path.join(fb, "wican-scanscope-other", "x"))
+        os.symlink(target, link, target_is_directory=True)
         with contextlib.redirect_stdout(io.StringIO()) as said:
             kept = S.remove_base_if_empty(fb)
+        out.append(("remove_base_if_empty: another run's worktree keeps its link", os.path.islink(link)))
         out.append(("remove_base_if_empty: an absent folder reads removed", absent is True))
         out.append(("remove_base_if_empty: an empty folder is removed", empty is True))
         out.append(("remove_base_if_empty: a folder holding another run's worktree is kept, whole, and printed",

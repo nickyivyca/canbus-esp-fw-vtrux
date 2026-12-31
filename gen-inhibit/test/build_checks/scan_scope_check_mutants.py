@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Mutants of scan_scope_check.py's check-env step (port step 1d, 2026-11-03) and of its
-throwaway worktree's place and removal (2026-12-18), and of the empty folder's removal (2026-12-28);
+throwaway worktree's place and removal (2026-12-18), of the empty folder's removal (2026-12-28)
+and of the link to the pinned tooling (2026-12-31);
 test_scan_scope_check.py must fail on each BY A CHECK. A crash is not a kill, and an edit
 that does not apply is an error. The unmutated copy runs first, as the control: if it
 fails, no mutant is judged and the run exits 1.
@@ -72,6 +73,11 @@ MUTANTS = [
     ("a kept folder not printed", '        print("kept %s: %s" % (base, e.strerror))\n', ""),
     ("a kept folder reads removed", "        print(\"kept %s: %s\" % (base, e.strerror))\n        return False\n",
      "        print(\"kept %s: %s\" % (base, e.strerror))\n        return True\n"),
+    # the pinned tooling is linked beside the worktree, and the link goes with the folder (2026-12-31)
+    ("the pinned tooling not linked", "        link_pinned_tools(tree, base, repo)\n", ""),
+    ("the link left in the folder", "        if all(os.path.islink(p) for p in left):\n", "        if False:\n"),
+    ("another run's link removed", "        if all(os.path.islink(p) for p in left):\n            for p in left:\n",
+     "        if True:\n            for p in [q for q in left if os.path.islink(q)]:\n"),
 ]
 
 

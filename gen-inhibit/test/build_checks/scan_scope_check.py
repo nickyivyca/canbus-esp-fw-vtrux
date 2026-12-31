@@ -48,6 +48,12 @@ THE FOLDER GOES TOO WHEN IT IS EMPTY (2026-12-28). After the worktree is removed
 removes scratch/gen-inhibit-scanscope/ itself if nothing is left in it; a folder that still
 holds another run's worktree is kept and printed. The record's "base_removed" says which.
 Until then a clean run left the empty folder behind (the gen-inhibit reviewer, 2026-12-28).
+
+THE PINNED TOOLING IS LINKED BESIDE THE WORKTREE (2026-12-31). The commit's launcher looks for
+../shared-<tag>/ beside its own worktree. Since the worktree moved into scratch/ (2026-12-18)
+that is scratch/gen-inhibit-scanscope/shared-<tag>/, which did not exist, so every run was
+REFUSED before the first configure. Now the run puts a link there to the checkout beside this
+repo. The link goes with the folder, when no worktree is left in it.
 """
 
 import argparse
@@ -173,10 +179,35 @@ def wican_tree(wt, commit, repo):
     return os.path.join(wt, "gen-inhibit", "firmware") if moved else wt
 
 
+def link_pinned_tools(tree, base, repo):
+    """Link base/shared-<tag> to the checkout beside repo, for the shared/tools tag that the
+    WiCAN tree pins, so the commit's launcher finds it beside the throwaway worktree. The
+    link's path, or None: no pin file or no such checkout, and check-env then says so."""
+    try:
+        with open(os.path.join(tree, "shared_pins.json"), encoding="utf-8") as fh:
+            name = "shared-" + json.load(fh)["shared/tools"]["tag"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    checkout, link = os.path.join(os.path.dirname(repo), name), os.path.join(base, name)
+    if not os.path.isdir(checkout):
+        return None
+    try:
+        os.symlink(checkout, link, target_is_directory=True)
+    except FileExistsError:
+        pass                                    # another run's link to the same checkout
+    return link
+
+
 def remove_base_if_empty(base):
     """Remove scratch/gen-inhibit-scanscope/ if no run's worktree is left in it; True if it
-    is gone afterwards. A folder that is not empty holds another run's worktree, so it is
+    is gone afterwards. Links to pinned checkouts (link_pinned_tools) do not count, and go
+    with it. A folder that holds anything else holds another run's worktree, so it is
     kept, and printed with the reason (AGENTS.md "Removing scratch")."""
+    if os.path.isdir(base):
+        left = [os.path.join(base, n) for n in os.listdir(base)]
+        if all(os.path.islink(p) for p in left):
+            for p in left:
+                os.unlink(p)
     try:
         os.rmdir(base)
     except FileNotFoundError:
@@ -222,6 +253,7 @@ def main():
         # (2026-10-26) on, the worktree itself before. Everything below configures and scans there.
         tree = wican_tree(wt, c0, repo)
         record["project"] = os.path.relpath(tree, wt).replace("\\", "/")
+        link_pinned_tools(tree, base, repo)
         shutil.copytree(a.components, os.path.join(tree, "managed_components"))
         steps(tree, wt, log, record)
     finally:
