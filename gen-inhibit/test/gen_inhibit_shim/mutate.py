@@ -128,10 +128,10 @@ N6. That is the pattern worth noticing -- each round of "all mutations caught"
 has been followed by a round that found more, so a green mutation run means
 "nothing in THIS set survives", never "the suite is adequate".
 
-K21, V08, V09 and L2 are EXPECTED to survive, each for the reason at its
+K21, V08, V09, L2 and Q05 are EXPECTED to survive, each for the reason at its
 entry. Every other mutation must come back rc=1, M7 included since case 61
 (2026-11-01) and N3 since case 115 (2026-12-29), and a survivor that is not
-one of those four is a finding.
+one of those five is a finding.
 
 RETIRED (gen-inhibit implementor, port step 1b, 2026-11-01; reviewer
 2026-10-31: CAN-side mutants of can_port and twai_port belong in those
@@ -794,7 +794,9 @@ MUT = {
  # Nothing is loaded while the controller still sends (Q201), cases 117 and 118:
  # Q01 step 4 does not look, Q02 the worker always waits 200 ms, Q03 it looks at
  # every tick past the bound too, Q04 an abort of an earlier arm counts in the
- # longest one, Q05 the buffer is read with no driver installed.
+ # longest one, Q05 the buffer is read with no driver installed. Q05 IS EXPECTED
+ # TO SURVIVE: no case of any shim build runs the scheduler with the driver down
+ # and a frame to hand over (counted, 2026-12-31). The guard is a second wall.
  "Q01_loads_while_transmitting": ("firmware/main/gi_sched.c", [(
   "        if (s->hal->buf_state(s->hal->ctx) == GS_BUF_TRANSMITTING)\n        {\n            return;",
   "        if (0)\n        {\n            return;")]),
