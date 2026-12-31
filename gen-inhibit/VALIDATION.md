@@ -285,6 +285,24 @@ missing.
   stays silent and cannot inhibit, which fails safe.
 - **Status:** validated.
 
+### 3.4 Modules and the shared part
+- **Basis:** user, Q205, 2026-12-31. The user's words: *"make sure the project
+  is roughly modular enough that the charger interposer could just be another
+  module and also that the gen inhibit could theoretically run on the charger
+  interposer board through the same modularity level"*.
+- **When the code follows:** before the WiCAN OBD's final bench run for the
+  truck (user, Q206, 2026-12-31), so that the run is made once.
+- **What the code had on that day,** by reading. The decision code of the
+  inhibit, the engine monitor and the charge interposer already takes a frame
+  and a time and returns frames. The code around it does not: it has one CAN
+  port, and it names the engine monitor in 19 places. The two projects send in
+  different ways: one frame at a time with an abort, and a driver queue.
+- **Why one sender for each port:** an answer to `0x051` must not wait behind
+  another module's frames (section 5).
+- **Why only the X2 can carry the interposer:** each WiCAN board has one CAN
+  port in `shared/boards`, and the X2 has two.
+- **Status:** validated.
+
 ## 4. The inhibit frame
 
 - **Basis:** the encoding is settled by three independent sources: the DBC

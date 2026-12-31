@@ -110,6 +110,8 @@ Q155 and Q166*):
 the device on the truck. The WiCAN Pro is on the bench until the user says
 that it goes on the truck. A change made after prod `8069cee5` reaches the
 WiCAN OBD on the truck only if the user wants it there.
+The user wants the present structure there, with the inhibit module only
+(*2026-12-31, user, Q203*): one release build, after its full bench run.
 
 **The differences stay in the board entry and the configuration.** Both boards
 run the same source files. A file tests for a board only through what the
@@ -397,6 +399,38 @@ that the stock code carries out, it carries out through these hooks:
   these steps fails because of the bus; only memory exhaustion or a
   firmware bug fails them, and tests guard against the bug. The stock
   enable restarts on a failure, as it always has (`can_port` C3).
+
+### 3.4 Modules and the shared part
+
+*Added 2026-12-31 (user, Q205).* The firmware is one shared part and one or
+more modules. The inhibit is a module, and so is the engine monitor
+(`gen-inhibit/engine-monitor/SPEC.md`).
+
+**A module only decides.** It takes each received frame, with its port and its
+time, and gives back the frames to send. It does not know the board, the CAN
+driver, the clock, the web server or the flash.
+
+**A module has its own:**
+- signals, with their freshness;
+- conditions, trips and latches;
+- requests, and its object on the status page;
+- diag frames, with a DBC and a schema version of its own.
+
+**The shared part owns:**
+- the CAN ports: bring-up, teardown, receiving and errors;
+- all sending, with one sender for each port;
+- the web server and the status page;
+- firmware updates, restarts and flash writes.
+
+**One user of the `0x051` answer at a time** stays as section 1, goal 2 has it.
+
+**An image contains only the modules that it is built with.** A module that is
+not in the image leaves no code in it (section 1, goal 2; 12.3 item 3).
+
+**What this must make possible.** Neither is a product today:
+- the charge interposer as one more module. It needs two CAN ports, so only
+  the ESP32-CAN-X2 can carry it;
+- the inhibit on the ESP32-CAN-X2.
 
 ## 4. The inhibit frame
 
@@ -1740,6 +1774,10 @@ on `gen-inhibit/main` in the firmware repo; the decode DBC is
 `gen-inhibit/diag/vtrux-wican-diag.dbc` beside it. This section states the
 contract, not the byte offsets.
 
+An image with the engine monitor module also sends that module's two frames,
+`0x7FA` and `0x7FB`, under a schema of their own (its SPEC M8.3; *added
+2026-12-31, user, Q204*).
+
 Five standard 11-bit IDs, DLC 8, round-robin at ~1 Hz each while armed:
 
 | ID | name | carries |
@@ -1776,7 +1814,7 @@ shows in the CAN log as a gap in the diag pages themselves.
 **`0x7F4`-`0x7F7` belong to the charge interposer**, which
 transmits them on the same powertrain bus; the allocation table in the schema
 doc is the authority for the `0x7Fx` range, and new WiCAN pages take the next
-free ID from `0x7F9` upward. **That nothing on the truck transmits in
+free ID of that table. **That nothing on the truck transmits in
 `0x7F0`-`0x7FF` is measured, not assumed** (`VALIDATION.md` 10).
 
 **The pages also carry**, with the layout in the schema doc:

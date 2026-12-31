@@ -390,7 +390,8 @@ anything if the next page on either side is taken from this table.
 | `0x7F4`-`0x7F7` | **charge interposer** diag STATUS / OBSERVED / COUNTERS / BUILD | `charge-interposer/diag/interposer_diag_schema.md` on `charge-interposer/main` |
 | `0x7F8` | WiCAN diag STATUS2 (schema 4) | this file |
 | `0x7F9` | WiCAN diag SKIPS (schema 5) | this file |
-| `0x7FA`-`0x7FF` | unallocated | take the next page from here |
+| `0x7FA`, `0x7FB` | engine monitor module, STATUS / VALUES (2026-12-31, user, Q204); only from an image that contains the module | `gen-inhibit/engine-monitor/diag/engmon_diag_schema.md` |
+| `0x7FC`-`0x7FF` | unallocated | take the next page from here |
 
 `0x7DF` and `0x7E0`-`0x7EF` are the OBD request/response range and are not
 available -- and that is measured, not assumed: `0x7DF` carries 88,385 frames in
