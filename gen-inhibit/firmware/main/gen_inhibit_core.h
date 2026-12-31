@@ -416,9 +416,9 @@ void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
              gi_emit_t *out, gi_events_t *ev);
 
 /*
- * One received frame. gi_on_frame() is gm_on_rx() for a standard ID on the
- * vehicle's port. No module looks at `ext` today: a frame is told by its ID
- * number alone, as it always was.
+ * One received frame. gi_on_frame() is gm_on_rx() for the vehicle's port. The
+ * worker calls it as long as there is one port, and it does not pass on whether
+ * the ID has 29 bits: a frame is told by its ID number alone, as it always was.
  */
 void gm_on_rx(gi_state_t *st, uint8_t port, bool ext, uint32_t id, uint8_t dlc,
               const uint8_t *data, int64_t now, gi_emit_t *out, gi_events_t *ev);
