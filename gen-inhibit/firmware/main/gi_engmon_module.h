@@ -27,6 +27,12 @@ bool gm_em_answering(const gi_state_t *st);
 bool gm_em_sending(const gi_state_t *st, int64_t now);
 bool gm_em_records_errors(const gi_state_t *st);
 
+bool gm_em_refuses(const gi_state_t *st, gm_act_t act);
+int gm_em_status_json(const gi_state_t *st, int64_t now, char *buf,
+                      size_t buflen);
+
+#define GM_ENGMON_STATE em_t em;
+
 /* The module's entry in gm_list.h. It reads a frame and answers it in one call. */
 #define GM_ENGMON_MODULE                                                       \
     {                                                                          \
@@ -39,6 +45,8 @@ bool gm_em_records_errors(const gi_state_t *st);
         .answering = gm_em_answering,                                          \
         .sending = gm_em_sending,                                              \
         .records_errors = gm_em_records_errors,                                \
+        .refuses = gm_em_refuses,                                              \
+        .status_json = gm_em_status_json,                                      \
     }
 
 /*

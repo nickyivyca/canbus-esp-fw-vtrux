@@ -153,3 +153,17 @@ bool gm_em_records_errors(const gi_state_t *st)
 {
     return st->em.mode != EM_OFF;
 }
+
+/* M8.5: no update and no other flash write while it is armed. */
+bool gm_em_refuses(const gi_state_t *st, gm_act_t act)
+{
+    return act != GM_ACT_RESTART && st->em.mode != EM_OFF;
+}
+
+/* M8.2: the object `engine_monitor`. */
+int gm_em_status_json(const gi_state_t *st, int64_t now, char *buf,
+                      size_t buflen)
+{
+    return em_json(&st->em, gi_abort_name((gi_abort_t)st->em.ic_reason), now,
+                   buf, buflen);
+}

@@ -68,6 +68,24 @@ static uint8_t cap_for(gs_class_t c)
     }
 }
 
+/*
+ * MAY A FRAME OF THIS CLASS BE ABORTED to let an answer to 0x051 go first (spec
+ * 5.2 item 3)? An aborted frame is sent again and can so go out twice (user,
+ * 2026-12-30, Q198), which our own frames may. A class whose frames must go out
+ * exactly once, such as a bridge's, says no here.
+ */
+static bool may_abort(gs_class_t c)
+{
+    switch (c)
+    {
+    case GS_CLASS_INHIBIT:
+    case GS_CLASS_PROBE:
+    case GS_CLASS_TELEMETRY:
+    default:
+        return true;
+    }
+}
+
 static bool q_push(gs_queue_t *q, const gi_frame_t *f, int64_t now,
                    uint32_t seq, uint32_t deadline_n)
 {
@@ -125,6 +143,15 @@ static void q_pop(gs_queue_t *q)
 }
 
 /* ---------------------------------------------------------------- set-up --- */
+
+/* Move the head to the tail. */
+static void q_to_tail(gs_queue_t *q)
+{
+    const gs_slot_t sl = q->q[q->head];
+    q_pop(q);
+    q->q[(q->head + q->n) % q->cap] = sl;
+    q->n++;
+}
 
 void gs_init(gs_t *s, const gs_hal_t *hal)
 {
@@ -217,7 +244,13 @@ void gs_rearm(gs_t *s, const gs_hal_t *hal, gs_class_t timed)
      */
 }
 
-void gs_withdraw_inhibits(gs_t *s, int64_t now)
+/* Below 0, `owner` is every module. An image with one module has one owner. */
+static bool is_from(const gi_frame_t *f, int owner)
+{
+    return GM_N == 1 || owner < 0 || f->owner == owner;
+}
+
+static void withdraw_answers(gs_t *s, int owner, int64_t now)
 {
     /*
      * STAND-DOWNS, NOT SKIPS (spec 5.2 item 5, user 2026-10-16). Whatever is given
@@ -230,13 +263,21 @@ void gs_withdraw_inhibits(gs_t *s, int64_t now)
      * through these counters, so after a held withdrawal it waited for that
      * frame's completion for ever and sent no diag page until the re-arm.
      */
-    while (s->q[GS_CLASS_INHIBIT].n > 0)
+    gs_queue_t *q = &s->q[GS_CLASS_INHIBIT];
+    for (uint8_t left = q->n; left > 0; left--)
     {
-        q_pop(&s->q[GS_CLASS_INHIBIT]);
-        s->st.cls[GS_CLASS_INHIBIT].withdrawn++;
-        s->st.standdown++;
+        if (is_from(&q_peek(q)->f, owner))
+        {
+            q_pop(q);
+            s->st.cls[GS_CLASS_INHIBIT].withdrawn++;
+            s->st.standdown++;
+        }
+        else
+        {
+            q_to_tail(q);       /* once round the queue keeps its order */
+        }
     }
-    if (s->held && s->held_class == GS_CLASS_INHIBIT)
+    if (s->held && s->held_class == GS_CLASS_INHIBIT && is_from(&s->held_f, owner))
     {
         /*
          * Booked now, as a skip is booked at its deadline; `withdrawn` follows
@@ -266,6 +307,16 @@ void gs_withdraw_inhibits(gs_t *s, int64_t now)
         }
     }
     s->st.skip_window = skips_in_window(s, now);
+}
+
+void gs_withdraw_inhibits(gs_t *s, int64_t now)
+{
+    withdraw_answers(s, -1, now);
+}
+
+void gs_withdraw_owner(gs_t *s, uint8_t owner, int64_t now)
+{
+    withdraw_answers(s, owner, now);
 }
 
 bool gs_queue_frame(gs_t *s, gs_class_t cls, const gi_frame_t *f, int64_t now)
@@ -702,6 +753,7 @@ void gs_tick(gs_t *s, int64_t now)
      *    class (item 6 -- aborted and requeued, both counted).
      */
     if (!s->aborting && s->held && s->held_class != GS_CLASS_INHIBIT
+        && may_abort(s->held_class)
         && s->q[GS_CLASS_INHIBIT].n > 0
         && s->hal->buf_state(s->hal->ctx) == GS_BUF_AWAITING)
     {

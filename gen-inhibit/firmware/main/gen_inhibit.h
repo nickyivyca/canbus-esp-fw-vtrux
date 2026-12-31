@@ -50,6 +50,7 @@
 #include <stdbool.h>
 #include "esp_err.h"
 #include "can_port.h"      /* can_port_state_t, for drv_state_name() below */
+#include "gm_image.h"      /* GM_STATUS_EXTRA, below */
 
 #ifdef __cplusplus
 extern "C" {
@@ -157,32 +158,14 @@ esp_err_t gen_inhibit_set_force(bool on);
  */
 esp_err_t gen_inhibit_set_hold(bool on);
 
-/*
- * THE ENGINE MONITOR MODULE's requests (engine monitor spec M8.1), only in the
- * WiCAN Pro images that have it (GI_ENGINE_MONITOR). `mode` is an em_mode_t
- * (gi_engmon.h): 0 disarms. Posted and awaited as the hold is, with the same
- * 1 s bound. Its results:
- *   ESP_OK                 applied;
- *   ESP_ERR_NOT_ALLOWED    a firmware update holds the bus;
- *   ESP_ERR_TIMEOUT / ESP_ERR_NOT_FINISHED  not taken within 1 s;
- *   ESP_ERR_INVALID_ARG    not a mode;
- *   GEN_INHIBIT_ERR_EM_*   refused, for the reason that it names.
- *
- * gen_inhibit_apply_engmon() is the worker's half. It is declared in every
- * build and defined only in those, for gi_set_force_inhibit()'s reason.
- */
-#define GEN_INHIBIT_ERR_EM_OBSERVE      0x7E01  /* the inhibit is in OBSERVE */
-#define GEN_INHIBIT_ERR_EM_PASSED       0x7E02  /* both monitors are complete */
-#define GEN_INHIBIT_ERR_EM_BUS          0x7E03  /* the bus would not come up */
-#define GEN_INHIBIT_ERR_EM_CONTROLLER   0x7E04  /* off the bus, the inhibit armed */
-#define GEN_INHIBIT_ERR_EM_BOOT_WRITES  0x7E05  /* the boot's flash writes are not done */
-esp_err_t gen_inhibit_set_engmon(int mode);
-esp_err_t gen_inhibit_apply_engmon(int mode);
-
 /* True while this component owns the TWAI receive path, so wican-fw's
  * can_rx_task can stand down rather than race us for frames: the worker is
  * ARMED or UPDATING (spec 8.1), or the core is in a non-OFF mode. */
 bool gen_inhibit_owns_bus(void);
+
+/* The bus is ours, or a module of the image refuses a flash write (spec 3.4): the
+ * stock code's web server refuses every write while this is true. */
+bool gen_inhibit_refuses_write(void);
 
 /*
  * THE OTA HANDLER TAKES THE BUS THROUGH THE WORKER (spec 8.1 rows 4, 8 and 11;
@@ -283,12 +266,8 @@ void gen_inhibit_quiesce(void);
  * than copying their strings, so a longer name added later is inside the bound
  * from the moment it exists.
  */
-#if GI_ENGINE_MONITOR
-/* And the object `engine_monitor` (engine monitor spec M8.2): at most 420 bytes. */
-#define GI_STATUS_PAGE_CAP (4096 + 512)
-#else
-#define GI_STATUS_PAGE_CAP 4096
-#endif
+/* And the modules' own objects (gm_image.h). */
+#define GI_STATUS_PAGE_CAP (4096 + GM_STATUS_EXTRA)
 
 int gen_inhibit_get_stats_json(char *buf, int buflen);
 

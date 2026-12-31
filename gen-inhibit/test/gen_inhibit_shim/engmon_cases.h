@@ -7,6 +7,8 @@
  * Included by shim_test.c in the build shim_test_engmon only, for its helpers.
  * That build has GI_ENGINE_MONITOR=1 and the WiCAN Pro's two cores.
  */
+#include "gi_engmon_dev.h"      /* gen_inhibit_set_engmon() and its results */
+#include "gi_sched.h"           /* case 21 */
 
 /* ----------------------------------------------------- the truck's frames -- */
 
@@ -814,6 +816,89 @@ static void case_em_page_fits(void)
     case_end();
 }
 
+/* A controller that holds what it is given, for the scheduler alone. */
+static struct
+{
+    int     aborts;
+    bool    full;
+    uint8_t first;      /* data[0] of what it holds */
+} ec_buf;
+
+static bool ec_submit(void *ctx, const gi_frame_t *f)
+{
+    ec_buf.full = true;
+    ec_buf.first = f->data[0];
+    return true;
+}
+
+static gs_buf_t ec_abort(void *ctx)
+{
+    if (!ec_buf.full)
+    {
+        return GS_BUF_EMPTY;
+    }
+    ec_buf.full = false;
+    ec_buf.aborts++;
+    return GS_BUF_AWAITING;
+}
+
+static gs_buf_t ec_state(void *ctx) { return ec_buf.full ? GS_BUF_AWAITING : GS_BUF_EMPTY; }
+static bool     ec_out(void *ctx)   { return ec_buf.full; }
+static uint32_t ec_rx(void *ctx)    { return 0; }
+static int64_t  ec_now(void *ctx)   { return 0; }
+static void     ec_spin(void *ctx, uint32_t us) { }
+
+static bool ec_queue(gs_t *s, uint8_t owner, uint8_t mark)
+{
+    gi_frame_t f = { .id = GI_VCM_ID, .dlc = 6, .kind = GI_TX_INHIBIT, .owner = owner };
+    f.data[0] = mark;
+    return gs_queue_frame(s, GS_CLASS_INHIBIT, &f, 0);
+}
+
+/* SPEC 3.4: a module's end takes back its own answers and no other's. */
+static void case_em_withdrawn_by_module(void)
+{
+    static const gs_hal_t hal = {
+        .submit = ec_submit, .abort_if_awaiting = ec_abort, .buf_state = ec_state,
+        .outstanding = ec_out, .rx_waiting = ec_rx, .now_us = ec_now, .spin_us = ec_spin,
+    };
+    static gs_t s;
+    case_begin("engmon 21: a withdrawal takes one module's answers only (SPEC 3.4)");
+
+    /* Two queued, one of each module; the first is withdrawn. */
+    memset(&ec_buf, 0, sizeof ec_buf);
+    gs_init(&s, &hal);
+    CHECK(ec_queue(&s, GM_ENGMON, 0xE0) && ec_queue(&s, GM_INHIBIT, 0x08), "not queued");
+    gs_withdraw_owner(&s, GM_ENGMON, 0);
+    CHECK(gs_stats(&s)->standdown == 1 && s.q[GS_CLASS_INHIBIT].n == 1, "withdrawn %u, left %u",
+          (unsigned)gs_stats(&s)->standdown, s.q[GS_CLASS_INHIBIT].n);
+    gs_tick(&s, 1);
+    CHECK(ec_buf.full && ec_buf.first == 0x08, "the inhibit's did not go: %02X", ec_buf.first);
+
+    /* That one is in the controller: the monitor's end leaves it there. */
+    gs_withdraw_owner(&s, GM_ENGMON, 2);
+    CHECK(ec_buf.aborts == 0 && ec_buf.full, "the monitor's end aborted the inhibit's answer");
+    gs_withdraw_owner(&s, GM_INHIBIT, 3);
+    CHECK(ec_buf.aborts == 1 && !ec_buf.full, "the inhibit's end left its answer");
+
+    /* The second of two is withdrawn: the first keeps its place. */
+    memset(&ec_buf, 0, sizeof ec_buf);
+    gs_init(&s, &hal);
+    CHECK(ec_queue(&s, GM_ENGMON, 0xE1) && ec_queue(&s, GM_INHIBIT, 0x08), "not queued");
+    gs_withdraw_owner(&s, GM_INHIBIT, 0);
+    gs_tick(&s, 1);
+    CHECK(ec_buf.full && ec_buf.first == 0xE1, "the monitor's did not go: %02X", ec_buf.first);
+
+    /* gs_withdraw_inhibits() is for every module: a mode change, a teardown. */
+    memset(&ec_buf, 0, sizeof ec_buf);
+    gs_init(&s, &hal);
+    CHECK(ec_queue(&s, GM_ENGMON, 0xE2) && ec_queue(&s, GM_INHIBIT, 0x08), "not queued");
+    gs_withdraw_inhibits(&s, 0);
+    CHECK(s.q[GS_CLASS_INHIBIT].n == 0 && gs_stats(&s)->standdown == 2, "%u left",
+          s.q[GS_CLASS_INHIBIT].n);
+    case_end();
+}
+
 int main(void)
 {
     port_once();
@@ -839,6 +924,7 @@ int main(void)
     case_em_trips_apart();
     case_em_pending_answer();
     case_em_boot_writes();
+    case_em_withdrawn_by_module();
     printf("\n%s\n", g_fail ? "FAILURES" : "all engine monitor cases pass");
     return g_fail ? 1 : 0;
 }

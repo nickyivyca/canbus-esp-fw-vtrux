@@ -21,30 +21,11 @@
 #define GI_FORCE_INHIBIT 0
 #endif
 
-/*
- * THE ENGINE MONITOR MODULE (spec 1 goal 2; engine-monitor/SPEC.md): 1 in the
- * WiCAN Pro images that contain it (main/CMakeLists.txt) and 0 in every other,
- * where none of its code is compiled: it can make a torque other than zero.
- */
-#ifndef GI_ENGINE_MONITOR
-#define GI_ENGINE_MONITOR 0
-#endif
-/*
- * WHAT THE IMAGE'S MODULES NEED OF THE SHARED FILES (spec 3.4; gm_list.h has the
- * list). The shared files test these two and no module's name.
- *
- * GM_SEVERAL        more than one module, so an answer has an owner to report to;
- * GM_ANSWERS_BYTES  a module makes its own answers to 0x051, so the intercept has
- *                   a way in for them, gi_ic_answer_bytes(). In any other image
- *                   that function does not exist, and no torque but zero can be
- *                   sent (spec 1 goal 2).
- */
-#define GM_SEVERAL       GI_ENGINE_MONITOR
-#define GM_ANSWERS_BYTES GI_ENGINE_MONITOR
+#include "gm_image.h"       /* the image's modules, and GI_ENGINE_MONITOR */
 
 /*
- * Its two switches for the host simulation stop every firmware build, with the
- * module or without (engine monitor spec M9.1). gi_engmon.h says the same to
+ * The engine monitor's two switches for the host simulation stop every firmware
+ * build, with the module or without (engine monitor spec M9.1). gi_engmon.h says the same to
  * who compiles the module alone. Here too, because every image reads this file:
  * a switch in the table must be tested in each of them (shared/tools R20).
  */

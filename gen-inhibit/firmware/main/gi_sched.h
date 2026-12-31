@@ -662,6 +662,12 @@ void gs_rearm(gs_t *s, const gs_hal_t *hal, gs_class_t timed);
 void gs_withdraw_inhibits(gs_t *s, int64_t now);
 
 /*
+ * The same for the answers of one module: `owner` is its place in the image's
+ * list (gi_frame_t's owner, spec 3.4). No other module's frame is touched.
+ */
+void gs_withdraw_owner(gs_t *s, uint8_t owner, int64_t now);
+
+/*
  * Enqueue one frame. false = the class queue was full and the frame was
  * DROPPED, which is counted (item 6: telemetry is never lost silently).
  */

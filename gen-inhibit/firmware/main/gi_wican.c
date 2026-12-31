@@ -7,7 +7,8 @@
  * callbacks and the URI hook registered here, before wican_init().
  *
  * BUS-OWNER CALLBACKS (spec 3.3):
- *   - owns_bus() is gen_inhibit_owns_bus(): true in every non-OFF mode;
+ *   - owns_bus() is gen_inhibit_refuses_write(): true in every non-OFF mode, and
+ *     while a module of the image refuses a flash write (spec 3.4);
  *   - ota_begin() is the worker's update request (8.1 rows 4 and 8, 9.3): go
  *     ahead from IDLE, refused while armed, no answer within 1 s;
  *   - ota_failed() returns the worker to IDLE (8.1 row 11);
@@ -26,9 +27,9 @@
  * /gen_inhibit_force in the force-inhibit build (spec 6.5), at every server
  * start like the two above. /gen_inhibit_hold in every build, prod included,
  * at every server start (spec 3.3, 6.7).
- * /engine_monitor_arm and /engine_monitor_disarm at every server start, in the
- * images with the engine monitor module (gi_engmon_web.h). Every handler is
- * counted in GI_URI_COUNT (below).
+ * The requests of the image's other modules (gm_image.h), at every server start,
+ * such as the engine monitor's (gi_engmon_web.h). Every handler is counted in
+ * GI_URI_COUNT (below).
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -59,9 +60,9 @@
 /* Measurement build only: the WiCAN Pro's bench plan. */
 #include "gi_bench_probe.h"
 #endif
-#if GI_ENGINE_MONITOR
+/* The modules' web halves. Only those in the image's list are used (GM_MODULES). */
+#include "gm_image.h"
 #include "gi_engmon_web.h"
-#endif
 
 /*
  * THE HANDLERS gi_register_uris() ADDS, every one counted (shared/web_ota N5,
@@ -97,14 +98,14 @@
 #else
 #define GI_BENCH_COUNT 0
 #endif
-#if GI_ENGINE_MONITOR
-#define GI_ENGMON_COUNT EM_URI_COUNT    /* the module's two requests */
-#else
-#define GI_ENGMON_COUNT 0
-#endif
+/* The image's modules (gm_image.h): the inhibit's are GI_OWN_URI_COUNT's. */
+#define GM_INHIBIT_URIS 0
+#define GM_INHIBIT_REGISTER(server) ((void)0)
+#define GM_ADD_URIS(name) + GM_##name##_URIS
+#define GM_REGISTER(name) GM_##name##_REGISTER(server);
 #define GI_URI_COUNT (GI_OWN_URI_COUNT + GI_TXABORT_URI_COUNT + GI_RESTART_TEST_URI_COUNT \
                       + GI_ERRTIME_COUNT + GI_FORCE_URI_COUNT + GI_BENCH_COUNT \
-                      + GI_ENGMON_COUNT)
+                      GM_MODULES(GM_ADD_URIS))
 
 /* ---- gen_inhibit control --------------------------------------------------
  * GET  /gen_inhibit                       -> state and statistics as JSON
@@ -186,15 +187,12 @@ static esp_err_t gen_inhibit_set_handler(httpd_req_t *req)
                             "bus is down for a firmware update");
         return ESP_OK;
     }
-#if GI_ENGINE_MONITOR
-    if (serr == ESP_ERR_NOT_SUPPORTED)      /* engine monitor spec M8.4 */
+    /* Another module needs the bus in normal mode (engine monitor spec M8.4). */
+    if (GM_SEVERAL && serr == ESP_ERR_NOT_SUPPORTED)
     {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                            "OBSERVE is refused while the engine monitor is "
-                            "armed; POST /engine_monitor_disarm first");
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, GM_LISTEN_REFUSED);
         return ESP_OK;
     }
-#endif
     /* Another change held the one slot for the whole second. */
     if (serr == ESP_ERR_NOT_FINISHED)
     {
@@ -363,9 +361,7 @@ static void gi_register_uris(httpd_handle_t server, bool restart)
 #if GI_FORCE_INHIBIT
     httpd_register_uri_handler(server, &gen_inhibit_force_uri);
 #endif
-#if GI_ENGINE_MONITOR
-    em_web_register(server);
-#endif
+    GM_MODULES(GM_REGISTER)
 #if RESTART_GUARD_TEST
     /* At the first start only. A full table cannot displace an existing
      * handler, and the table has slots for these (gi_wican_register()). */
@@ -393,21 +389,19 @@ static wican_ota_answer_t gi_ota_begin(void)
     return WICAN_OTA_NO_ANSWER;         /* not taken within 1 s */
 }
 
-/* An armed engine monitor owns the bus too (spec 9.3), with the inhibit off. */
-#if GI_ENGINE_MONITOR
-#define GI_ALSO_DISARM ", and /engine_monitor_disarm"
-#else
-#define GI_ALSO_DISARM ""
-#endif
-
+/*
+ * The refusals' texts are the image's, fixed at boot: the stock code copies them
+ * when they are registered. GM_ALSO_DISARM is what the other modules add: an
+ * armed one owns the bus too (spec 9.3), with the inhibit off.
+ */
 static const wican_bus_owner_t s_gi_bus_owner = {
-    .owns_bus        = gen_inhibit_owns_bus,
+    .owns_bus        = gen_inhibit_refuses_write,
     .ota_begin       = gi_ota_begin,
     .ota_failed      = gen_inhibit_ota_failed,
     .command_refused = gen_inhibit_note_refused_slcan,
     .flash_write_refused_body = "gen_inhibit is armed; a flash write would stall CAN "
-                                "receive. POST /gen_inhibit_set?mode=0 first" GI_ALSO_DISARM,
-    .ota_refused_body         = "gen_inhibit is armed; POST /gen_inhibit_set?mode=0 first" GI_ALSO_DISARM,
+                                "receive. POST /gen_inhibit_set?mode=0 first" GM_ALSO_DISARM,
+    .ota_refused_body         = "gen_inhibit is armed; POST /gen_inhibit_set?mode=0 first" GM_ALSO_DISARM,
     .ota_no_answer_body       = "gen_inhibit worker did not answer within 1 s; "
                                 "nothing touched",
 };
