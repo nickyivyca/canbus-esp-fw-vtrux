@@ -1263,7 +1263,7 @@ static bool controller_running(void)
  * shared/twai_port: the interposer does not need it there (VALIDATION 8).
  *
  * A FRAME THAT STILL WAITS FOR ARBITRATION IS ABORTED, at every look, as T12
- * does at a restart (DRAFT, 2026-12-31, until the user's yes). can_disable()
+ * does at a restart (Q209, user, Q209-DATE). can_disable()
  * waits up to one tick in can_block() before the port stops the controller, so
  * a frame left waiting could start in that tick, and the stop cut it. It can be
  * a diag page, which withdraw_pending() does not withdraw and can even hand
