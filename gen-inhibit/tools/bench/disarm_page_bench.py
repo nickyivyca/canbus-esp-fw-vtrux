@@ -3,25 +3,21 @@
 begins, and a bus that becomes free within the next millisecond (the gen-inhibit reviewer, 2026-12-31). The page can then start in the
 stop's own wait, and a stop that does not see it cuts it: an error frame. Gen-inhibit tester, 2026-12-31.
 
-THE STIMULUS (the PCAN sends, the Kvaser is the witness). Until the disarm it is abort_arb_bench's "wins" with every other frame of the
-slice in the held batch: each answer pushes a waiting page back, so a page waits nearly all the time. The stop comes 7 to 15 ms after the
-request (measured, below). So from BURST_AT_S against the request on, for BURST_S, the bus becomes free for a page every BURST_CYCLE_S,
-by priority and not by a pause, which no PC could time:
-    VCM 0x051, one filler 0x7EF, one filler 0x7FE, then fillers 0x7EF to the end of the cycle
-The pages (0x7F1 to 0x7F9) lose to 0x7EF and win against 0x7FE. So a page that waits starts just after the first filler, and at no other time.
-The board is just then taking it back for its answer, so the page goes out and is put back: it waits again until the next cycle. A second 0x7FE
-would let it out once more, and then no page waits.
-Not every page is put back (measured on the WiCAN OBD, 2026-12-31: 113, 40, 10 pages in the first three cycles of 150 bursts). So the first
-HOLD_CYCLES cycles give no chance, and the first chance falls where the stop is likely.
-THE REQUEST goes over a connection that is already open, so that the stop comes at nearly the same time in each arm: over a new connection
-it lay between 7 and 40 ms after the request, over an open one between 7 and 15 ms, median 11.4 ms (40 disarms). The page's first chance is
-at about 12.5 ms, because a frame that starts 0.76 to 1 ms after the stop begins is the one that is cut. The record has each arm's stop, between the last answer and the next VCM frame ("stop_ms").
+THE STIMULUS (the PCAN sends, the Kvaser is the witness) is abort_arb_bench's "wins" with every other frame of the slice in the held batch. An
+event is 20 ms: a VCM 0x051, 10 ms full of frames that beat a page, the next VCM 0x051, one filler, and then a FREE BUS. A page of the board that
+waits starts there, just after that filler. In about 3 of 4 events one waits (measured on the WiCAN OBD, 2026-12-31).
+The request goes out PHASE_S into an event, over a connection that is open already. So the stop comes where the bus becomes free within the next
+millisecond more often than by chance. The moment is measured on man of a309c337: 300 disarms with the request at any moment from 0 to 10 ms gave
+5 errors, all of them for a request between 3.4 and 4.6 ms, in about 70 disarms there.
 
 JUDGED:
   - 0 bus-error frames at any disarm: a frame of the board that is cut always gives one. FAIL on the first. 0 elsewhere too
-  - an arm counts only if the stop fell into the burst: an answer in it before the stop, and WANT_AFTER VCM frames in it with none after
-  - VOID with fewer than --want arms that count, or no page in the bursts, or a witness that is not on its hardware clock
-RECORDED: per arm the pages that went out in the burst (the chances), the errors and their time after the last VCM frame's end.
+  - an arm counts if the stop fell between the two VCM frames of its event: the first has an answer, the second and the next WANT_AFTER have none
+  - VOID with fewer than --want arms that count; if a page waited in fewer than WAITED of the events with the inhibit on; if frames of the
+    stimulus were not sent; or if the witness is not on its hardware clock
+RECORDED: per arm the request's moment in the event, and the stop, between the last answer and the next VCM frame. Both by the bus itself: each
+event's fillers carry its number. The witness's clock against the PC's is off by up to 25 ms in a run of 17 minutes, so no frame is held against
+the PC's time beyond its own event.
 The can-fail is an image without the fix: man of a309c337.
 
     python3.13 -B disarm_page_bench.py --out <folder> [--arms 300] [--want 200]
@@ -43,33 +39,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import abort_arb_bench as AB  # noqa: E402
 
-LOW = 0x7FE                     # a filler that every page beats
-BURST_AT_S, BURST_S, BURST_CYCLE_S = -0.012, 0.088, 0.004     # the burst's start against the request, its length, its cycle
-HOLD_CYCLES = 6                 # a page gets its first chance in the burst's cycle of this number (0: the first)
-WANT_AFTER = 2
+PHASE_S, JITTER_S = 0.0040, 0.0006      # the request's moment in its event
+WANT_AFTER, WAITED = 3, 0.25
 LIVE_TIMEOUT_S, HOLD_S, SETTLE_S = 15.0, (0.4, 1.0), 0.4
-NEAR_S = 0.0025                 # the board's answer is nearer than this to its VCM frame, and the burst's VCM frames are not
-
-
-def burst(vcm, first, hold=None):
-    """The burst's frames [(id, data)], its VCM frames from the slice's index `first` on, and how many there are. In its first
-    `hold` cycles a page has no chance: a 0x7EF is in the 0x7FE's place."""
-    hold = HOLD_CYCLES if hold is None else hold
-    out, n = [], int(round(BURST_S / BURST_CYCLE_S))
-    if n % 2:
-        raise ValueError("a burst of %d VCM frames: it must be even, because an event starts at an even one" % n)
-    for k in range(n):
-        d = vcm[(first + k) % len(vcm)]
-        fill = [(AB.FILLER, AB.filler(k, 0, AB.ROLE_TAIL)), (LOW if k >= hold else AB.FILLER, AB.filler(k, 1, 0))]
-        used = AB.air_us(AB.VCM, d) + sum(AB.air_us(a, x) for a, x in fill) + AB.air_us(AB.VCM, d) + AB.air_us(0x7F1, bytes(8))
-        one = AB.air_us(AB.FILLER, AB.filler(k, 2, AB.ROLE_FILL))
-        more = max(0, int(round((BURST_CYCLE_S * 1e6 - used) / one)))
-        out += [(AB.VCM, d)] + fill + [(AB.FILLER, AB.filler(k, 2 + i, AB.ROLE_FILL)) for i in range(more)]
-    return out, n
+NEAR_S = 0.0045                 # the board's answer is nearer than this to its VCM frame
+EVENT_S = 2 * AB.CYCLE_S
 
 
 class Sender(threading.Thread):
-    """The "wins" events every 20 ms, and a burst on request. The VCM's counter runs on over both."""
+    """The "wins" events, one every EVENT_S. `log` has the time that each was queued at, by its number."""
 
     def __init__(self, bus, stim, clock=time.perf_counter, sleep=time.sleep):
         super().__init__(daemon=True)
@@ -83,14 +61,14 @@ class Sender(threading.Thread):
         self.events = [b for _t, b in sched]
         if len(self.events) * 2 != len(self.vcm):
             raise ValueError("%d events for %d VCM frames: every frame of the slice must be in a held batch" % (len(self.events), len(self.vcm)))
-        self.stop_flag, self.want, self.due = threading.Event(), None, clock()
-        self.i = self.sent = self.fail = self.event = 0
-        self.first_errors, self.late_s, self.bursts = [], 0.0, []
+        self.stop_flag, self.due = threading.Event(), clock()
+        self.sent = self.fail = self.event = 0
+        self.first_errors, self.late_s, self.log = [], 0.0, {}
 
     def put(self, a, d):
         import can
         m = can.Message(arbitration_id=a, data=d, is_extended_id=False)
-        for _try in range(200):                 # the adapter's queue can be full in a burst: wait for room
+        for _try in range(200):                 # the adapter's queue can be full: wait for room
             try:
                 self.bus.send(m, timeout=0.01)
                 self.sent += 1
@@ -102,29 +80,20 @@ class Sender(threading.Thread):
         if len(self.first_errors) < 10:
             self.first_errors.append("%s: %s" % (type(err).__name__, err))
 
-    def burst_next(self, lead):
-        """Asks for a burst in place of the first event that is `lead` or more ahead, and gives that event's time by the clock."""
-        t = self.due
+    def next_event(self, lead):
+        """(number, time by the clock) of the first event that starts `lead` or more ahead."""
+        n, t = self.event, self.due
         while t < self.clock() + lead:
-            t += 2 * AB.CYCLE_S
-        self.want = t - AB.CYCLE_S / 2
-        return t
+            n, t = n + 1, t + EVENT_S
+        return n, t
 
     def step(self, due):
-        """One event, or the burst that is asked for. The time of the next."""
-        if self.want is not None and due >= self.want:
-            self.want = None
-            frames, n = burst(self.vcm, self.i)
-            self.bursts.append([time.time(), n])
-            for a, d in frames:
-                self.put(a, d)
-            self.i = (self.i + n) % len(self.vcm)
-            return due + n * BURST_CYCLE_S
-        for a, d, idx, role in self.events[self.i // 2]:
+        """One event. The time of the next."""
+        self.log[self.event] = time.time()
+        for a, d, idx, role in self.events[self.event % len(self.events)]:
             self.put(a, AB.filler(self.event, idx, role) if d is None else d)
         self.event += 1
-        self.i = (self.i + 2) % len(self.vcm)
-        return due + 2 * AB.CYCLE_S
+        return due + EVENT_S
 
     def run(self):
         due = self.due = self.clock()
@@ -137,14 +106,14 @@ class Sender(threading.Thread):
             else:
                 self.late_s = max(self.late_s, -wait)
                 if wait < -0.05:                # after a stall do not send the past at once
-                    due = self.clock()
+                    due = self.due = self.clock()
             due = self.due = self.step(due)
 
     def close(self):
         self.stop_flag.set()
         self.join(timeout=5.0)
         return {"sent": self.sent, "fail": self.fail, "first_errors": self.first_errors, "longest_late_ms": round(self.late_s * 1e3, 2),
-                "bursts": len(self.bursts), "alive_after_stop": self.is_alive()}
+                "events": self.event, "alive_after_stop": self.is_alive()}
 
 
 # ------------------------------------------------------------------ the analysis (no bench)
@@ -195,50 +164,57 @@ def pairs(frames, t0, t1):
     return out
 
 
-def bursts_seen(frames, hold=0):
-    """[(start, end)] of each burst on the wire: from `hold` cycles before its first LOW filler to its last."""
-    out = []
-    for t, a, _h in frames:
-        if a == LOW:
-            if out and t - out[-1][1] < 4 * BURST_CYCLE_S:
-                out[-1][1] = t
-            else:
-                out.append([t, t])
-    return [(a - 0.002 - hold * BURST_CYCLE_S, b + 0.002) for a, b in out]
+def events_seen(frames):
+    """{an event's number, 16 bits: [(its first VCM frame's time, its second's, whether a page came straight after the filler behind that)]}"""
+    out, at = {}, [k for k, f in enumerate(frames) if f[1] == AB.VCM]
+    for k, f in enumerate(frames):
+        r = AB.role_of(f)
+        if not r or r[0] != "tail" or not k:
+            continue
+        m = bisect.bisect_left(at, k)           # the VCM frames before the tail: the event's second, and the one a cycle before it
+        if m < 2 or f[0] - frames[at[m - 1]][0] > 0.004:
+            continue
+        second = frames[at[m - 1]][0]
+        first = next((frames[x][0] for x in reversed(at[:m - 1]) if second - frames[x][0] > 0.0055), None)
+        # the VCM's own first frame, not the board's answer to it: go back over a pair
+        prev = next((frames[x][0] for x in reversed(at[:m - 1]) if first is not None and frames[x][0] < first and first - frames[x][0] < NEAR_S), None)
+        page = k + 1 < len(frames) and frames[k + 1][1] in AB.PAGES and frames[k + 1][0] - f[0] < 0.0012
+        if first is not None:
+            out.setdefault(r[1], []).append((prev if prev is not None else first, second, page))
+    return out
 
 
-def analyse(frames, errs, arms, hold=0):
-    """Per arm (its times by the PC's clock) what the wire says of its burst."""
+def analyse(frames, errs, arms):
+    """Per arm what the wire says of its event, and the share of the events in which a page waited."""
     frames = sorted(frames, key=lambda f: f[0])         # the witness's order is that of its reads
-    seen, rows = bursts_seen(frames, hold), []
+    seen, rows, on, waited = events_seen(frames), [], 0, 0
     for n, c in enumerate(arms):
         nxt = arms[n + 1]["armed_at"] if n + 1 < len(arms) else c["posted"] + 5.0
-        w = next(((a, b) for a, b in seen if c["posted"] - 0.05 <= a < c["posted"] + 0.5), None)
-        r = {"k": c["k"], "live": bool(c.get("live")), "burst": w is not None, "counts": False, "pages": 0,
-             "errors": [round(e, 6) for e in errs if c["posted"] - 0.1 <= e < min(nxt, c["posted"] + 1.5)], "after_vcm_ms": []}
-        if w:
-            p = pairs(frames, *w)
-            r["answered"], r["not_answered"] = sum(1 for _v, a in p if a), 0
+        r = {"k": c["k"], "live": bool(c.get("live")), "counts": False,
+             "errors": [round(e, 6) for e in errs if c["posted"] - 0.1 <= e < min(nxt, c["posted"] + 1.5)]}
+        ev = next((x for x in seen.get((c.get("event") or 0) & 0xFFFF, ()) if abs(x[0] - c["posted"]) < 0.2), None) if c.get("event") is not None else None
+        if ev:
+            r["phase_ms"] = round((c["posted"] - c["event_at"]) * 1e3, 2)
+            p = pairs(frames, ev[0] - 0.105, ev[0] + 0.205)
             last = max((i for i, (_v, a) in enumerate(p) if a), default=None)
-            if last is not None:
-                r["not_answered"] = len(p) - 1 - last
-                if r["not_answered"]:
-                    r["stop_ms"] = [round((x - c["posted"]) * 1e3, 1) for x in (p[last][1], p[last + 1][0])]
-                r["counts"] = r["live"] and r["not_answered"] >= WANT_AFTER
-            r["pages"] = sum(1 for _t, a, _h in part(frames, *w) if a in AB.PAGES)
-        for e in r["errors"]:
-            v = [t for t, a, _h in part(frames, e - 1.0, e + 1e-9) if a == AB.VCM]
-            r["after_vcm_ms"].append(round((e - v[-1]) * 1e3, 3) if v else None)
+            if last is not None and last + WANT_AFTER < len(p):
+                r["stop_ms"] = [round((x - ev[0]) * 1e3 - r["phase_ms"], 2) for x in (p[last][1], p[last + 1][0])]
+                r["counts"] = r["live"] and abs(p[last][0] - ev[0]) < 1e-9
+            for m in range(1, 5):               # the four events before it: the inhibit is on, and a page waited or not
+                for x in seen.get((c["event"] - m) & 0xFFFF, ()):
+                    if abs(x[0] - ev[0]) < 0.12 and r["live"]:
+                        on, waited = on + 1, waited + bool(x[2])
         rows.append(r)
     near = {e for r in rows for e in r["errors"]}
-    return {"arms": rows, "elsewhere": [round(e, 6) for e in errs if round(e, 6) not in near]}
+    return {"arms": rows, "elsewhere": [round(e, 6) for e in errs if round(e, 6) not in near], "events_on": on, "events_waited": waited}
 
 
 def judge(an, want, sender=None, void=None):
     """(verdict, [why]). A FAIL outranks a VOID."""
     rows = an["arms"]
     hit, n = [r["k"] for r in rows if r["errors"]], sum(r["counts"] for r in rows)
-    pages, fails, voids = sum(r["pages"] for r in rows), [], []
+    fails, voids = [], []
+    share = an["events_waited"] / an["events_on"] if an["events_on"] else 0.0
     if hit:
         fails.append("%d of %d disarms with an error frame: arms %s" % (len(hit), len(rows), hit[:20]))
     if an["elsewhere"]:
@@ -246,27 +222,28 @@ def judge(an, want, sender=None, void=None):
     if void:
         voids.append("the witness: %s" % void)
     if n < want:
-        voids.append("the stop fell into the burst in %d arms, %d are needed" % (n, want))
-    if not pages:
-        voids.append("no page went out in any burst: no page waited")
+        voids.append("the stop fell between the two VCM frames of its event in %d arms, %d are needed" % (n, want))
+    if share < WAITED:
+        voids.append("a page waited in %.0f %% of the events, %.0f %% are needed" % (100 * share, 100 * WAITED))
     if (sender or {}).get("fail"):
         voids.append("%d frames of the stimulus were not sent" % sender["fail"])
     return ("FAIL", fails + voids) if fails else ("VOID", voids) if voids else (
-        "PASS", ["%d disarms, %d with the stop in the burst, %d pages went out in the bursts, 0 error frames" % (len(rows), n, pages)])
+        "PASS", ["%d disarms, %d of them with the stop between the two VCM frames of its event, a page waited in %.0f %% of the events, 0 error frames" % (
+            len(rows), n, 100 * share)])
 
 
 def finish(rec, frames, errs):
-    an = analyse([tuple(f) for f in frames], errs, rec["arms"], rec.get("hold", 0))
+    an = analyse([tuple(f) for f in frames], errs, rec["arms"])
     v, why = judge(an, rec["want"], rec.get("sender"), rec.get("witness_void"))
     rec.update(analysis=an, verdict=v, why=why)
     for r in an["arms"]:
         if r["errors"]:
-            print("  arm %d: error %s ms after the end of the last VCM frame; answered %s then %s not, pages in the burst %d" % (
-                r["k"], r["after_vcm_ms"], r.get("answered"), r.get("not_answered"), r["pages"]))
+            print("  arm %d: %d error frame(s); the request %s ms into the event, the stop between %s ms after it" % (r["k"], len(r["errors"]), r.get("phase_ms"), r.get("stop_ms")))
     stops = sorted(sum(r["stop_ms"]) / 2 for r in an["arms"] if r.get("stop_ms"))
     if stops:
-        print("  the stop, ms after the request: 5 %% %.1f, 50 %% %.1f, 95 %% %.1f; pages in the bursts %d, hold %s cycles" % (
-            stops[int(0.05 * (len(stops) - 1))], stops[len(stops) // 2], stops[int(0.95 * (len(stops) - 1))], sum(r["pages"] for r in an["arms"]), rec.get("hold")))
+        print("  the stop, ms after the request: 5 %% %.1f, 50 %% %.1f, 95 %% %.1f; %d of %d arms count; a page waited in %d of %d events" % (
+            stops[int(0.05 * (len(stops) - 1))], stops[len(stops) // 2], stops[int(0.95 * (len(stops) - 1))], sum(r["counts"] for r in an["arms"]), len(an["arms"]),
+            an["events_waited"], an["events_on"]))
     print("VERDICT %s: %s" % (v, "; ".join(why)))
     return {"PASS": 0, "FAIL": 1}.get(v, 2)
 
@@ -293,8 +270,8 @@ def run(a):
     rnd, stamp = random.Random(a.seed), time.strftime("%Y%m%dT%H%M%S")
     os.makedirs(a.out, exist_ok=True)
     path = os.path.join(a.out, "disarm_page_%s.json" % stamp)
-    rec = {"when": stamp, "tool": "disarm_page_bench.py", "args": vars(a), "want": a.want, "hold": HOLD_CYCLES, "elf_sha256": page.get("elf_sha256"), "arms": []}
-    wit = AB.witness((LOW,))
+    rec = {"when": stamp, "tool": "disarm_page_bench.py", "args": vars(a), "want": a.want, "elf_sha256": page.get("elf_sha256"), "arms": []}
+    wit = AB.witness()
     wit.start()
     bus = snd = None
     try:
@@ -320,9 +297,9 @@ def run(a):
                 rec["arms"].append(dict(c, live=False, after={}))
                 continue
             time.sleep(0.05)
-            lead = BURST_AT_S + rnd.uniform(-0.002, 0.002)      # the stop's place in the 4 ms cycle must not always be the same
-            at = snd.burst_next(max(lead, 0.0) + 0.005)
-            time.sleep(max(0.0, at - snd.clock() - lead))
+            c["event"], at = snd.next_event(0.002)
+            at += a.phase / 1e3 + rnd.uniform(-JITTER_S, JITTER_S)
+            time.sleep(max(0.0, at - snd.clock()))
             c["posted"] = time.time()
             try:
                 req.send()
@@ -330,6 +307,7 @@ def run(a):
             except Exception as e:              # noqa: BLE001  recorded; the page read below says the mode
                 c["reply"] = "%s: %s" % (type(e).__name__, e)
             c["replied"] = time.time()
+            c["event_at"] = snd.log.get(c["event"], c["posted"])
             time.sleep(0.2)
             q = LF.page() or {}
             c["after"] = {x: q.get(x) for x in ("mode", "abort_latched", "abort_reason")}
@@ -373,9 +351,8 @@ def main(argv=None):
     ap.add_argument("--want", type=int, default=200)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--judge", metavar="RECORD")
-    ap.add_argument("--hold", type=int, default=HOLD_CYCLES, help="the burst's first cycles that give a page no chance")
+    ap.add_argument("--phase", type=float, default=PHASE_S * 1e3, help="the request's moment in its event, ms")
     a = ap.parse_args(argv)
-    globals()["HOLD_CYCLES"] = a.hold
     if a.judge:
         return judge_saved(a.judge)
     if not a.out:
