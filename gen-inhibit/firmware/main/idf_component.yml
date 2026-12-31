@@ -43,10 +43,14 @@ dependencies:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/can_port
     version: "2026.12.30.3"
+  # MEASUREMENT ONLY, NEVER MERGED: twai_port alone is at a commit of
+  # shared/twai_port/trial-empty-after-ts, not at the tag: a frame reads EMPTY
+  # only when TS = 0 too (spec 12.4, "an abort in the arbitration field, on
+  # the hardware", a trial).
   vtrux/twai_port:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/twai_port
-    version: "2026.12.30.3"
+    version: "3e1ba86c514e71d4e3794eea00fcdea73c5a1a52"
   # Every software restart takes port 0 off the bus first (spec 3, port step
   # 1c): the guard sets its own link-time wrap, so depending on it is enough.
   vtrux/restart_guard:
