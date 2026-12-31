@@ -857,6 +857,10 @@ if not os.path.isfile(os.path.join(DIAGDIR, "diag_pack.c")):
     sys.exit("no pinned shared/diag at " + DIAGDIR)
 ENV = dict(os.environ, WICANDIR=WICANDIR, PYTHONDONTWRITEBYTECODE="1")
 HOST = ("run_tests.py", "passive_diff.py", "invariants.py")
+# One shim run takes about a minute on an idle machine. With the other sessions'
+# builds beside it, 300 s ran out in a healthy run and ended the whole tool
+# (2026-12-31), so the limit is only for a mutant that hangs.
+SHIM_LIMIT_S = 1200
 
 
 def make_copy(d):
@@ -884,24 +888,24 @@ def score(d):
     if b.returncode:
         return None, b.stderr[-300:]
     r = subprocess.run(["./shim_test"], cwd=t, capture_output=True, text=True,
-                       timeout=300, env=ENV)
+                       timeout=SHIM_LIMIT_S, env=ENV)
     out = r.stdout + r.stderr
     rc = r.returncode
     # Spec 6.5's cases are in their own build, with GI_FORCE_INHIBIT on.
     f = subprocess.run(["./shim_test_forceinh"], cwd=t, capture_output=True,
-                       text=True, timeout=300, env=ENV)
+                       text=True, timeout=SHIM_LIMIT_S, env=ENV)
     out += f.stdout + f.stderr
     rc = rc or f.returncode
     # The page of the abort-in-arbitration build (spec 12.4) is in its own too.
     f = subprocess.run(["./shim_test_abortarb"], cwd=t, capture_output=True,
-                       text=True, timeout=300, env=ENV)
+                       text=True, timeout=SHIM_LIMIT_S, env=ENV)
     out += f.stdout + f.stderr
     rc = rc or f.returncode
     # The same cases with two cores, the WiCAN Pro's configuration: only if the
     # others passed, because it takes as long as shim_test does.
     if not rc:
         q = subprocess.run(["./shim_test_pro"], cwd=t, capture_output=True,
-                           text=True, timeout=300, env=ENV)
+                           text=True, timeout=SHIM_LIMIT_S, env=ENV)
         out += q.stdout + q.stderr
         rc = q.returncode
     # THE CORE IS WHERE MOST OF THE LOGIC LIVES, so a mutation control that
