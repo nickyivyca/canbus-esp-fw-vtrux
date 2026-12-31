@@ -3,7 +3,7 @@
 **Owner:** gen-inhibit reviewer. **Status:** approved by the user on 2026-12-29 (Q186), in
 the gen-inhibit reviewer's session. Added the same day (user, Q187): M2.7, M2.8, M3.6, M3.7,
 the 0.1 s in M4, M5.6, M7.3, M7.4 and the switches in M9.1. Approved on 2026-12-30: M8's
-requests, status and rules (user, Q188), and the numbers in M7 and M9.1 and the sudden end
+requests, status and rules (user, Q188, Q196), and the numbers in M7 and M9.1 and the sudden end
 (user, Q189). M2 to M7 are in code, and no image has it yet.
 
 - **Why** each requirement is written as it is: `VALIDATION.md`, beside this file.
@@ -160,7 +160,7 @@ The page keeps the first trip's reason.
    | Field | What |
    |---|---|
    | `mode` | `off`, `dry_run` or `until_passed` |
-   | `off_reason` | why the mode is Off: `boot`, `request`, `key_off`, `passed` or `time_limit` |
+   | `off_reason` | why the mode is Off: `boot`, `request`, `key_off`, `passed`, `time_limit` or `bus_lost` |
    | `run` | whether a run is on |
    | `wait` | what a start waits for: `signals`, `vcm_idle`, `engine_speed`, `road_speed`, `hold` (the 1 s of M4.1) or `intercept_busy` (item 6) |
    | `last_end` | why the last run ended: `speed_old`, `vcm` or `road_speed` (M4.2) |
@@ -171,6 +171,10 @@ The page keeps the first trip's reason.
    | `running_ms` | the running time used (M2.8) |
    | `monitors_done` | how many of the two monitors are complete: 0, 1 or 2, or `null` if `0x63C` was not received. It is a count, because it is not known which bit is which monitor |
    | `monitors_live` | whether that status is live (M2.4) |
+
+   **`bus_lost`** (*added 2026-12-30, user, Q196*): the device lost the CAN bus while the
+   module was armed. The causes are gen-inhibit SPEC 8.1 rows 7 and 9, and a driver reinstall
+   that fails (row 5). The module goes to Off, and a run ends. This is not a trip.
 
 3. The same goes on the bus in a diag frame of its own, ID [to be chosen, not `0x7F4`],
    generated from the published DBC.

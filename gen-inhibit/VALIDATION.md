@@ -578,6 +578,10 @@ hardware after emulated)"*.
   wire were reported as a successful transmission. The deadline is the
   user's, 2026-09-27. A late frame counts as a skip: user, 2026-09-27,
   replacing "trips at once". Stand-downs are not skips: user, 2026-10-16.
+- **Item 6, a telemetry frame that goes out twice:** accepted (user,
+  2026-12-30, Q198). The driver reports an abort and a completion in the
+  same way (item 5). Without the requeue, a page that the abort did remove
+  would be lost silently. A page sent twice does no harm.
 - **Item 6:** the counts are not in a diag page (section 10, user,
   2026-09-29). The balance identity was added 2026-09-29 (user).
   - `carried_in`: without it, a carried frame's completion landed in the

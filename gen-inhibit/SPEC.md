@@ -608,6 +608,13 @@ holds is a section 12 test on a full-replay bus.
    completion (5.1 item 4) stays as the default slot; it is an optimisation
    that makes aborts rare, not the guarantee.
 
+   **A telemetry frame can go out twice** (*added 2026-12-30, user, Q198*).
+   If its abort lands just as the frame wins arbitration, the frame
+   completes on the wire. The device cannot tell this from an abort
+   (item 5), so it requeues the frame and sends it again. This is accepted.
+   The frame is counted in `aborted` and `requeued`. An inhibit frame is
+   never requeued, so it cannot go out twice in this way.
+
    **The counts must balance on every reading, per class and per arm:**
 
    `queued + carried_in = sent + dropped + withdrawn + depth + held`
