@@ -48,6 +48,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from redact_secrets import redact                               # noqa: E402
+import wican_console                                            # noqa: E402
 import gi_paths  # noqa: E402  SeaDrive paths (goal-20 move, 2026-10-22)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -87,10 +88,13 @@ def capture_class():
     return _CLASS[0]
 
 
-def ConsoleCapture(port, baud=115200):
+def ConsoleCapture(port, baud=115200, whose="wican"):
     """A started-later daemon thread reading port: the pinned Console (module docstring).
     .lines and .events are [(perf_counter, text)]; .stop_flag, .lock, .pulse_rts(seconds)
-    and .stop() are the core's; .banner_lines(t_from, t_to) is this module's."""
+    and .stop() are the core's; .banner_lines(t_from, t_to) is this module's. The WiCAN OBD's
+    console is refused, exit 2, unless the user has lifted the limit (wican_console.py); whose="x2"
+    for the X2's."""
+    wican_console.check_raw(whose)
     return capture_class()(port, baud)
 
 

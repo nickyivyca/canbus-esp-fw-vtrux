@@ -454,7 +454,7 @@ def main():
     cc.start()
     cc3 = None
     if a.case == "E":
-        cc3 = ConsoleCapture(serial_devices["x2"]["port"])
+        cc3 = ConsoleCapture(serial_devices["x2"]["port"], whose="x2")
         cc3.start()
     kv = pc = wit = None
     replay = None
