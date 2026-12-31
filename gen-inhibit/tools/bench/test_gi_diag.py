@@ -271,7 +271,11 @@ def t_engmon():
     check("engmon: one schema, version 1", lambda: em.head_version == 1 and em.get(1).version == 1)
     status, values = (0x7FA, "0102060001020A06"), (0x7FB, "A406DD1E9BD23D00")
     first = [(0.0, *values), (0.1, *status), (0.2, *values)]
-    pages, d = G.decode_pages(first, em)
+    try:
+        pages, d = G.decode_pages(first, em)
+    except G.DiagError as e:
+        check("engmon: 0x7FA B0 is the schema byte: a page of schema 1 decodes", lambda: False, "refused: %s" % e)
+        return
     check("engmon: a 0x7FB before the first 0x7FA is undecodable, and the next one is not",
           lambda: isinstance(pages[0][2], G.Undecodable) and len(d.undecodable) == 1 and bool(pages[2][2]), pages)
     s = {k: str(v) for k, v in pages[1][2].items()}
