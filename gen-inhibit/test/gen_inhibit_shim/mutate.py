@@ -135,10 +135,10 @@ N6. That is the pattern worth noticing -- each round of "all mutations caught"
 has been followed by a round that found more, so a green mutation run means
 "nothing in THIS set survives", never "the suite is adequate".
 
-K21, V08, L2 and Q05 are EXPECTED to survive, each for the reason at its
+K21, V08, V09, L2 and Q05 are EXPECTED to survive, each for the reason at its
 entry. Every other mutation must come back rc=1, M7 included since case 61
-(2026-11-01), N3 since case 115 (2026-12-29) and V09 since the list of modules
-(2026-12-31), and a survivor that is not one of those four is a finding.
+(2026-11-01) and N3 since case 115 (2026-12-29), and a survivor that is not
+one of those five is a finding.
 
 RETIRED (gen-inhibit implementor, port step 1b, 2026-11-01; reviewer
 2026-10-31: CAN-side mutants of can_port and twai_port belong in those
@@ -369,19 +369,32 @@ MUT = {
  # rather than paraphrased. They reach past the copy boundary into what the
  # diag and probe frames SAY, and into which modes may emit at all.
  #
- # V08 SURVIVES, as an equivalent mutant rather than a coverage gap: it edits
- # an OUTER guard that sits in front of a standing INNER one, so removing it
- # changes nothing. dispatch_emits() skips gi_on_tx_result() for a diag frame.
- # Remove that and gi_on_tx_result() STILL returns early for GI_TX_DIAG, in
- # gi_intercept.c. Nothing downstream can tell. Kept in the set for the reason
- # K21 is: it is a tripwire on the inner guard. The day the inner one moves,
- # V08 starts failing, which is exactly when someone needs to know.
+ # V08 AND V09 BOTH SURVIVE, and both are equivalent mutants rather than
+ # coverage gaps. They have the same shape: each edits an OUTER guard that sits
+ # in front of a standing INNER one, so removing it changes nothing.
  #
- # V09 SURVIVED FOR THE SAME REASON UNTIL THE LIST OF MODULES (2026-12-31): the
- # worker never called gi_tick() with the inhibit off. Now it does while another
- # module is armed, and the mutant's diag pages then go out. The engine
- # monitor's cases engmon 1 and engmon 2 catch it, in that module's image. In an
- # image with the inhibit alone the mutant is still equivalent.
+ #   V08  dispatch_emits() skips gi_on_tx_result() for a diag frame. Remove
+ #        that and gi_on_tx_result() STILL returns early for GI_TX_DIAG, in
+ #        gi_intercept.c. Nothing downstream can tell.
+ #   V09  removes gi_tick()'s return while no module wants the bus, and
+ #        diag_step()'s while no armed module has pages. The worker still never
+ #        calls gi_tick() while no module wants the bus: it `continue`s first.
+ #        And each module of the list has pages, so while one is armed the
+ #        pages go out anyway (spec 10; engine-monitor SPEC M8.3).
+ #
+ # V09 was caught for a short time (the run on c39dccb7, 2026-12-31): the
+ # engine monitor had no pages yet, so the mutant's pages were wrong while it
+ # was armed alone. A module with no pages would make V09 fail again.
+ #
+ # Kept in the set for the reason K21 is: each is a tripwire on the inner
+ # guard. The day the inner one moves, the outer one stops being redundant and
+ # these two start failing, which is exactly when someone needs to know.
+ #
+ # ONE REAL GAP IS VISIBLE IN V09: gi_tick()'s guard is unreachable from the
+ # DRIVER, but the host harness in ../gen_inhibit_host calls the pure core
+ # directly and could reach it. No scenario there ticks with every module off,
+ # so nothing tests what the core does if asked to. That is a small gap in the
+ # host suite, not in the shim.
 
  # The `continue` that keeps a diag frame's result away from the core. Without
  # it a diag completion is reported as an inhibit's -- the dc571cb
@@ -392,8 +405,8 @@ MUT = {
   "        if (f->kind == GI_TX_DIAG || f->kind == GI_TX_PROBE)",
   "        if (f->kind == GI_TX_PROBE)")]),
 
- # Diag pages emitted with the inhibit off. Another armed module does not bring
- # them (spec 10); caught by engmon 1 and engmon 2 (above).
+ # Diag pages emitted with every module off, when the device is meant to be
+ # silent. Survives (above).
  "V09_diag_in_off_mode": ("firmware/main/gen_inhibit_core.c", [(
   "    if (!gi_bus_wanted(st))\n    {\n        return;\n    }\n    record_errors(", "    record_errors("), (
   "    if (!pages_wanted(st))\n", "    if (0)\n")]),
