@@ -297,6 +297,26 @@ void     twai_fake_race_next_abort(int64_t lose_after_us);
  */
 void     twai_fake_enter_arbitration(int64_t in_us, int64_t lose_after_us);
 uint32_t twai_fake_entries_lost(void);
+/*
+ * An abort that lands as the frame enters arbitration can free the buffer while
+ * the frame stays on the wire: TBS and TS both read 1, the driver books the
+ * frame as TX_SUCCESS at once, and loads its next one. Measured on the WiCAN
+ * Pro's S3, not on the C3 (twai_fake_assumptions()). With the knob set, an abort
+ * at most `within_us` after the frame's start does this (0: only at the start
+ * itself). A later abort does not: TBS stays 0 until the frame ends, as
+ * measured on both chips. Less than 0 (the default): never. TIMED only.
+ *   The frame then ends as it would have: sent, or lost as
+ *   twai_fake_race_next_abort(), twai_fake_enter_arbitration() and
+ *   twai_fake_set_arb_loss() say. A lost one is gone: ABORTED, RESENT and KEPT
+ *   are the same here, because the buffer no longer holds it.
+ *   A frame loaded before that end, by twai_transmit() or from the driver's
+ *   queue, spoils it: it never reaches the wire log, one bus error is raised,
+ *   and twai_fake_tx_spoilt() counts it. A healthy run keeps that at zero.
+ * twai_fake_tx_pending() and the driver's own count do not include the frame.
+ */
+void     twai_fake_set_early_free(int64_t within_us);
+uint32_t twai_fake_early_frees(void);
+uint32_t twai_fake_tx_spoilt(void);
 uint32_t twai_fake_arb_lost_aborted(void);
 uint32_t twai_fake_arb_lost_resent(void);
 uint32_t twai_fake_arb_lost_kept(void);

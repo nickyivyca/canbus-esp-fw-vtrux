@@ -185,6 +185,11 @@ static bool     g_race;         /* the next abort lands in the arbitration field
 static int64_t  g_race_lose, g_buf_lose;   /* and the frame loses this long after it; 0 = one air time */
 static bool     g_enter;        /* the awaiting frame enters arbitration at g_enter_at (twai_fake_enter_arbitration) */
 static int64_t  g_enter_at, g_enter_lose;
+static int64_t  g_early = -1;   /* an abort this soon after the frame's start frees the buffer early; < 0 never */
+static bool     g_tail_on;      /* a frame on the wire that the buffer no longer holds (twai_fake_set_early_free) */
+static qframe_t g_tail;
+static int64_t  g_tail_end;
+static bool     g_tail_loses;
 static bool     g_buf_entry;    /* this attempt began so and loses g_buf_lose after its start, abort or not */
 
 /* Logs and counts. */
@@ -213,6 +218,7 @@ static int      g_ll_outside_reset, g_ll_exit_misused, g_ll_rec_reads;
 static uint32_t g_active_flags, g_reset_kept, g_reset_released, g_aborted_attempts;
 static uint32_t g_arb_lost, g_arb_lost_aborted, g_arb_lost_resent, g_arb_lost_kept;
 static uint32_t g_entries_lost;
+static uint32_t g_early_frees, g_tx_spoilt;
 #define RECLOGMAX 64
 static uint32_t g_rec_log[RECLOGMAX];
 static int      g_n_rec_log;
@@ -413,10 +419,20 @@ static bool isr_blocked(void)
     return (g_isr_core == g_core && g_irq_off) || g_stalled[g_isr_core];
 }
 
+static void bus_errors(uint32_t n);
+
 /* A frame into the transmit buffer, with its transmit request set
  * (twai_hal_set_tx_buffer_and_transmit). */
 static void put_in_buf(const qframe_t *q, int64_t start)
 {
+    if (g_tail_on)
+    {
+        /* A load under a frame still on the wire spoils that frame: an error
+         * frame, never sent, and nothing sends it again. */
+        g_tail_on = false;
+        g_tx_spoilt++;
+        bus_errors(1);
+    }
     g_buf = *q;
     g_buf_full = true;
     g_buf_start = start;
@@ -445,6 +461,12 @@ static void load_next(int64_t start)
 
 static void enter_bus_off(void);
 
+/* A frame sent lowers TEC by 1 (ISO 11898-1), with the TEC model. */
+static void tec_frame_sent(void)
+{
+    if (g_tec_model && g_tec > 0) { g_tec--; }
+}
+
 /* twai.c:180, twai_handle_tx_buffer_frame(): the frame in the buffer is
  * done, successfully or not; the next one is loaded, or TX_IDLE raised.
  * While bus-off (branch a's halted frame) none is loaded: TX_IDLE, and the
@@ -464,8 +486,7 @@ static void complete_buf(int64_t done, bool failed)
     if (!failed)
     {
         flog_push(&g_wire, &q.f);
-        /* A frame sent lowers TEC by 1 (ISO 11898-1), with the TEC model. */
-        if (g_tec_model && g_tec > 0) { g_tec--; }
+        tec_frame_sent();
     }
     if (isr_blocked())
     {
@@ -531,7 +552,6 @@ static bool buf_can_finish(bool *failed)
     return true;
 }
 
-static void bus_errors(uint32_t n);
 static void abort_remove(int64_t t);
 
 /* An unacknowledged attempt ends (an ACK error). With ACK errors on, it
@@ -662,10 +682,50 @@ static void entry_lost_at(int64_t t)
     g_buf_start = t;
 }
 
+/* The frame that an abort left on the wire with the buffer free comes to its
+ * end. The driver has booked it already, so only the wire and the controller's
+ * own counts change. It lost arbitration, or nobody acknowledged it (the abort
+ * stops the retransmission), or it is sent. */
+static void tail_run(int64_t t, bool ignore_air)
+{
+    if (!g_tail_on || (!ignore_air && t < g_tail_end)) { return; }
+    g_tail_on = false;
+    if (g_tail_loses)
+    {
+        if (!isr_blocked())
+        {
+            g_arb_lost++;
+            raise_alert(TWAI_ALERT_ARB_LOST);
+        }
+        return;
+    }
+    if (g_hw_mode == TWAI_MODE_NORMAL && !g_acked)
+    {
+        g_aborted_attempts++;
+        unacked_attempt_end(true);
+        return;
+    }
+    g_tail.f.t_done = ignore_air ? t : g_tail_end;
+    if (g_tail.sent_idx >= 0) { g_sent.v[g_tail.sent_idx].t_done = g_tail.f.t_done; }
+    flog_push(&g_wire, &g_tail.f);
+    tec_frame_sent();
+    if (g_tail.f.self && !isr_blocked())
+    {
+        g_self_rx++;
+        rx_receive(&g_tail.f);
+    }
+    if (g_busoff_after > 0 && ++g_busoff_count >= g_busoff_after)
+    {
+        g_busoff_after = 0;
+        enter_bus_off();
+    }
+}
+
 /* Run the transmit side up to `t` (TIMED), or as far as it can go now
  * (INSTANT, and HELD's flush). */
 static void tx_advance(int64_t t, bool ignore_air)
 {
+    tail_run(t, ignore_air);
     while (g_buf_full && g_installed && g_state == TWAI_STATE_RUNNING && !g_rm_ll)
     {
         bool failed;
@@ -726,6 +786,7 @@ static void enter_bus_off(void)
 {
     if (!g_installed || g_state != TWAI_STATE_RUNNING || g_rm_ll) { return; }
     g_state = TWAI_STATE_BUS_OFF;
+    g_tail_on = false;                      /* halted, never sent */
     g_hw_mode = TWAI_MODE_LISTEN_ONLY;      /* twai_hal_iram.c, twai_hal_get_events */
     raise_alert(TWAI_ALERT_BUS_OFF);
     if (g_inflight_fails && g_buf_full)
@@ -899,6 +960,11 @@ esp_err_t twai_stop(void)
     cut = g_timing == TWAI_FAKE_TX_TIMED && g_buf_full && !g_buf.stalled
           && twai_fake_now() >= g_buf_start;
     discard_tx(&g_disc_stop, true, cut);
+    if (g_tail_on)
+    {
+        g_tail_on = false;
+        g_cut_stop++;
+    }
     g_hw_mode = TWAI_MODE_LISTEN_ONLY;      /* twai_hal.c:98, REC frozen */
     g_state = TWAI_STATE_STOPPED;
     return ESP_OK;
@@ -1171,6 +1237,8 @@ esp_err_t twai_clear_receive_queue(void)
  *   buffer empty                        TBS set
  *   frame that has not won arbitration  TBS clear, TS clear  (awaiting)
  *   frame on the wire                   TBS clear, TS set    (transmitting)
+ *   frame on the wire that an abort     TBS set,   TS set
+ *   took from the buffer at its start (twai_fake_set_early_free)
  *
  * The rest of the status register: RS while a frame is being received
  * (twai_fake_set_receiving), BS while bus-off or recovering, ES while
@@ -1234,6 +1302,7 @@ uint32_t twai_ll_get_status(twai_dev_t *hw)
     if (!ll_usable(hw)) { return 0; }
     if (!g_buf_full) { st |= TWAI_LL_STATUS_TBS; }
     else if (buf_transmitting()) { st |= TWAI_LL_STATUS_TS; }
+    if (g_tail_on) { st |= TWAI_LL_STATUS_TS; }
     if (receiving()) { st |= TWAI_LL_STATUS_RS; }
     if (g_installed && (g_state == TWAI_STATE_BUS_OFF || g_state == TWAI_STATE_RECOVERING))
     {
@@ -1271,6 +1340,11 @@ void twai_ll_enter_reset_mode(twai_dev_t *hw)
     g_rx_busy_until = 0;
     g_ll_rm_entries++;
     g_abort_pend = false;
+    if (g_tail_on)
+    {
+        g_tail_on = false;
+        g_cut_reset++;
+    }
     if (!g_buf_full) { return; }
     if (g_reset_tx == TWAI_FAKE_RESET_TX_RELEASE)
     {
@@ -1346,15 +1420,13 @@ uint32_t twai_ll_get_rec(twai_dev_t *hw)
     return g_rec;
 }
 
-/* Removed from the buffer by an abort: the sent log keeps t_done -1, the
- * wire log is not touched, and the ISR handles it as a completion, which
+/* The buffer freed by an abort: the ISR handles it as a completion, which
  * reads TCS set (twai_ll.h, twai_ll_set_cmd_abort_tx) and so reports
  * TX_SUCCESS (twai.c:183-206). */
-static void abort_remove(int64_t t)
+static void abort_frees_buf(int64_t t)
 {
     g_buf_full = false;
     g_abort_pend = false;
-    g_ll_removed++;
     if (isr_blocked())
     {
         g_phantom = true;
@@ -1363,6 +1435,30 @@ static void abort_remove(int64_t t)
     }
     raise_alert(TWAI_ALERT_TX_SUCCESS);
     load_next(t);
+}
+
+/* Removed from the buffer by an abort: the sent log keeps t_done -1, and the
+ * wire log is not touched. */
+static void abort_remove(int64_t t)
+{
+    g_ll_removed++;
+    abort_frees_buf(t);
+}
+
+/* An abort that lands as the frame enters arbitration, with the knob set
+ * (twai_fake_set_early_free): the buffer is free at once and the driver books
+ * the frame, but the frame stays on the wire until its end, so TBS and TS both
+ * read 1. It ends as twai_fake_set_arb_loss() and the entry say, but it can
+ * not come back to the buffer: with a loss it is gone. */
+static void abort_frees_early(int64_t t)
+{
+    const bool lost = g_arb_loss != TWAI_FAKE_ARB_LOSS_NONE && !g_buf_arb_done;
+    g_tail_loses = g_buf_entry || lost;
+    g_tail_end = g_buf_start + (g_tail_loses && g_buf_lose > 0 ? g_buf_lose : air_for(&g_buf.f));
+    g_tail = g_buf;
+    g_tail_on = true;
+    g_early_frees++;
+    abort_frees_buf(t);
 }
 
 /* Awaiting arbitration, or held without its request (KEEP, or listen-only
@@ -1385,6 +1481,11 @@ void twai_ll_set_cmd_abort_tx(twai_dev_t *hw)
     if (buf_transmitting())
     {
         g_ll_aborts_tx++;
+        if (g_timing == TWAI_FAKE_TX_TIMED && !g_buf.fail && twai_fake_now() - g_buf_start <= g_early)
+        {
+            abort_frees_early(twai_fake_now());
+            return;
+        }
         g_abort_pend = true;
         if (g_timing == TWAI_FAKE_TX_INSTANT) { tx_advance(twai_fake_now(), true); }
         return;
@@ -1735,6 +1836,8 @@ void twai_fake_enter_arbitration(int64_t in_us, int64_t lose_after_us)
     catch_up();
 }
 
+void twai_fake_set_early_free(int64_t within_us) { catch_up(); g_early = within_us; }
+
 /* ---------------------------------------------------------- inspection -- */
 
 twai_state_t twai_fake_state(void) { catch_up(); return g_state; }
@@ -1819,6 +1922,8 @@ uint32_t twai_fake_tx_kept_by_reset(void) { return g_reset_kept; }
 uint32_t twai_fake_tx_released_by_reset(void) { return g_reset_released; }
 uint32_t twai_fake_aborted_attempts(void) { return g_aborted_attempts; }
 uint32_t twai_fake_entries_lost(void) { return g_entries_lost; }
+uint32_t twai_fake_early_frees(void) { return g_early_frees; }
+uint32_t twai_fake_tx_spoilt(void) { return g_tx_spoilt; }
 uint32_t twai_fake_arb_lost_aborted(void) { return g_arb_lost_aborted; }
 uint32_t twai_fake_arb_lost_resent(void) { return g_arb_lost_resent; }
 uint32_t twai_fake_arb_lost_kept(void) { return g_arb_lost_kept; }
@@ -1859,6 +1964,9 @@ void twai_fake_reset(void)
     g_race_lose = g_buf_lose = 0;
     g_enter = g_buf_entry = false;
     g_enter_at = g_enter_lose = 0;
+    g_early = -1;
+    g_tail_on = g_tail_loses = false;
+    g_tail_end = 0;
     g_air_us = 0;
     g_n_air_id = 0;
     g_acked = true;
@@ -1893,6 +2001,7 @@ void twai_fake_reset(void)
     g_active_flags = g_reset_kept = g_reset_released = g_aborted_attempts = 0;
     g_arb_lost = g_arb_lost_aborted = g_arb_lost_resent = g_arb_lost_kept = 0;
     g_entries_lost = 0;
+    g_early_frees = g_tx_spoilt = 0;
     g_n_rec_log = 0;
     g_stalled[0] = g_stalled[1] = false;
     g_stall_calls = g_unstall_calls = g_stall_misused = g_restalls = 0;
@@ -2031,6 +2140,25 @@ static const twai_fake_assumption_t k_assumptions[] = {
     {TWAI_FAKE_ASSUMED, "a frame that enters arbitration by itself (twai_port T23)",
      "TS reads 1 from the entry at the time the test gives. If it then loses with no abort "
      "pending it awaits again: twai_fake_enter_arbitration()"},
+    {TWAI_FAKE_MEASURED, "gen-inhibit runs/pro_bringup_20261229/b_txabort.json, held, trial 15 (the WiCAN Pro's S3)",
+     "an abort after a read of TS = 0 that landed as the frame entered arbitration: the read "
+     "straight after it gave TBS = 1 with TS = 1, and the driver had booked the frame (its count "
+     "0) while it was on the wire. One trial; that frame then lost arbitration. "
+     "twai_fake_set_early_free()"},
+    {TWAI_FAKE_MEASURED, "gen-inhibit 12.4, runs/abort_arb_25838863_20261230 and trial_empty_after_ts_3e1ba86c_20261230 (the Pro's S3)",
+     "an abort at the entry of a frame that wins: with the next frame loaded at TBS = 1, 668 "
+     "error frames in 690 aborts and 655 in 665; with the load held back until TS = 0, none in "
+     "691. So the frame is still on the wire at TBS = 1, and a load then spoils it"},
+    {TWAI_FAKE_MEASURED, "txabort_full.json (2026-09-27, C3) and b_txabort.json (2026-12-29, the Pro's S3), idle",
+     "an abort a few us or more into the frame leaves TBS = 0 with TS = 1, and the frame completes: 37 of 37 "
+     "on each chip, the first 2 to 3 us after the driver took the frame. So the early free has "
+     "a window from the entry, which the test gives"},
+    {TWAI_FAKE_ASSUMED, "the C3: no abort at the entry of a frame that wins is measured",
+     "whether its buffer comes free early too. The test chooses, not the chip"},
+    {TWAI_FAKE_ASSUMED, "an early free, what no run shows by itself",
+     "the window's length; TS = 1 to the frame's very end; a spoilt frame gives one bus error "
+     "and is gone, and the loaded frame starts at once and whole. On the Pro a few loads gave a "
+     "frame with mixed data instead (5 in 690 aborts, 1 in 665): not modelled"},
     {TWAI_FAKE_SOURCE, "soc_caps.h (S3 two cores, C3 one); esp_cpu.h; twai_port T12 (2026-11-27)",
      "the S3's other core can queue frames through the driver until it is stalled; "
      "the C3 has no other core to stall"},
