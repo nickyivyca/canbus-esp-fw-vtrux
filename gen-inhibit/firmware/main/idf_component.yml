@@ -43,10 +43,14 @@ dependencies:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/can_port
     version: "2026.12.30.3"
+  # MEASUREMENT ONLY, NEVER MERGED: twai_port alone is at a commit of
+  # shared/twai_port/no-abort-canfail, not at the tag: T8's abort command is
+  # taken out (spec 12.4, "an abort in the arbitration field, on the
+  # hardware", the row's can-fail).
   vtrux/twai_port:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/twai_port
-    version: "2026.12.30.3"
+    version: "f9eab6873e0778be31017e015262a8f7e25ea346"
   # Every software restart takes port 0 off the bus first (spec 3, port step
   # 1c): the guard sets its own link-time wrap, so depending on it is enough.
   vtrux/restart_guard:

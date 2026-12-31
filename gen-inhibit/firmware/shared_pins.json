@@ -10,9 +10,9 @@
     "digest": "015f29014c6c460626114a1ff13e406f75c4918ef9253d2c2757f5aec66cf1f1"
   },
   "shared/twai_port": {
-    "tag": "2026.12.30.3",
-    "commit": "8197219e87ed8b73cef4a8d2294a38a2d5dc4dff",
-    "digest": "d799d4221f389be5445af223b6c5289360c6b04b189140789c965cc3811a5d1d"
+    "tag": "f9eab6873e0778be31017e015262a8f7e25ea346",
+    "commit": "f9eab6873e0778be31017e015262a8f7e25ea346",
+    "digest": "30884039701aa6487fe6226ea6cd6b4b7114308a8140eaa70bbed8eb0f3e295c"
   },
   "shared/can_port": {
     "tag": "2026.12.30.3",
