@@ -843,8 +843,12 @@ MUT = {
   "        return ESP_ERR_NOT_ALLOWED;                     /* spec 8.1 row 12 */\n", "        ;\n")]),
  "X26_the_driver_reinstalled_under_the_inhibit": ("firmware/main/gen_inhibit.c", [(
   "            return GEN_INHIBIT_ERR_EM_CONTROLLER;\n", "            ;\n")]),
+ # Two edits: the arm that brings the bus up asks for the release too, through
+ # apply_mode(OFF), so without the disarm's own line alone nothing changes.
  "X27_the_bus_kept_after_the_disarm": ("firmware/main/gen_inhibit.c", [(
-  "        s_release_bus = true;                           /* the OFF branch, next */\n", "        ;\n")]),
+  "        s_release_bus = true;                           /* the OFF branch, next */\n", "        ;\n"), (
+  "    if (mode == GEN_INHIBIT_OFF && s_we_enabled_bus)\n",
+  "    if (mode == GEN_INHIBIT_OFF && s_we_enabled_bus && !gi_module_armed(&s_core))\n")]),
  "X28_armed_before_the_boots_flash_writes": ("firmware/main/gen_inhibit.c", [(
   "    if (s_core.boot_writes_pending)\n", "    if (0)\n")]),
  # The page's object twai_port (spec 12.4; user, 2026-12-30, Q199), cases arb 1
