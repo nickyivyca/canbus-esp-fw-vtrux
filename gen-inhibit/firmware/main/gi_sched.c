@@ -14,17 +14,18 @@
 #include "gi_sched.h"
 
 /*
- * Item 4's bound, from the user: 1 ms. The measurement put the loop's worst case
- * at 36 us over 78 trials, so 1 ms is ~28x the observed worst and is a backstop
- * rather than an operating parameter. Reaching it is counted, and the spec says
- * the inhibit then stays at the head of its class and the scheduler keeps
- * trying -- so the bound ends the LOOP, not the attempt.
+ * Item 4's bound: 1.5 ms (Q201, a draft until the user's yes; 1 ms before). It
+ * is a backstop and not an operating parameter. The loop now ends only when the
+ * aborted frame has left the wire, so it can last for the rest of that frame.
+ * Reaching the bound is counted, and the spec says the inhibit then stays at the
+ * head of its class and the scheduler keeps trying -- so the bound ends the
+ * LOOP, not the attempt.
  *
  * EXCEPT FOR A WITHDRAWN INHIBIT (spec 5.2 item 5, user 2026-11-26): its loop
  * does not end at the bound. The bound is counted once, and the loop turns on
  * every later pass until the buffer is free (gs_tick() step 3).
  */
-#define GS_ABORT_BOUND_US   1000
+#define GS_ABORT_BOUND_US   1500
 
 /*
  * THE RE-READ ON EACH PASS PAST THE BOUND (spec 5.2 item 5, user 2026-11-27,
@@ -972,7 +973,8 @@ void gs_tick(gs_t *s, int64_t now)
  *              so the real cap is 1 ms plus the wait for the next tick.
  *              (2026-11-26: no longer for a withdrawn inhibit. Spec 5.2 item 5
  *              keeps its loop open past the bound until the buffer is free;
- *              see gs_tick() step 3.)
+ *              see gs_tick() step 3. 2026-12-31: the bound is
+ *              GS_ABORT_BOUND_US, now 1.5 ms.)
  *
  * THE CAP DOES NOT COVER THE SKIP REGIME, and an earlier revision of this
  * comment wrongly said it did. The cap limits how OLD an abort can get. The
@@ -1105,7 +1107,7 @@ gs_deadline_t gs_command_received(gs_t *s, int64_t now)
      * the scenario the skip rule was written for, inverted.
      *
      * It gets into that state three ways, all reachable: the abort loop is still
-     * freeing a telemetry frame, the 1 ms bound was hit, or the driver refused
+     * freeing a telemetry frame, item 4's bound was hit, or the driver refused
      * the frame and it was left queued for a retry. Found by the reviewing
      * session, 2026-09-27.
      */

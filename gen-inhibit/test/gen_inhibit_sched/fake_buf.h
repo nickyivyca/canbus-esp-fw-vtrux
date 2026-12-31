@@ -100,7 +100,7 @@ bool fb_race_removes(void);
 
 /*
  * Keep the frame TRANSMITTING for `us` instead of one air time, as an
- * error-retransmit storm would. The only way to reach item 4's 1 ms bound, since
+ * error-retransmit storm would. The only way to reach item 4's bound, since
  * the loop refuses to issue a command while transmitting and simply waits.
  */
 void fb_stick_transmitting(int64_t us);

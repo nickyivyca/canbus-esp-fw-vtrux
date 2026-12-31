@@ -118,7 +118,7 @@ typedef struct
     /*
      * THE RE-READ PAST THE BOUND's clock and busy-wait (spec 5.2 item 5, user
      * 2026-11-27; gi_sched.c reread_past_bound()). Used only while a withdrawn
-     * inhibit is held past item 4's 1 ms bound.
+     * inhibit is held past item 4's bound.
      *   now_us:  microseconds, monotonic. On the device esp_timer.
      *   spin_us: wait `us` microseconds without blocking, so no other task
      *            runs between two reads. On the device esp_rom_delay_us().
@@ -488,14 +488,14 @@ typedef struct
     /*
      * THE ABORT LOOP's state, kept across ticks so the loop does not block the
      * worker. Item 4: re-abort while the buffer is AWAITING, wait while it is
-     * TRANSMITTING, bounded at 1 ms; on the bound the inhibit stays at the head
-     * of its class and we keep trying.
+     * TRANSMITTING, bounded (GS_ABORT_BOUND_US); on the bound the inhibit stays
+     * at the head of its class and we keep trying.
      */
     bool       aborting;
     int64_t    abort_since;
     uint32_t   abort_cmds_this;
     /*
-     * A WITHDRAWN INHIBIT OUTLIVED THE 1 MS BOUND (spec 5.2 item 5, user
+     * A WITHDRAWN INHIBIT OUTLIVED THE BOUND (spec 5.2 item 5, user
      * 2026-11-26). The bound has been counted once for this abort; the loop
      * stays open and turns on every later pass until the buffer is free, with
      * nothing handed over behind it. Set by abort_step() on the pass that
