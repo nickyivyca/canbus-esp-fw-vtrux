@@ -616,6 +616,8 @@ verification"; charge-interposer reviewer, 2026-10-31).
   the timing that the test measures. The error is on the safe side for a
   limit. The stimulus must keep the bus busy after the abort, so that the
   project's next call comes soon.
+- **A teardown drops an open time** (gen-inhibit implementor, 2026-12-30):
+  if not, the first frame after a mode change would give a false longest time.
 - **The reactions are not one per chip:** an abort at TS = 1 had no effect in
   7 of 8 trials on the C3. On the ESP32-S3 both reactions were seen: on the
   WiCAN Pro it removed the frame in 11 of 11, and on the X2 it had no effect

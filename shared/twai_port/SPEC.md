@@ -339,7 +339,8 @@ Requirements are numbered T1 to T23. The numbers are stable.
     figure can be too long. It is never too short for a project that gives
     the driver one frame at a time. With a second frame queued, the driver
     can take it while the buffer is still full. The port adds no loop of its
-    own to look for the free buffer.
+    own to look for the free buffer. A teardown (T3) drops a time that has not
+    ended, because the frame goes with the driver.
 
   The aborts of the restart stop (T12) and of the kept-driver switch (T17)
   do not change. The code is compiled in only when the build switch is set,
