@@ -371,6 +371,7 @@ _PAGE = "firmware/main/gi_engmon_page.c"
 _EM = "firmware/main/gi_engmon.c"
 _CORE = "firmware/main/gen_inhibit_core.c"
 _CORE_H = "firmware/main/gen_inhibit_core.h"
+_MOD = "firmware/main/gi_engmon_module.c"   # the module's adapter, since spec 3.4 (def2ffac)
 ENGMON_TESTER_MUT = {
     # M8.1, the requests and their answers
     "X74_arm_is_a_get": (_WEB, [('.uri = "/engine_monitor_arm", .method = HTTP_POST,', '.uri = "/engine_monitor_arm", .method = HTTP_GET,')]),
@@ -388,7 +389,7 @@ ENGMON_TESTER_MUT = {
         "    }\n    esp_err_t r = ESP_OK;\n")]),
     "X84_arms_in_observe": (_GI, [("    if (s_core.mode == GI_OBSERVE)\n    {\n        return GEN_INHIBIT_ERR_EM_OBSERVE;", "    if (0)\n    {\n        return GEN_INHIBIT_ERR_EM_OBSERVE;")]),
     "X85_observe_while_armed": (_GI, [("    if (mode == GEN_INHIBIT_OBSERVE && gi_module_armed(&s_core))\n", "    if (0)\n")]),
-    "X86_bus_released_while_armed": (_CORE_H, [("    return st->mode != GI_OFF || gi_module_armed(st);\n", "    return st->mode != GI_OFF;\n")]),
+    "X86_bus_released_while_armed": (_CORE_H, [("        if (GM_LIST[i].port_mode(st, GM_PORT_VEHICLE) != GM_PORT_OFF)\n", "        if (GM_LIST[i].port_mode == gm_inh_port_mode && st->mode != GI_OFF)\n")]),
     # both places that ask for the release: the arm's own apply_mode(OFF) leaves one pending, so each one
     # alone still releases the bus
     "X87_bus_kept_after_disarm": (_GI, [
@@ -422,17 +423,15 @@ ENGMON_TESTER_MUT = {
     "X106_counter_not_stolen": (_EM, [("    out[5] = (uint8_t)(((rx[5] & 0x0F) + 1) & 0x0F);\n", "    out[5] = rx[5];\n")]),
     "X107_b0_of_the_inhibit": (_EM, [("    out[0] = rx[0];\n", "    out[0] = 0x08;\n")]),
     "X108_no_speed_reference": (_EM, [("    out[3] = rx[3];\n", "    out[3] = 0;\n")]),
-    "X109_every_other_frame": (_CORE, [("    else if (answers)\n    {\n        (void)gi_ic_answer_module(", "    else if (answers && (data[5] & 1))\n    {\n        (void)gi_ic_answer_module(")]),
+    "X109_every_other_frame": (_MOD, [("    else if (answers)\n    {\n        (void)gi_ic_answer_bytes(", "    else if (answers && (rx->data[5] & 1))\n    {\n        (void)gi_ic_answer_bytes(")]),
     # M7's last row; SPEC 7 trips 6, 7 and 8; M2.7
-    "X110_short_frame_ignored": (_CORE, [("    const gi_abort_t why = (dlc < 6)\n", "    const gi_abort_t why = (0)\n")]),
-    "X111_error_frames_ignored": (_CORE, [
-        ("                           : gi_ic_error_trip(&st->ic, &st->cfg, now);\n    if (why != GI_ABORT_NONE)", "                           : GI_ABORT_NONE;\n    if (why != GI_ABORT_NONE)"),
-        ("            why = gi_ic_error_trip(&st->ic, &st->cfg, now);\n        }\n        if (why != GI_ABORT_NONE)\n        {\n            em_intercept_trip(",
-         "        }\n        if (why != GI_ABORT_NONE)\n        {\n            em_intercept_trip(")]),
-    "X112_failed_answers_ignored": (_CORE, [(
-        "    else if (why != GI_ABORT_NONE)\n    {\n        em_intercept_trip(&st->em, (uint8_t)why);\n", "    else if (why != GI_ABORT_NONE)\n    {\n")]),
-    "X113_trips_with_no_run_on": (_CORE, [("    if (id != GI_VCM_ID || !st->em.run.on)\n    {\n        return;\n    }\n",
-                                           "    if (id != GI_VCM_ID)\n    {\n        return;\n    }\n    if (dlc < 6 && gi_module_armed(st)) { st->em.trip = EM_TRIP_INTERCEPT; }\n"
+    "X110_short_frame_ignored": (_MOD, [("    const gi_abort_t why = (rx->dlc < 6)\n", "    const gi_abort_t why = (0)\n")]),
+    "X111_error_frames_ignored": (_MOD, [
+        ("                           : gi_ic_error_trip(&st->ic, &st->cfg, rx->t_us);\n", "                           : GI_ABORT_NONE;\n"),
+        ("            why = gi_ic_error_trip(&st->ic, &st->cfg, now);\n", "            (void)0;\n")]),
+    "X112_failed_answers_ignored": (_MOD, [("    if (r->trip != GI_ABORT_NONE)\n", "    if (0)\n")]),
+    "X113_trips_with_no_run_on": (_MOD, [("    if (rx->id != GI_VCM_ID || !st->em.run.on)\n    {\n        return;\n    }\n",
+                                           "    if (rx->id != GI_VCM_ID)\n    {\n        return;\n    }\n    if (rx->dlc < 6 && st->em.mode != EM_OFF) { st->em.trip = EM_TRIP_INTERCEPT; }\n"
                                            "    if (!st->em.run.on) return;\n")]),
     "X114_dry_run_judges_following": (_EM, [("    if (m->run.on && sends && got == GOT_GEN && not_following(m, now))\n", "    if (m->run.on && got == GOT_GEN && not_following(m, now))\n")]),
     "X115_dry_run_judges_the_band": (_EM, [("    if (sends)\n    {\n        if (out_of_band(m, now))\n", "    if (!sends && out_of_band(m, now)) { trip(m, EM_TRIP_BAND); return false; }\n    if (sends)\n    {\n        if (out_of_band(m, now))\n")]),
@@ -443,15 +442,15 @@ ENGMON_TESTER_MUT = {
         "        if (s_core.mode != GI_OFF)\n        {\n            return GEN_INHIBIT_ERR_EM_CONTROLLER;\n        }\n        const esp_err_t up = engmon_bus_up();",
         "        const esp_err_t up = s_core.mode != GI_OFF ? ESP_OK : engmon_bus_up();")]),
     "X120_a_new_arm_forgets_the_monitors": (_EM, [("    m->sig  = sig;\n", "    m->sig  = sig;\n    m->sig.monitors_seen.have = false;\n")]),
-    "X121_a_release_stops_the_module": (_CORE, [
-        ("    em_set_busy(&st->em, st->inh.inhibit_live);\n    em_tick(", "    em_set_busy(&st->em, st->inh.inhibit_live || st->inh.disabled);\n    em_tick("),
-        ("    em_set_busy(&st->em, st->inh.inhibit_live);\n    const bool answers", "    em_set_busy(&st->em, st->inh.inhibit_live || st->inh.disabled);\n    const bool answers")]),
-    "X122_diag_pages_in_off": (_CORE, [("    engmon_tick(st, now, bus);\n#endif\n    if (st->mode == GI_OFF)\n", "    engmon_tick(st, now, bus);\n#endif\n    if (st->mode == GI_OFF && !gi_module_armed(st))\n")]),
+    "X121_a_release_stops_the_module": (_MOD, [
+        ("    em_set_busy(&st->em, others_answer(st));\n    em_tick(", "    em_set_busy(&st->em, others_answer(st) || st->inh.disabled);\n    em_tick("),
+        ("    em_set_busy(&st->em, others_answer(st));\n    const bool answers", "    em_set_busy(&st->em, others_answer(st) || st->inh.disabled);\n    const bool answers")]),
+    "X122_diag_pages_in_off": (_CORE, [("    if (!pages_wanted(st))\n", "    if (!gi_bus_wanted(st))\n")]),
     # SPEC 5.1 item 3 and 7 condition 10; M8.2's off_reason bus_lost (Q196), SPEC 8.1 rows 5, 7 and 9
     "X123_arms_before_the_boot_writes": (_GI, [(
         "    if (s_core.boot_writes_pending)\n    {\n        return GEN_INHIBIT_ERR_EM_BOOT_WRITES;",
         "    if (0)\n    {\n        return GEN_INHIBIT_ERR_EM_BOOT_WRITES;")]),
-    "X124_receive_errors_leave_it_armed": (_CORE, [("        st->mode = GI_OFF;\n        gi_module_bus_lost(st);\n", "        st->mode = GI_OFF;\n")]),
+    "X124_receive_errors_leave_it_armed": (_CORE, [("            GM_LIST[i].bus_lost(st, GI_SELF_OFF_RX_ERRORS);\n", "            if (GM_LIST[i].bus_lost == gm_inh_bus_lost) { GM_LIST[i].bus_lost(st, GI_SELF_OFF_RX_ERRORS); }\n")]),
     "X125_another_caller_leaves_it_armed": (_GI, [("        s_core.mode = GI_OFF;\n        gi_module_bus_lost(&s_core);\n", "        s_core.mode = GI_OFF;\n")]),
     "X126_failed_reinstall_leaves_it_armed": (_GI, [(
         "    if (gi_module_armed(&s_core) && !can_is_enabled())\n    {\n        gi_module_bus_lost(&s_core);\n",
@@ -460,7 +459,7 @@ ENGMON_TESTER_MUT = {
     "X128_bus_lost_is_a_trip": (_EM, [("        go_off(m, EM_OFF_BUS);\n", "        go_off(m, EM_OFF_BUS);\n        m->trip = EM_TRIP_INTERCEPT;\n")]),
     "X129_bus_lost_over_an_old_reason": (_EM, [("void em_bus_lost(em_t *m)\n{\n    if (m->mode != EM_OFF)\n", "void em_bus_lost(em_t *m)\n{\n    if (1)\n")]),
     # SPEC 5.2 item 5: the answer that waits is not given up at a run's end
-    "X116_answer_not_withdrawn": (_CORE_H, [("    return st->inh.inhibit_live || st->em.run.on;\n", "    return st->inh.inhibit_live || gi_module_armed(st);\n")]),
+    "X116_answer_not_withdrawn": (_MOD, [("bool gm_em_answering(const gi_state_t *st)\n{\n    return st->em.run.on;\n", "bool gm_em_answering(const gi_state_t *st)\n{\n    return st->em.mode != EM_OFF;\n")]),
 }
 # --abort (2026-12-30, spec 5.2 items 4 and 9): the can-fail of abort_test.c, the tester's, against
 # gi_sched.c of gen-inhibit/main 4c947dbe.
@@ -575,16 +574,40 @@ def make_copy(dst):
             shutil.copy2(os.path.join(shim, n), d)
 
 
+def where(dst, f, old):
+    """The file under dst that holds an edit's text: f, or, when f does not have it, the one other
+    file of firmware/main that does (2026-12-31: spec 3.4 moves code between files, and a moved
+    piece is the same mutant). (file, None), or (None, why): the text must occur exactly once in
+    the file, and in no more than one other file."""
+    main = os.path.join("firmware", "main")
+
+    def count(rel):
+        with open(os.path.join(dst, rel), encoding="utf-8", newline="") as fh:
+            return fh.read().count(old)
+    here = count(f) if os.path.exists(os.path.join(dst, f)) else 0
+    if here == 1:
+        return f, None
+    others = {}
+    if here == 0 and f.startswith("firmware/main/"):
+        others = {n: count(os.path.join(main, n)) for n in sorted(os.listdir(os.path.join(dst, main))) if n.endswith((".c", ".h"))}
+        others = {n: k for n, k in others.items() if k}
+        if list(others.values()) == [1]:
+            return "firmware/main/" + list(others)[0], None
+    return None, "edit matched %d times in %s%s: %r" % (
+        here, f, ", and in %s" % ", ".join("%s x%d" % x for x in others.items()) if others else "", old[:60])
+
+
 def apply(dst, f, edits):
-    """Apply edits to dst/f; returns an error string or None. Each old must occur
-    exactly once."""
-    p = os.path.join(dst, f)
-    src = open(p, encoding="utf-8", newline="").read()
+    """Apply edits to dst/f, each in the file where() names; returns an error string or None."""
     for old, new in edits:
-        if src.count(old) != 1:
-            return "edit matched %d times in %s: %r" % (src.count(old), f, old[:60])
-        src = src.replace(old, new)
-    open(p, "w", encoding="utf-8", newline="").write(src)
+        g, why = where(dst, f, old)
+        if why:
+            return why
+        p = os.path.join(dst, g)
+        with open(p, encoding="utf-8", newline="") as fh:
+            src = fh.read()
+        with open(p, "w", encoding="utf-8", newline="") as fh:
+            fh.write(src.replace(old, new))
     return None
 
 
