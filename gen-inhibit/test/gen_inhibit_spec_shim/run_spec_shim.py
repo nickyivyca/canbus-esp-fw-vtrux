@@ -77,7 +77,8 @@ BUILT = [MAIN + "/gen_inhibit.c"] + [MAIN + "/" + f for f in diag_host.CORE_C] +
 SHARED_BUILT = ["can_port/can_port.c", "can_port/can_stock.c", "twai_port/twai_port.c",
                 "twai_port/test/twai_fake.c", "state_copy/state_copy.c"]
 # engmon_test's (2026-12-30), in the WiCAN Pro's configuration only
-ENGMON_BUILT = [MAIN + "/gi_engmon.c", MAIN + "/gi_engmon_page.c", MAIN + "/gi_engmon_web.c"]
+ENGMON_BUILT = [MAIN + "/gi_engmon.c", MAIN + "/gi_engmon_page.c", MAIN + "/gi_engmon_web.c",
+                MAIN + "/gi_engmon_module.c"]                    # its adapter, spec 3.4
 # build.sh's SPEC_BOARD, and the register file it compiles for it (2026-12-29)
 BOARDS = {"wican_v3": "twai_port/twai_port_ll_esp32c3.c", "wican_pro": "twai_port/twai_port_ll_esp32s3.c"}
 WICAN_REF = os.path.join(REPO, "test", "gen_inhibit_shim", "wican_ref.py")
