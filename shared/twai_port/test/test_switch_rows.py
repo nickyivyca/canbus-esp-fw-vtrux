@@ -13,8 +13,9 @@ Checks, each as R20's release check would judge the table:
   2. form: the table reads with the scanner's own reader;
   3. refusals, for the test-only rows HOST names: every name in the row's
      elf_symbols_absent rules is defined in the row's sources compiled for the
-     host with the switch set to 1, and in none compiled without it. The other
-     test-only rows are printed as not judged here;
+     host with the switch set to 1, and in none compiled without it. A row with
+     a build for each chip (T23's) is judged on each one. The other test-only
+     rows are printed as not judged here;
   4. with --image-on and --image-off, one test-only row's refusal on two
      linked images, one built with the switch and one without: --row names
      the row (default TWAI_PORT_FORCE_FALLBACK). Each of the row's rules,
@@ -26,9 +27,10 @@ Checks, each as R20's release check would judge the table:
      --bin-on and --bin-off (since 2026-12-04, gen-inhibit tester: the C3
      images of both rows).
 
---can-fail runs checks 1 and 3 on broken tables (the row removed, a stale row
-added, a refusal name that is not the switch's, a refusal name defined
-nowhere) and passes only if each is refused. With images, it also runs check
+--can-fail runs checks 1 and 3 on broken tables (a stale row added; and, for
+each row HOST names, the row removed, a refusal name that is not the switch's, a
+refusal name defined nowhere) and on objects of one build that lack a name, and
+passes only if each is refused. With images, it also runs check
 4 on the images swapped and on the image without the switch given for both,
 and passes only if every rule is refused.
 
@@ -56,8 +58,11 @@ from vtrux_checks import switches as S  # noqa: E402
 SKIP = ("unit", "test", "test_app", "probe_analysis")
 INC = [os.path.join(HERE, "include"), os.path.join(HERE, "host"), HERE, os.path.join(COMP, "include"),
        os.path.join(SHARED, "can_port", "include")]
-# The test-only rows judged on the host, and the sources that define their names.
-HOST = {"TWAI_PORT_FORCE_FALLBACK": ["twai_port.c"]}
+# The test-only rows judged on the host, and the builds that define their names:
+# each entry is one build's sources, and every build is judged on its own.
+HOST = {"TWAI_PORT_FORCE_FALLBACK": [["twai_port.c"]],
+        "TWAI_PORT_ABORT_IN_ARBITRATION": [["twai_port_ll_esp32c3.c", "twai_port.c"],
+                                           ["twai_port_ll_esp32s3.c", "twai_port.c"]]}
 IMAGE_ROW = "TWAI_PORT_FORCE_FALLBACK"
 
 
@@ -138,11 +143,12 @@ def check_refusals(table, syms):
         names = listed(row)
         if not names:
             errs.append("%s: no elf_symbols_absent rule" % name)
-        for s in names:
-            if s not in syms[name]["on"]:
-                errs.append("%s: %s not defined with the switch on" % (name, s))
-            if s in syms[name]["off"]:
-                errs.append("%s: %s defined with the switch off" % (name, s))
+        for build in syms[name]:
+            for s in names:
+                if s not in build["on"]:
+                    errs.append("%s: %s not defined with the switch on (%s)" % (name, s, build["sources"]))
+                if s in build["off"]:
+                    errs.append("%s: %s defined with the switch off (%s)" % (name, s, build["sources"]))
     return errs
 
 
@@ -209,8 +215,9 @@ def main(argv=None):
         with open(os.path.join(COMP, "vtrux_checks.json"), encoding="utf-8") as f:
             table = json.load(f)
         found = scanned()
-        syms = {n: {"off": compiled(a.cc, out, src, [], "off"), "on": compiled(a.cc, out, src, [n], "on")}
-                for n, src in HOST.items()}
+        syms = {n: [{"sources": " ".join(src), "off": compiled(a.cc, out, src, [], "off"),
+                     "on": compiled(a.cc, out, src, [n], "on")} for src in builds]
+                for n, builds in HOST.items()}
         errs = judge(table, found, syms)
         images = None
         if a.image_on:
@@ -237,27 +244,34 @@ def main(argv=None):
 def can_fail(table, found, syms):
     ok = True
     cases = []
-    other = sorted(syms[IMAGE_ROW]["off"] & {"twai_port_setup", "twai_port_status", "twai_port_send"})
-    if not other:
-        print("can-fail: no function of the port found defined with the switch off")
-        return 1
+    port = {"twai_port_setup", "twai_port_status", "twai_port_send"}
 
     def broken(label, edit):
         t = copy.deepcopy(table)
         edit(t)
-        cases.append((label, t))
+        cases.append((label, t, syms))
 
-    def rule(t):
-        return t["build_switches"][IMAGE_ROW]["refusal"][0]["elf_symbols_absent"]
+    def rule(t, row):
+        return t["build_switches"][row]["refusal"][0]["elf_symbols_absent"]
 
-    broken("the row removed", lambda t: t["build_switches"].pop(IMAGE_ROW))
     broken("a stale row", lambda t: t["build_switches"].update(
         {"TWAI_PORT_FORCE_NOTHING": {"class": "not a switch", "reason": "x", "kind": "computed value"}}))
-    broken("a refusal name not the switch's", lambda t: rule(t).append(other[0]))
-    broken("a refusal name defined nowhere", lambda t: rule(t).append("twai_port_force_fallbacks"))
-    for label, t in cases:
-        caught = bool(judge(t, found, syms))
-        print("can-fail %-34s %s" % (label, "refused" if caught else "NOT REFUSED"))
+    for row in sorted(HOST):
+        other = sorted(port.intersection(*(b["off"] for b in syms[row])))
+        if not other:
+            print("can-fail: no function of the port found defined with %s off" % row)
+            return 1
+        broken("%s: the row removed" % row, lambda t: t["build_switches"].pop(row))
+        broken("%s: a refusal name not the switch's" % row, lambda t: rule(t, row).append(other[0]))
+        broken("%s: a refusal name defined nowhere" % row, lambda t: rule(t, row).append("twai_port_no_such_name"))
+        # one build alone without a name: the other builds must not hide it
+        for i in range(len(syms[row])):
+            s = copy.deepcopy(syms)
+            s[row][i]["on"].discard(rule(table, row)[-1])
+            cases.append(("%s: a name missing from %s" % (row, s[row][i]["sources"]), table, s))
+    for label, t, s in cases:
+        caught = bool(judge(t, found, s))
+        print("can-fail %s: %s" % (label, "refused" if caught else "NOT REFUSED"))
         ok = ok and caught
     print("can-fail: %s" % ("every broken table refused" if ok else "NOT ALL REFUSED"))
     return 0 if ok else 1

@@ -22,7 +22,22 @@ typedef int BaseType_t;
 
 typedef struct { int unused; } portMUX_TYPE;
 #define portMUX_INITIALIZER_UNLOCKED { 0 }
+#ifdef HOST_CRITICAL_HOOKS
+/* A test that checks what one critical section holds defines these two
+ * (twai_port T23, test_arb_on_fake.c). */
+#ifdef __cplusplus
+extern "C" {
+#endif
+void host_enter_critical(void);
+void host_exit_critical(void);
+#ifdef __cplusplus
+}
+#endif
+#define taskENTER_CRITICAL(m)   ((void)(m), host_enter_critical())
+#define taskEXIT_CRITICAL(m)    ((void)(m), host_exit_critical())
+#else
 #define taskENTER_CRITICAL(m)   ((void)(m))
 #define taskEXIT_CRITICAL(m)    ((void)(m))
+#endif
 
 #endif
