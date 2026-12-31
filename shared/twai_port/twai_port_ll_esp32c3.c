@@ -102,10 +102,9 @@ IRAM_ATTR twai_port_buf_t twai_port_abort_if_awaiting(void)
     taskENTER_CRITICAL(&s_abort_lock);
     seen = buf_from_status(twai_ll_get_status(hw));
     ARB_WAIT(hw, seen);
-    if (seen == TWAI_PORT_BUF_AWAITING)
-    {
-        twai_ll_set_cmd_abort_tx(hw);
-    }
+    /* MEASUREMENT ONLY, NEVER MERGED: the abort command is taken out, for the
+     * can-fail of gen-inhibit spec 12.4's row "an abort in the arbitration
+     * field, on the hardware" (Q199). The state is returned as before. */
     taskEXIT_CRITICAL(&s_abort_lock);
     return seen;
 }
