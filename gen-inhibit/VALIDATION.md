@@ -1995,6 +1995,10 @@ was read as a logger on the truck dropping frames).
   on the Pro, 11 of 78 first aborts landed in arbitration, and each removed
   the frame). The product's scheduler had been shown to meet them in
   simulation only.
+- **A second abort is expected on the OBD, and possible on the Pro:** on the
+  Pro each such abort removed the frame. On the X2, with the same chip type, it
+  had no effect in 6 of 78 and 8 of 78 trials (`twai_port` VALIDATION T17,
+  T23). Why the two boards differ is not known.
 - **Why a test build:** the read and the abort are one critical section, so
   normal traffic seldom puts an abort into the arbitration field.
 - **Both boards:** the WiCAN OBD showed 0 in 421 arms with the old order.
