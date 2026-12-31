@@ -17,8 +17,9 @@
  *     other  the other chip's outcome, on this board. The S3 of the X2 gave both,
  *            and the C3 gave the S3's once in 8, so each board must take both.
  *     wins   our frame wins and completes on the wire. The device cannot tell this
- *            from an abort, so the page may go out a second time (item 6; user,
- *            2026-12-30, Q198): once or twice, and if twice, counted.
+ *            from an abort, so the page may go out once more for each time that it
+ *            wins during an abort (item 6; user, 2026-12-31, Q202). One abort is
+ *            raced here, so the limit is one repeat, and a repeat is counted.
  *   5.2 item 6: an aborted and requeued page counts in `aborted` and `requeued`.
  *   5.2 item 4: the loop frees the buffer within 1 ms of its first abort, also
  *   when that abort has no effect.
@@ -246,7 +247,8 @@ static void raced_case(const char *cs, twai_fake_arb_loss_t loss)
              before ? "the page, which won" : "the answer");
     judge(cs, "order", first == (before ? (int)diag_id : 0x051), d);
     /* The page itself, 5.2 item 6. Aborted, it is requeued at the head of its class and goes out once,
-     * after the answer. If it won, it is on the wire already, and a second time is accepted (Q198). */
+     * after the answer. If it won, it is on the wire already, and once more is accepted for the one abort
+     * that it won (Q202). */
     const int pages = wire_from(wire0, diag_id);
     const long up_a = class_sum(page(), "aborted") - aborted0, up_r = class_sum(page(), "requeued") - requeued0;
     const bool counts = aborted0 >= 0 && requeued0 >= 0;
@@ -259,9 +261,9 @@ static void raced_case(const char *cs, twai_fake_arb_loss_t loss)
     }
     else
     {
-        snprintf(d, sizeof d, "0x%03X, which won, on the wire %d time(s) within 8 ms (want 1 or 2); aborted +%ld, requeued +%ld (want +1, +1 if twice)",
+        snprintf(d, sizeof d, "0x%03X, which won during one abort, on the wire %d time(s) within 8 ms (want 1, or 2: once more for that win); aborted +%ld, requeued +%ld (want +1, +1 if 2)",
                  (unsigned)diag_id, pages, up_a, up_r);
-        judge(cs, "page_once_or_twice", counts && (pages == 1 || (pages == 2 && up_a == 1 && up_r == 1)), d);
+        judge(cs, "page_once_more_per_win", counts && (pages == 1 || (pages == 2 && up_a == 1 && up_r == 1)), d);
     }
 }
 

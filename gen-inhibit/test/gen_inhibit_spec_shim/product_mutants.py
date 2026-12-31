@@ -479,7 +479,7 @@ ABORT_TESTER_MUT = {
                                     "     * bound (a withdrawn inhibit), only a free buffer ends this loop.\n     */\n    return true;\n")]),
     # an aborted page is not queued again
     "X73_aborted_page_dropped": (_SC, [("                if (q_push_head(&s->q[c], &sl))\n", "                if (0)\n")]),
-    # 5.2 item 6 (Q198): the page sent again is counted, and goes out once more only
+    # 5.2 item 6 (Q202): the page sent again is counted, and goes out once more only for the one abort that it won
     "X130_requeue_not_counted": (_SC, [("                    s->st.cls[c].requeued++;\n", "                    (void)0;\n")]),
     "X131_abort_not_counted": (_SC, [("                sl.deadline_n = s->held_deadline_n;\n                s->st.cls[c].aborted++;\n",
                                       "                sl.deadline_n = s->held_deadline_n;\n")]),
