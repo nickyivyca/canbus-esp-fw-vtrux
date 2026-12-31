@@ -153,9 +153,6 @@ MUTANTS = [
     ("abort while transmitting", LL,
      "    if (seen == TWAI_PORT_BUF_AWAITING)\n    {\n        twai_ll_set_cmd_abort_tx(hw);",
      "    if (seen != TWAI_PORT_BUF_EMPTY)\n    {\n        twai_ll_set_cmd_abort_tx(hw);"),
-    ("TS read before TBS", LL,
-     "    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }",
-     "    if (st & TWAI_LL_STATUS_TS) { return TWAI_PORT_BUF_TRANSMITTING; }\n    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }"),
     # T12, the restart stop.
     ("restart stop with the clock off", LL,
      "    if (!r->clock_on || r->held_in_reset)\n    {\n        return ESP_OK;\n    }",
@@ -564,7 +561,7 @@ MUTANTS = [
      "    const twai_port_buf_t seen = buf_from_status(twai_ll_get_status(hw));\n    twai_ll_set_cmd_abort_tx(hw);",
      "    twai_port_buf_t seen = buf_from_status(twai_ll_get_status(hw));\n    ARB_WAIT(hw, seen);\n    twai_ll_set_cmd_abort_tx(hw);"),
     # Q201: the buffer free with the frame still going out.
-    ("the old order: TBS before TS, C3", C3,
+    ("the old order: TBS before TS, C3", LL,
      "    if (st & TWAI_LL_STATUS_TS)  { return TWAI_PORT_BUF_TRANSMITTING; }\n    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }\n",
      "    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }\n    if (st & TWAI_LL_STATUS_TS)  { return TWAI_PORT_BUF_TRANSMITTING; }\n"),
     ("the old order: TBS before TS, S3", S3,
