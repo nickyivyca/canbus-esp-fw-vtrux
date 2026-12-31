@@ -18,7 +18,8 @@ call through it, so the packer's misfit report reaches the test (spec 10, 12.3 i
 
 CORE_C and CORE_H are the one list of the core's files, since the intercept-layer split
 gave each layer its own (cc27655b, 2026-12-28). Every host build and every check that
-reads the core's text takes them from here.
+reads the core's text takes them from here. A core from before one of those steps, or from
+before spec 3.4's modules (2026-12-31), has fewer files: SHAPES says which sets are whole.
 
 Exit 0, or 2 with what is missing on stderr (no pin, no checkout, no whole core).
 Gen-inhibit tester, 2026-11-23.
@@ -38,9 +39,16 @@ NAME = "vtrux/diag"
 TABLE_C = os.path.join(MAIN, "gi_diag_table.c")
 WRAP_C = os.path.join(HERE, "misfit_wrap.c")
 WRAP_LD = "-Wl,--wrap=diag_pack_message"
-# The core's files. A core from before the split has the first of each only.
-CORE_C = ("gen_inhibit_core.c", "gi_signals.c", "gi_intercept.c", "gi_inhibit.c")
-CORE_H = ("gen_inhibit_core.h", "gi_types.h", "gi_signals.h", "gi_intercept.h", "gi_inhibit.h")
+# The core's files, and the sets of them that are a whole core. A step of spec 3.4 (2026-12-31) adds files
+# only; every set but the newest is a core from before a step.
+CORE_C = ("gen_inhibit_core.c", "gi_signals.c", "gi_intercept.c", "gi_inhibit.c", "gi_inhibit_module.c")
+CORE_H = ("gen_inhibit_core.h", "gi_types.h", "gi_signals.h", "gi_intercept.h", "gi_inhibit.h",
+          "gm_module.h", "gm_list.h", "gi_inhibit_module.h", "gm_image.h")
+SHAPES = (("gen_inhibit_core.c", "gen_inhibit_core.h"),     # before the split, cc27655b
+          CORE_C[:4] + CORE_H[:5],                          # before the module list, def2ffac
+          CORE_C[:4] + CORE_H[:8],                          # before the image's list, cb7bbfaa
+          CORE_C[:4] + CORE_H,                              # before the inhibit's hooks had a file, 6026b6a6
+          CORE_C + CORE_H)
 
 
 class DiagHostError(Exception):
@@ -99,14 +107,16 @@ def args(wrap=False, diag=None, table_c=TABLE_C):
 
 
 def _core_files(coredir):
-    """The core's files in coredir: every one of CORE_C and CORE_H, or gen_inhibit_core.c
-    and .h alone (before cc27655b, 2026-12-28). Anything between is refused: a build with a
-    layer missing, or a check that reads less than the whole core, must not look like one
-    that is whole."""
+    """The core's files in coredir: exactly one of SHAPES. Anything between is refused: a build
+    with a layer missing, or a check that reads less than the whole core, must not look like
+    one that is whole. What is missing is told against the nearest set."""
     here = [n for n in CORE_C + CORE_H if os.path.isfile(os.path.join(coredir, n))]
-    gone = [n for n in CORE_C + CORE_H if n not in here]
-    if CORE_C[0] in gone or CORE_H[0] in gone or (gone and len(here) > 2):
-        raise DiagHostError("no whole core in %s: no %s" % (coredir, ", ".join(gone)))
+    if set(here) not in [set(s) for s in SHAPES]:
+        near = min(reversed(SHAPES), key=lambda s: len(set(s) ^ set(here)))
+        gone = [n for n in near if n not in here]
+        raise DiagHostError("no whole core in %s: no %s" % (coredir, ", ".join(gone)) if gone else
+                            "no whole core in %s: %s, and not the rest of a newer one"
+                            % (coredir, ", ".join(n for n in here if n not in near)))
     return here
 
 

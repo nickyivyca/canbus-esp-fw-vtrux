@@ -96,7 +96,7 @@ def run_case(gen, name, dbc_subs, core_subs):
     d = os.path.join(TMP, name)
     os.makedirs(d)
     for f in os.listdir(DH.MAIN):
-        if f.endswith(".h") or f in ("gen_inhibit_core.c", "gi_diag_table.c"):
+        if f.endswith(".h") or f in DH.CORE_C + ("gi_diag_table.c",):
             shutil.copy(os.path.join(DH.MAIN, f), d)
     if dbc_subs:
         import gi_diag
@@ -108,14 +108,21 @@ def run_case(gen, name, dbc_subs, core_subs):
                            cwd=d, capture_output=True, text=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
         if r.returncode:
             raise Refused("%s: the generator refused the planted DBC: %s" % (name, r.stderr.strip()[-300:]))
+    # the core's sources that pack diag frames: gen_inhibit_core.c, and from spec 3.4's step 3 gi_inhibit_module.c
+    packs = [p for p in DH.core_sources(d) if '#include "gi_diag_table.h"' in open(p, encoding="utf-8").read()]
+    if not packs:
+        raise Refused("no source of the core includes gi_diag_table.h")
     if core_subs:
-        p = os.path.join(d, "gen_inhibit_core.c")
+        with_it = [p for p in packs if core_subs[0][0] in open(p, encoding="utf-8").read()]
+        if len(with_it) != 1:
+            raise Refused("the core: %r is in %d of its sources" % (core_subs[0][0], len(with_it)))
+        p = with_it[0]
         text = sub(open(p, encoding="utf-8").read(), core_subs, "the core")   # read before the "w" truncates
         open(p, "w", encoding="utf-8").write(text)
     inc = "-I" + os.path.join(DH.diag_dir(), "include")
-    r = subprocess.run([CC, "-std=gnu17", "-c", "-o", os.path.join(d, "core.o"), "-I" + d, inc,
-                        os.path.join(d, "gen_inhibit_core.c")], capture_output=True, text=True)
-    return r.returncode, r.stderr
+    rs = [subprocess.run([CC, "-std=gnu17", "-c", "-o", p[:-2] + ".o", "-I" + d, inc, p], capture_output=True, text=True)
+          for p in packs]
+    return max(r.returncode for r in rs), "".join(r.stderr for r in rs)
 
 
 def judge(expect, sig, rc, err):

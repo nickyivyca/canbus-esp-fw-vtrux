@@ -3,9 +3,9 @@
 The engine monitor module, for WiCAN Pro images only: it holds the engine at a higher speed
 with the generator while the VCM lets it idle, so that the ECM can run its catalyst and O2
 sensor monitors. Its code is
-`../firmware/main/gi_engmon.c`/`.h`, with unit tests in `../test/engine_monitor/`. No image has
-it yet. Owners are in the project's file map,
-`gen-inhibit/README.md`.
+`../firmware/main/gi_engmon.c`/`.h`, `gi_engmon_page.c` and `gi_engmon_web.c`/`.h`, with unit
+tests in `../test/engine_monitor/`. The bench build `pro_engmon` has it; no image for the truck
+does. Owners are in the project's file map, `gen-inhibit/README.md`.
 
 | File | What |
 |---|---|

@@ -16,7 +16,10 @@
  *            wican_pro's (build.sh, SPEC_BOARD).
  *     other  the other chip's outcome, on this board. The S3 of the X2 gave both,
  *            and the C3 gave the S3's once in 8, so each board must take both.
- *     wins   our frame wins and completes on the wire.
+ *     wins   our frame wins and completes on the wire. The device cannot tell this
+ *            from an abort, so the page may go out a second time (item 6; user,
+ *            2026-12-30, Q198): once or twice, and if twice, counted.
+ *   5.2 item 6: an aborted and requeued page counts in `aborted` and `requeued`.
  *   5.2 item 4: the loop frees the buffer within 1 ms of its first abort, also
  *   when that abort has no effect.
  *   Goal: the answer to the VCM's 0x051 is not held up by a lower frame of ours,
@@ -91,6 +94,17 @@ static long page_num(const char *p, const char *key)
     snprintf(k, sizeof(k), "\"%s\":", key);
     const char *q = strstr(p, k);
     return q ? strtol(q + strlen(k), NULL, 10) : -1;
+}
+
+/* A scheduler counter of 5.2 item 6, over all the classes; -1 if the page does not have it. */
+static long class_sum(const char *p, const char *key)
+{
+    char k[64];
+    long sum = -1;
+    snprintf(k, sizeof(k), "\"%s\":", key);
+    for (const char *q = strstr(p, "\"cls\":{"); q && (q = strstr(q, k)) != NULL; q++)
+        sum = (sum < 0 ? 0 : sum) + strtol(q + strlen(k), NULL, 10);
+    return sum;
 }
 
 /* The interlock set, as nonode_test.c sends it (run_spec_shim.py checks those
@@ -186,6 +200,7 @@ static void raced_case(const char *cs, twai_fake_arb_loss_t loss)
     if (twai_fake_sent(page_k)->t_done >= 0) { result(cs, "setup", "VOID", "the diag page did not wait"); return; }
 
     const long skipped0 = page_num(page(), "skipped");
+    const long aborted0 = class_sum(page(), "aborted"), requeued0 = class_sum(page(), "requeued");
     const int rm0 = twai_fake_ll_removed(), ab0 = twai_fake_ll_aborts(), tx0 = twai_fake_ll_aborts_while_tx(), wire0 = twai_fake_wire_count();
     twai_fake_set_arb_loss(loss);
     twai_fake_race_next_abort(LOSE_US);
@@ -222,8 +237,7 @@ static void raced_case(const char *cs, twai_fake_arb_loss_t loss)
              wire_from(wire0, 0x051), (long long)(t_tx_end < 0 ? -1 : t_tx_end - t0), skipped0, page_num(page(), "skipped"));
     judge(cs, "answer_sent", wire_from(wire0, 0x051) == 1 && page_num(page(), "skipped") == skipped0 && skipped0 >= 0, d);
 
-    /* What came first. The page's own count is recorded: item 5 says that the device cannot tell a
-     * completion from an abort once the loop runs, so a page that won may be sent again. */
+    /* What came first. */
     const int before = loss == TWAI_FAKE_ARB_LOSS_NONE;
     int first = -1;
     for (int k = wire0; k < twai_fake_wire_count() && first < 0; k++)
@@ -231,13 +245,24 @@ static void raced_case(const char *cs, twai_fake_arb_loss_t loss)
     snprintf(d, sizeof d, "first of the two on the wire: 0x%03X (want %s)", (unsigned)first,
              before ? "the page, which won" : "the answer");
     judge(cs, "order", first == (before ? (int)diag_id : 0x051), d);
+    /* The page itself, 5.2 item 6. Aborted, it is requeued at the head of its class and goes out once,
+     * after the answer. If it won, it is on the wire already, and a second time is accepted (Q198). */
+    const int pages = wire_from(wire0, diag_id);
+    const long up_a = class_sum(page(), "aborted") - aborted0, up_r = class_sum(page(), "requeued") - requeued0;
+    const bool counts = aborted0 >= 0 && requeued0 >= 0;
     if (!before)
     {
-        /* item 4: the aborted frame is requeued at the head of its class, so it goes out after the answer */
-        snprintf(d, sizeof d, "0x%03X, aborted, on the wire %d time(s) within 8 ms (want 1)", (unsigned)diag_id, wire_from(wire0, diag_id));
-        judge(cs, "page_requeued", wire_from(wire0, diag_id) == 1, d);
+        snprintf(d, sizeof d, "0x%03X, aborted, on the wire %d time(s) within 8 ms (want 1)", (unsigned)diag_id, pages);
+        judge(cs, "page_requeued", pages == 1, d);
+        snprintf(d, sizeof d, "aborted +%ld, requeued +%ld (want +1, +1)", up_a, up_r);
+        judge(cs, "page_counted", counts && up_a == 1 && up_r == 1, d);
     }
-    printf("REPORT %s page_on_wire %s: 0x%03X %d time(s) within 8 ms\n", cs, BOARD, (unsigned)diag_id, wire_from(wire0, diag_id));
+    else
+    {
+        snprintf(d, sizeof d, "0x%03X, which won, on the wire %d time(s) within 8 ms (want 1 or 2); aborted +%ld, requeued +%ld (want +1, +1 if twice)",
+                 (unsigned)diag_id, pages, up_a, up_r);
+        judge(cs, "page_once_or_twice", counts && (pages == 1 || (pages == 2 && up_a == 1 && up_r == 1)), d);
+    }
 }
 
 static void case_lost(void)  { raced_case("lost", OWN); }

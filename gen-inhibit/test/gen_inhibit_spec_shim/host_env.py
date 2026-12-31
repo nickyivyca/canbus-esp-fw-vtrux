@@ -51,6 +51,13 @@ PAGE_BUILD_ARGS = "-Wl,--wrap=state_copy_create"
 # product_mutants.py build it the same way.
 ARM_BUILD_ARGS = ("-Wl,--wrap=can_port_up,--wrap=can_port_down,--wrap=twai_start,--wrap=xTimerCreate,"
                   "--wrap=xTimerStart,--wrap=xTimerReset,--wrap=ulTaskNotifyTake")
+# engmon_test.c's extra build.sh arguments (2026-12-30, engine-monitor SPEC M8): the module's switch and
+# its files, its request handlers on http/esp_http_server.h's stand-in. Only for SPEC_BOARD=wican_pro:
+# no WiCAN OBD image has the module (SPEC 1 goal 2). One string, so run_spec_shim.py and
+# product_mutants.py build it the same way.
+ENGMON_BUILD_ARGS = ("-Ihttp -DGI_ENGINE_MONITOR=1 ../../firmware/main/gi_engmon.c ../../firmware/main/gi_engmon_page.c "
+                     "../../firmware/main/gi_engmon_web.c ../../firmware/main/gi_engmon_module.c "
+                     "../../firmware/main/gi_engmon_dev.c")
 
 
 def _gi_paths():

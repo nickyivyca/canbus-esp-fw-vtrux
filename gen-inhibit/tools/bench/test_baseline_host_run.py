@@ -884,8 +884,10 @@ def checks(script_dir):
         # the core's other sources (2026-12-28): test/diag_host/diag_host.py's CORE_C, where the copy has them
         sys.path.insert(0, os.path.join(gi_paths.project_root(), "test", "diag_host"))
         import diag_host
+        # and from spec 3.4's step 3 (6026b6a6) the worker's other files
         layers = list(diag_host.CORE_C[1:])
-        for label, have in (("one file per layer", layers), ("the core in one file", [])):
+        for label, have in (("one file per layer", layers), ("the core in one file", []),
+                            ("the worker in three files", layers + ["gi_page.c", "gi_inhibit_dev.c"])):
             tree = os.path.join(tmp, "L_%d" % len(have))
             os.makedirs(os.path.join(tree, "firmware", "main"))
             for f in have + ["gen_inhibit_core.c", "gi_wican.c"]:
@@ -1017,7 +1019,8 @@ MUTANTS = [
      "elif tree main && tree test; then"),
     ("the remote script always reads main/", "M=main; [ -d firmware/main ] && M=firmware/main", "M=main"),
     ("the source hashes read main/ whatever the layout", "sha256sum \\$M/gen_inhibit_core.c", "sha256sum main/gen_inhibit_core.c"),
-    ("a layer of the core not hashed", "in gi_signals.c gi_intercept.c gi_inhibit.c; do", "in gi_signals.c gi_inhibit.c; do"),
+    ("a layer of the core not hashed", "in gi_signals.c gi_intercept.c gi_inhibit.c gi_inhibit_module.c", "in gi_signals.c gi_inhibit.c gi_inhibit_module.c"),
+    ("the worker's other files not hashed", "gi_inhibit_module.c gi_page.c gi_inhibit_dev.c; do", "gi_inhibit_module.c; do"),
     ("the core's layers not hashed", "gen_inhibit_core.c \\$LAYERS \\$M", "gen_inhibit_core.c \\$M"),
     ("the build-id step not guarded", "if [ -e test_cfg_build_id.py ]; then step test_cfg_build_id $PY test_cfg_build_id.py; fi",
      "step test_cfg_build_id $PY test_cfg_build_id.py"),
