@@ -1299,7 +1299,7 @@ def check_no_stock_features(path):
         return
     sites = call_sites(d.stdout, tuple(BUS_STATE_CALLERS) + BUS_STATE_ABSENT + (WIFI_MODE_GETTER,))
     desc = app_desc(path)
-    engmon = engmon_named(desc and desc[1]) and board_of_image(path) == ENGMON_BOARD
+    engmon = engmon_named(desc and desc[1]) and board_of_image(path) == MODULES["ENGMON"]["board"]
     for n, ok, detail in stock_rows(defined_symbols(r.stdout), sites, engmon):
         row(n, ok, detail)
 
@@ -1394,52 +1394,63 @@ def check_hold_uri(path):
     row(n, ok, detail)
 
 
-ENGMON_ROW = "none of the engine monitor's code"
-# Spec 1 goal 2 and 12.3 item 3 (2026-12-29, user, Q167): "on an image without the engine
-# monitor module, none of that module's code"; "no code that can make another torque value is
-# compiled in, and a build check shows it". Every image is held to it, but a WiCAN Pro image that is
-# named for the module: `_em` in its project_name (variant pro_engmon, GI_ENGINE_MONITOR; 2026-12-30).
-# Such an image is judged by ENGMON_IN_ROW in place of this row: it must be for the WiCAN Pro, never the
-# WiCAN OBD (spec 1 goal 2, spec 2), and it must have the module, so the name tells the truth.
+# ---- the modules (spec 3.4: "An image contains only the modules that it is built with"; spec 1 goal 2, 12.3 item 3)
 #
-# Three readings, and any one fails this row:
-#   the ELF     a source file symbol gi_engmon*, or a defined em_* symbol: the module's functions
-#               as gi_engmon.h names them. The linker keeps an object's file symbol with any code
-#               of it, so code called by another name, or static, is found too
-#   the build   a compile that read a gi_engmon*.c, by the build's own record (ninja -t deps),
-#               also if the linker then dropped all of it, because nothing called it
-#   the hooks   its code in the files that every image shares: a symbol with `engmon` in its name, or
-#               the text "engine_monitor" in the image (its requests, its page object, its reasons)
-# A header alone is no code and does not fail it.
-# The ELF is the image's own by its hash (shared/tools R1), or the row has no reference.
-ENGMON_FILE = "gi_engmon"
-ENGMON_PREFIX = "em_"
-ENGMON_NOT_ITS = ("em_base_reg_lut",)       # ESP-IDF's ROM linker script, in every image of both chips
+# One entry for each module, and two rows for each (2026-12-31; until then the engine monitor's alone, 2026-12-29,
+# user, Q167): an image that is not built with the module has none of its code, and one that is, has it.
+# Three readings, and any one fails the first row:
+#   the ELF     a source file symbol of the module's (`files`*), or a defined symbol with one of its `prefixes`.
+#               The linker keeps an object's file symbol with any code of it, so code called by another name, or
+#               static, is found too
+#   the build   a compile that read one of its .c files, by the build's own record (ninja -t deps), also if the
+#               linker then dropped all of it, because nothing called it
+#   the hooks   its code in the files that every image shares: a symbol with `hook` in its name, or its `text` in the
+#               image (its requests, its page object, its reasons)
+# A header alone is no code and does not fail it. The ELF is the image's own by its hash (shared/tools R1), or the row
+# has no reference.
+# `token`: what an image built with the module has in its project_name. None: every image of this project has the
+# module. `board`: the only board that it may be on (spec 1 goal 2, spec 2); None: any.
+MODULES = {
+    "ENGMON": {"what": "the engine monitor", "files": "gi_engmon", "prefixes": ("em_", "gm_em_"),
+               "not_its": ("em_base_reg_lut",),       # ESP-IDF's ROM linker script, in every image of both chips
+               "hook": "engmon", "text": b"engine_monitor", "main": "gi_engmon.c", "token": "em", "board": "wican_pro"},
+    "INHIBIT": {"what": "the inhibit", "files": "gi_inhibit", "prefixes": ("gi_inh_", "gm_inh_"), "not_its": (),
+                "hook": None, "text": None, "main": "gi_inhibit.c", "token": None, "board": None},
+}
+BOARD_WORDS = {"wican_pro": "WiCAN Pro", "wican_v3": "WiCAN OBD"}
+ENGMON_ROW = "none of the engine monitor's code"
 ENGMON_IN_ROW = "the engine monitor module, in a WiCAN Pro image named for it"
-ENGMON_IN_NAME = "em"
-ENGMON_BOARD = "wican_pro"
-ENGMON_MAIN = "gi_engmon.c"                 # the module itself; the other sources are its page and its requests
-ENGMON_HOOK, ENGMON_TEXT = "engmon", b"engine_monitor"
+
+
+def module_rows(mod):
+    """(the row of an image without the module, the row of one with it)"""
+    where = "in a %s image named for it" % BOARD_WORDS[mod["board"]] if mod["board"] else "in every image"
+    return "none of %s's code" % mod["what"], "%s module, %s" % (mod["what"], where)
+
+
+def module_named(mod, project):
+    """Whether an image's project_name says that it has the module"""
+    return mod["token"] is None or (project is not None and mod["token"] in project.split("_"))
 
 
 def engmon_named(project):
-    """Whether an image's project_name says that it has the module"""
-    return project is not None and ENGMON_IN_NAME in project.split("_")
+    return module_named(MODULES["ENGMON"], project)
 
 
-def engmon_row(nm_text, compiled, img=b"", project=None, board=None):
+def module_row(mod, nm_text, compiled, img=b"", project=None, board=None):
     """(row, ok, detail) from `nm -a --defined-only` of the ELF, the paths that the build's
     compiles read, the image's bytes, its project_name and its board by its header's chip; None where
     one cannot be read. ok None: no reference. Pure, so it is tested without a build
     (test_engmon_row.py)."""
+    out_row, in_row = module_rows(mod)
+    if module_named(mod, project):
+        return module_in_row(mod, in_row, nm_text, compiled, project, board)
     bad = []
-    if engmon_named(project):
-        return engmon_in_row(nm_text, compiled, project, board)
     if nm_text is not None:
         syms = [ln.split() for ln in nm_text.splitlines()]
-        files = sorted({s[-1] for s in syms if len(s) >= 3 and s[1] == "a" and s[-1].startswith(ENGMON_FILE)})
-        names = sorted({s[-1] for s in syms if len(s) >= 3 and s[-1].startswith(ENGMON_PREFIX)}
-                       - set(ENGMON_NOT_ITS))
+        files = sorted({s[-1] for s in syms if len(s) >= 3 and s[1] == "a" and s[-1].startswith(mod["files"])})
+        names = sorted({s[-1] for s in syms if len(s) >= 3 and s[1] != "a" and s[-1].startswith(mod["prefixes"])}
+                       - set(mod["not_its"]))
         if files:
             bad.append("the ELF has code of %s" % ", ".join(files))
         if names:
@@ -1447,41 +1458,131 @@ def engmon_row(nm_text, compiled, img=b"", project=None, board=None):
                                                  " and %d more" % (len(names) - 4) if len(names) > 4 else ""))
     if compiled is not None:
         src = sorted({os.path.basename(p) for p in compiled
-                      if os.path.basename(p).startswith(ENGMON_FILE) and not p.endswith((".h", ".hpp"))})
+                      if os.path.basename(p).startswith(mod["files"]) and not p.endswith((".h", ".hpp"))})
         if src:
             bad.append("the build compiled %s" % ", ".join(src))
-    if nm_text is not None:
-        hooks = sorted({s[-1] for s in syms if len(s) >= 3 and ENGMON_HOOK in s[-1] and s[1] != "a"})
+    if nm_text is not None and mod["hook"]:
+        hooks = sorted({s[-1] for s in syms if len(s) >= 3 and mod["hook"] in s[-1] and s[1] != "a"})
         if hooks:
             bad.append("a shared file has its code: %s" % ", ".join(hooks[:4]))
-    if img and ENGMON_TEXT in img:
-        bad.append("the image has the text %r" % ENGMON_TEXT.decode())
+    if img and mod["text"] and mod["text"] in img:
+        bad.append("the image has the text %r" % mod["text"].decode())
     if bad:
-        return ENGMON_ROW, False, "; ".join(bad) + "; and project_name %r has no _%s" % (project, ENGMON_IN_NAME)
+        return out_row, False, "; ".join(bad) + "; and project_name %r has no _%s" % (project, mod["token"])
     missing = [w for w, x in (("the ELF's symbols", nm_text), ("the build's record of its compiles", compiled), ("the image", img is not None))
                if not x]
     if missing:
-        return ENGMON_ROW, None, "cannot read %s" % " or ".join(missing)
-    return ENGMON_ROW, True, "no %s* source is compiled or linked, no %s* symbol is defined, and no shared file has its hooks" % (
-        ENGMON_FILE, ENGMON_PREFIX)
+        return out_row, None, "cannot read %s" % " or ".join(missing)
+    return out_row, True, "no %s* source is compiled or linked, no %s symbol is defined, and no shared file has its hooks" % (
+        mod["files"], " or ".join(x + "*" for x in mod["prefixes"]))
 
 
-def engmon_in_row(nm_text, compiled, project, board):
-    """engmon_row for an image whose name has the module's token"""
-    if board != ENGMON_BOARD:
-        return ENGMON_IN_ROW, False, "project_name %r names the module, and the image is for %s: only a WiCAN Pro image may have it" % (
-            project, board or "no WiCAN board")
+def module_in_row(mod, in_row, nm_text, compiled, project, board):
+    """module_row for an image that says it has the module"""
+    if mod["board"] and board != mod["board"]:
+        return in_row, False, "project_name %r names the module, and the image is for %s: only a %s image may have it" % (
+            project, board or "no WiCAN board", BOARD_WORDS[mod["board"]])
     missing = [w for w, x in (("the ELF's symbols", nm_text), ("the build's record of its compiles", compiled)) if not x]
     if missing:
-        return ENGMON_IN_ROW, None, "cannot read %s" % " or ".join(missing)
+        return in_row, None, "cannot read %s" % " or ".join(missing)
     syms = [ln.split() for ln in nm_text.splitlines()]
-    linked = any(len(s) >= 3 and s[1] == "a" and s[-1] == ENGMON_MAIN for s in syms)
-    built = any(os.path.basename(p) == ENGMON_MAIN for p in compiled)
+    linked = any(len(s) >= 3 and s[1] == "a" and s[-1] == mod["main"] for s in syms)
+    built = any(os.path.basename(p) == mod["main"] for p in compiled)
     if not linked or not built:
-        return ENGMON_IN_ROW, False, "project_name %r names the module, and %s is not %s" % (
-            project, ENGMON_MAIN, " and not ".join([w for w, x in (("compiled", built), ("linked", linked)) if not x]))
-    return ENGMON_IN_ROW, True, "a WiCAN Pro image, project_name %r, with %s" % (
-        project, ", ".join(sorted({s[-1] for s in syms if len(s) >= 3 and s[1] == "a" and s[-1].startswith(ENGMON_FILE)})))
+        return in_row, False, "project_name %r: %s is not %s" % (
+            project, mod["main"], " and not ".join([w for w, x in (("compiled", built), ("linked", linked)) if not x]))
+    return in_row, True, "project_name %r, with %s" % (
+        project, ", ".join(sorted({s[-1] for s in syms if len(s) >= 3 and s[1] == "a" and s[-1].startswith(mod["files"])})))
+
+
+def engmon_row(nm_text, compiled, img=b"", project=None, board=None):
+    return module_row(MODULES["ENGMON"], nm_text, compiled, img, project, board)
+
+
+# The modules by the image's one list, main/gm_image.h's X(NAME)s (spec 3.4). A tree from before the list has the
+# modules of MODULES by its own files.
+LIST_FILE = "gm_image.h"
+LISTED_ROW = "every module of the image's list has its rows"
+
+
+def listed_modules(text):
+    """The names in gm_image.h's definitions of GM_MODULES(X), in every branch."""
+    return sorted(set(re.findall(r"\bX\((\w+)\)", " ".join(re.findall(r"^\s*#define\s+GM_MODULES\(X\)(.*)$", text, re.M)))))
+
+
+# ---- a module only decides (spec 3.4): "It does not know the board, the CAN driver, the clock, the web server or the
+# flash." The files of each module that decide, and what they include, by the text of the files themselves, include by
+# include. The test is a list of what they may include, so a new header must be put on it on purpose: the C headers
+# below, which have no input, output or time, and the core's own files. diag_pack.h is shared/diag's packer.
+DECIDES_ROW = "a module only decides: no board, driver, clock, web or flash header"
+C_HEADERS = {"stdint.h", "stdbool.h", "stddef.h", "string.h", "inttypes.h", "limits.h", "assert.h", "math.h", "type_traits"}
+PACKER = {"diag_pack.h"}
+DECIDES = {"ENGMON": ("gi_engmon.c", "gi_engmon_module.c"), "INHIBIT": ("gi_inhibit.c", "gi_inhibit_module.c")}
+
+
+def included(name, read):
+    """{header: the file that includes it}, from a file and every file of ours that it includes. read(name): the text of
+    a file of firmware/main, or None for any other. Every #include counts, in every #if branch."""
+    out, todo, seen = {}, [name], set()
+    while todo:
+        f = todo.pop()
+        text = read(f)
+        if f in seen or text is None:
+            continue
+        seen.add(f)
+        text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+        for ln in text.splitlines():
+            m = re.match(r"\s*#\s*include\s*(.*)", ln)
+            if m:
+                h = re.match(r'[<"]([^>"]+)[>"]', m.group(1))
+                h = h.group(1) if h else "a macro: %s" % m.group(1).strip()
+                out.setdefault(h, f)
+                todo.append(h)
+    return out
+
+
+def decides_row(read, decides=DECIDES):
+    """(row, ok, detail): spec 3.4, on each file of `decides` that the tree has. Pure (test_engmon_row.py)."""
+    bad, n, gone = [], 0, []
+    for mod, files in sorted(decides.items()):
+        for f in files:
+            if read(f) is None:
+                gone.append(f)
+                continue
+            n += 1
+            for h, by in sorted(included(f, read).items()):
+                if h not in C_HEADERS | PACKER and read(h) is None:
+                    bad.append("%s includes %s%s" % (f, h, " through %s" % by if by != f else ""))
+    if bad:
+        return DECIDES_ROW, False, "; ".join(bad[:6]) + (" and %d more" % (len(bad) - 6) if len(bad) > 6 else "")
+    if gone:
+        return DECIDES_ROW, None, "no %s in firmware/main" % ", ".join(gone)
+    return DECIDES_ROW, True, "%d files of %s; they include only the core's files, C headers and the packer" % (
+        n, " and ".join(MODULES[m]["what"] for m in sorted(decides)))
+
+
+def main_text(name, main=None):
+    p = os.path.join(main or os.path.join(REPO, "main"), name)
+    try:
+        with open(p, encoding="utf-8") as fh:
+            return fh.read()
+    except (OSError, ValueError):
+        return None
+
+
+def check_module_sources():
+    """Spec 3.4 on the tree's own text: the list's modules are known here, and each module only decides."""
+    name, ok, detail = decides_row(main_text)
+    row(name, ok, detail, ref_missing=ok is None)
+    text = main_text(LIST_FILE)
+    if text is None:
+        row(LISTED_ROW, None, "no main/%s: a tree from before the list of modules" % LIST_FILE, ref_missing=True)
+        return
+    names = listed_modules(text)
+    unknown = [m for m in names if m not in MODULES or m not in DECIDES]
+    row(LISTED_ROW, bool(names) and not unknown,
+        "not known to these checks: %s" % ", ".join(unknown) if unknown else
+        "%s, each in MODULES and DECIDES" % ", ".join(names) if names else "no GM_MODULES(X) in main/%s" % LIST_FILE)
 
 
 def compiled_paths(build_dir, run=subprocess.run):
@@ -1502,7 +1603,7 @@ def compiled_paths(build_dir, run=subprocess.run):
 
 
 def check_no_engine_monitor(path, run=subprocess.run):
-    """Spec 1 goal 2 / 12.3 item 3: engmon_row on the image's own ELF and its build folder."""
+    """Spec 3.4, 1 goal 2 and 12.3 item 3: module_row for each module, on the image's own ELF and its build folder."""
     elf = os.path.splitext(path)[0] + ".elf"
     text = None
     try:
@@ -1520,10 +1621,12 @@ def check_no_engine_monitor(path, run=subprocess.run):
     except OSError:
         img = None
     desc = app_desc(path) if img else None
-    n, ok, detail = engmon_row(text, compiled_paths(os.path.dirname(os.path.abspath(path)), run), img, desc and desc[1], board_of_image(path) if img else None)
-    if not own:
-        detail += "; the file beside the image is not its ELF, by the hash in the image"
-    row(n, ok, detail, ref_missing=ok is None)
+    compiled = compiled_paths(os.path.dirname(os.path.abspath(path)), run)
+    for mod in MODULES.values():
+        n, ok, detail = module_row(mod, text, compiled, img, desc and desc[1], board_of_image(path) if img else None)
+        if not own:
+            detail += "; the file beside the image is not its ELF, by the hash in the image"
+        row(n, ok, detail, ref_missing=ok is None)
 
 
 def check_switches_classified(build_dir=None):
@@ -2421,6 +2524,7 @@ def main():
     check_diag(dbc)
     check_schema_doc(doc)
     check_diag_table(dbc)
+    check_module_sources()
     check_source(build_dir)
     check_one_transmit_owner(build_dir)
     check_lateness_has_a_detector()

@@ -13,6 +13,10 @@ Two parts:
       image header that carries that ELF's hash. The row is judged by check_no_engine_monitor()
       on those files. This part needs both ESP-IDF toolchains, and fails without them
 
+  the inhibit's row, the same function on the other entry of MODULES; the row on what a module
+      includes (spec 3.4), on made-up trees and on this tree; and the list of the image's modules
+      (main/gm_image.h), whose every name must have its rows. All since 2026-12-31
+
     python3.13 -B test_engmon_row.py              # exit 0 = all pass
     python3.13 -B test_engmon_row.py --mutants    # each planted fault in a copy must fail a check
 
@@ -131,7 +135,7 @@ def judge(BO, path, deps, rc=0):
         return subprocess.run(argv, **kw)
     BO.rows.clear()
     BO.check_no_engine_monitor(path, run)
-    got = list(BO.rows)
+    got = [r for r in BO.rows if r[0] in (ROW, IN_ROW)]
     BO.rows.clear()
     return got
 
@@ -222,6 +226,80 @@ def main_calls_it(BO):
           body.count('row(ENGMON_ROW, None, "no image to inspect", ref_missing=True)') == 1)
 
 
+# The inhibit is in every image, so it is judged by the row for an image with the module, whatever the name
+INH_NM = CLEAN + "00000000 a gi_inhibit.c\n42001300 T gi_inh_arm\n"
+INH = (
+    ("a WiCAN OBD image with it", "wican-fw_obd_man", OBD, INH_NM, DEPS, True),
+    ("a WiCAN Pro image with it and the engine monitor", "wican-fw_pro_man_em", PRO, INH_NM, DEPS, True),
+    ("an image with none of it", "wican-fw_obd_man", OBD, CLEAN, ["../../main/gen_inhibit.c"], False),
+    ("compiled and not linked", "wican-fw_obd_man", OBD, CLEAN, DEPS, False),
+    ("its hooks alone", "wican-fw_obd_man", OBD, CLEAN + "00000000 a gi_inhibit_module.c\n", DEPS, False),
+    ("no ELF symbols", "wican-fw_obd_man", OBD, None, DEPS, None),
+)
+
+# Trees for the row on what a module includes: {file: text}. BASE passes
+BASE = {"gi_engmon.c": '#include <string.h>\n#include "gi_engmon.h"\n', "gi_engmon.h": "#include <stdint.h>\n",
+        "gi_engmon_module.c": '#include "gen_inhibit_core.h"\n', "gen_inhibit_core.h": '#include "gi_types.h"\n',
+        "gi_types.h": "#include <stdbool.h>\n", "gi_inhibit.c": '#include "gi_inhibit.h"\n', "gi_inhibit.h": '#include "gi_types.h"\n',
+        "gi_inhibit_module.c": '#include "gen_inhibit_core.h"\n#include "gi_diag_table.h"\n', "gi_diag_table.h": '#include "diag_pack.h"\n'}
+TREES = (
+    ("a tree as it must be", {}, True, "4 files"),
+    ("a comment that names one", {"gi_inhibit.c": '/* not\n#include "esp_timer.h"\n*/\n#include "gi_inhibit.h"\n'}, True, ""),
+    ("the clock", {"gi_inhibit.c": '#include "esp_timer.h"\n'}, False, "gi_inhibit.c includes esp_timer.h"),
+    ("the CAN driver, two headers down", {"gi_types.h": '#include "driver/twai.h"\n'}, False, "driver/twai.h through gi_types.h"),
+    ("the board", {"gi_engmon.c": '#include "board.h"\n'}, False, "gi_engmon.c includes board.h"),
+    ("the web server, behind an #if", {"gi_engmon_module.c": "#if 0\n  #  include <esp_http_server.h>\n#endif\n"}, False, "esp_http_server.h"),
+    ("the flash, in the packer's table", {"gi_diag_table.h": '#include "esp_partition.h"\n'}, False, "esp_partition.h through gi_diag_table.h"),
+    ("the C library's time", {"gi_inhibit.h": "#include <time.h>\n"}, False, "time.h through gi_inhibit.h"),
+    ("a header by a macro", {"gi_inhibit.c": "#include WHICH\n"}, False, "a macro: WHICH"),
+    ("a header no one has listed", {"gi_engmon.h": '#include "new_thing.h"\n'}, False, "new_thing.h"),
+    ("a module's file gone", {"gi_inhibit_module.c": None}, None, "no gi_inhibit_module.c"),
+    ("one gone and one bad", {"gi_inhibit_module.c": None, "gi_engmon.c": '#include "board.h"\n'}, False, "board.h"),
+)
+LISTS = (
+    ("one definition for each kind of image", "#define GM_MODULES(X)     X(ENGMON) X(INHIBIT)\n#define GM_MODULES(X) X(INHIBIT)\n", ["ENGMON", "INHIBIT"]),
+    ("a third module", "#define GM_MODULES(X) X(INHIBIT) X(INTERPOSER)\n", ["INHIBIT", "INTERPOSER"]),
+    ("another macro with an X", "#define OTHER(X) X(NOT_ONE)\nenum { GM_MODULES(GM_PLACE) GM_N };\n", []),
+)
+
+
+def the_modules(BO):
+    out_row, in_row = BO.module_rows(BO.MODULES["INHIBIT"])
+    for label, project, board, nm_text, deps, want in INH:
+        got = BO.module_row(BO.MODULES["INHIBIT"], nm_text, deps, b"", project, board)
+        check("the inhibit: %s: %s" % (label, want), got[0] == in_row and got[1] is want, got)
+    for label, change, want, part in TREES:
+        tree = {k: v for k, v in dict(BASE, **change).items() if v is not None}
+        got = BO.decides_row(tree.get)
+        check("what a module includes: %s: %s" % (label, want), got[0] == BO.DECIDES_ROW and got[1] is want and part in got[2], got)
+    for label, text, want in LISTS:
+        check("the image's list: %s" % label, BO.listed_modules(text) == want, BO.listed_modules(text))
+    # this tree, and the row for a module that no one has given its entry
+    real = BO.main_text
+    try:
+        BO.main_text = lambda n, main=None: None
+        BO.rows.clear()
+        BO.check_module_sources()
+        check("no tree: both rows are no reference", [(r[1], r[3]) for r in BO.rows] == [(None, True)] * 2, list(BO.rows))
+        BO.main_text = lambda n, main=None: real(n, MAIN)
+        for label, add, want in (("this tree", "", True), ("a module with no entry here", "\n#define GM_MODULES(X) X(NEW)\n", False),
+                                 ("no list in the file", None, False)):
+            text = real(BO.LIST_FILE, MAIN)
+            BO.main_text = lambda n, main=None, t=text, a=add: ("" if a is None else t + a) if n == BO.LIST_FILE else real(n, MAIN)
+            BO.rows.clear()
+            BO.check_module_sources()
+            got = {r[0]: r for r in BO.rows}
+            check("%s: the list's row %s" % (label, want), got[BO.LISTED_ROW][1] is want, got[BO.LISTED_ROW])
+            check("%s: each module only decides" % label, got[BO.DECIDES_ROW][1] is True, got[BO.DECIDES_ROW])
+    finally:
+        BO.main_text = real
+        BO.rows.clear()
+    with open(os.path.join(BO.HERE, "build_output.py"), encoding="utf-8") as fh:
+        body = fh.read()
+    check("main() judges the modules' sources", body[body.index("\ndef main():"):].count("\n    check_module_sources()\n") == 1)
+    check("both modules are judged on an image", "    for mod in MODULES.values():\n        n, ok, detail = module_row(mod, text," in body)
+
+
 def cases(BO):
     os.makedirs(SCRATCH, exist_ok=True)
     for label, nm_text, deps, want in MADE_UP:
@@ -230,46 +308,59 @@ def cases(BO):
     for label, img, project, board, nm_text, deps, want_row, want in NAMED:
         got = BO.engmon_row(nm_text, deps, img, project, board)
         check("made up: %s: %s" % (label, want), got[0] == want_row and got[1] is want, got)
+    the_modules(BO)
     real_module(BO)
     main_calls_it(BO)
 
 
 MUTANTS = [
     ("the file symbol not judged", "        if files:\n", "        if False:\n"),
-    ("only gi_engmon.c is the module", 's[-1].startswith(ENGMON_FILE)})\n        names', 's[-1] == "gi_engmon.c"})\n        names'),
+    ("only gi_engmon.c is the module", 's[-1].startswith(mod["files"])})\n        names', 's[-1] == "gi_engmon.c"})\n        names'),
     ("the functions not judged", "        if names:\n", "        if False:\n"),
-    ("only the global functions judged", "if len(s) >= 3 and s[-1].startswith(ENGMON_PREFIX)}",
-     'if len(s) >= 3 and s[1] == "T" and s[-1].startswith(ENGMON_PREFIX)}'),
-    ("em_ anywhere in a name", "and s[-1].startswith(ENGMON_PREFIX)}", "and ENGMON_PREFIX in s[-1]}"),
-    ("ESP-IDF's em_ name counted", 'ENGMON_NOT_ITS = ("em_base_reg_lut",)', "ENGMON_NOT_ITS = ()"),
-    ("every name that starts as ESP-IDF's does let through", "                       - set(ENGMON_NOT_ITS))",
-     "                       - {s[-1] for s in syms if s and s[-1].startswith(ENGMON_NOT_ITS)})"),
+    ("only the global functions judged", 'if len(s) >= 3 and s[1] != "a" and s[-1].startswith(mod["prefixes"])}',
+     'if len(s) >= 3 and s[1] == "T" and s[-1].startswith(mod["prefixes"])}'),
+    ("em_ anywhere in a name", 'and s[-1].startswith(mod["prefixes"])}', 'and any(x in s[-1] for x in mod["prefixes"])}'),
+    ("ESP-IDF's em_ name counted", '"not_its": ("em_base_reg_lut",),', '"not_its": (),'),
+    ("every name that starts as ESP-IDF's does let through", '                       - set(mod["not_its"]))',
+     '                       - {s[-1] for s in syms if s and s[-1].startswith(tuple(mod["not_its"]))})'),
     ("the compile record not judged", "        if src:\n", "        if False:\n"),
-    ("a header counts as code", '                      if os.path.basename(p).startswith(ENGMON_FILE) and not p.endswith((".h", ".hpp"))})',
-     "                      if os.path.basename(p).startswith(ENGMON_FILE)})"),
-    ("only main/ is looked at", "if os.path.basename(p).startswith(ENGMON_FILE) and", 'if "main/gi_engmon" in p and'),
-    ("in a named image too, what cannot be read passes", "        return ENGMON_IN_ROW, None,", "        return ENGMON_IN_ROW, True,"),
-    ("what cannot be read passes", "    if missing:\n        return ENGMON_ROW, None,", "    if missing:\n        return ENGMON_ROW, True,"),
-    ("only a missing reading, not an empty one", "               if not x]\n    if missing:\n        return ENGMON_ROW",
-     "               if x is None]\n    if missing:\n        return ENGMON_ROW"),
-    ("no reference hides a finding", "        return engmon_in_row(nm_text, compiled, project, board)\n    if nm_text is not None:\n",
-     '        return engmon_in_row(nm_text, compiled, project, board)\n    if nm_text is None or compiled is None:\n        return ENGMON_ROW, None, ""\n    if nm_text is not None:\n'),
+    ("a header counts as code", '                      if os.path.basename(p).startswith(mod["files"]) and not p.endswith((".h", ".hpp"))})',
+     '                      if os.path.basename(p).startswith(mod["files"])})'),
+    ("only main/ is looked at", 'if os.path.basename(p).startswith(mod["files"]) and', 'if "main/" + mod["files"] in p and'),
+    ("in a named image too, what cannot be read passes", "        return in_row, None,", "        return in_row, True,"),
+    ("what cannot be read passes", "    if missing:\n        return out_row, None,", "    if missing:\n        return out_row, True,"),
+    ("only a missing reading, not an empty one", "               if not x]\n    if missing:\n        return out_row",
+     "               if x is None]\n    if missing:\n        return out_row"),
+    ("no reference hides a finding", "    bad = []\n    if nm_text is not None:\n        syms",
+     '    bad = []\n    if nm_text is None or compiled is None:\n        return out_row, None, ""\n    if nm_text is not None:\n        syms'),
     ("the hooks in shared files not judged", "        if hooks:\n", "        if False:\n"),
-    ("the text in the image not judged", "    if img and ENGMON_TEXT in img:\n", "    if False:\n"),
+    ("the text in the image not judged", '    if img and mod["text"] and mod["text"] in img:\n', "    if False:\n"),
     ("an image that cannot be read passes", '("the image", img is not None))', '("the image", True))'),
-    ("a WiCAN OBD image may have it", "    if board != ENGMON_BOARD:\n", "    if board is None:\n"),
+    ("a WiCAN OBD image may have it", '    if mod["board"] and board != mod["board"]:\n', '    if mod["board"] and board is None:\n'),
     ("the name is enough", "    if not linked or not built:\n", "    if False:\n"),
     ("compiled is enough", "    if not linked or not built:\n", "    if not built:\n"),
-    ("any file of it is the module", "s[1] == \"a\" and s[-1] == ENGMON_MAIN for s in syms)", "s[1] == \"a\" and s[-1].startswith(ENGMON_FILE) for s in syms)"),
-    ("the letters anywhere in the name", 'ENGMON_IN_NAME in project.split("_")', "ENGMON_IN_NAME in project"),
-    ("only the name's last token", 'ENGMON_IN_NAME in project.split("_")', 'project.split("_")[-1] == ENGMON_IN_NAME'),
+    ("any file of it is the module", 's[1] == "a" and s[-1] == mod["main"] for s in syms)', 's[1] == "a" and s[-1].startswith(mod["files"]) for s in syms)'),
+    ("the letters anywhere in the name", 'mod["token"] in project.split("_"))', 'mod["token"] in project)'),
+    ("only the name's last token", 'mod["token"] in project.split("_"))', 'project.split("_")[-1] == mod["token"])'),
     ("the image's name not read", "img, desc and desc[1], board_of_image(path)", "img, None, board_of_image(path)"),
-    ("the image's board not read", "desc and desc[1], board_of_image(path) if img else None)", "desc and desc[1], ENGMON_BOARD)"),
+    ("the image's board not read", "desc and desc[1], board_of_image(path) if img else None)", 'desc and desc[1], mod["board"])'),
     ("any ELF beside the image will do", "own = hashlib.sha256(fh.read()).hexdigest() == image_hash(path)", "own = True"),
     ("nm without the file symbols", '(tools[0], "-a", "--defined-only", elf)', '(tools[0], "--defined-only", elf)'),
     ("a failed ninja is an empty, good record", "        if d.returncode != 0:\n            return None\n        out +=",
      "        out +="),
     ("no reference not marked as one", "row(n, ok, detail, ref_missing=ok is None)", "row(n, ok, detail)"),
+    # the modules (spec 3.4)
+    ("the inhibit's own file not wanted", '"main": "gi_inhibit.c"', '"main": "gi_inhibit_module.c"'),
+    ("only the file's own includes", "                todo.append(h)\n", ""),
+    ("an include in a comment counts", '        text = re.sub(r"/\\*.*?\\*/", " ", text, flags=re.S)\n', ""),
+    ("an include by a macro passes", 'h = h.group(1) if h else "a macro: %s" % m.group(1).strip()', 'h = h.group(1) if h else "stdint.h"'),
+    ("time.h let through", 'C_HEADERS = {"stdint.h",', 'C_HEADERS = {"time.h", "stdint.h",'),
+    ("the monitor's adapter not read", '"ENGMON": ("gi_engmon.c", "gi_engmon_module.c")', '"ENGMON": ("gi_engmon.c",)'),
+    ("a file that has gone passes", '        return DECIDES_ROW, None, "no %s in', '        return DECIDES_ROW, True, "no %s in'),
+    ("a new module goes unseen", "    unknown = [m for m in names if m not in MODULES or m not in DECIDES]\n", "    unknown = []\n"),
+    ("no list passes", "    row(LISTED_ROW, bool(names) and not unknown,", "    row(LISTED_ROW, not unknown,"),
+    ("a missing file of a module not marked as no reference", "row(name, ok, detail, ref_missing=ok is None)", "row(name, ok, detail)"),
+    ("main() does not read the sources", "    check_module_sources()\n    check_source(", "    check_source("),
     ("main() does not judge it", "        check_no_engine_monitor(b)\n", ""),
     ("main() says nothing with no image", '        row(ENGMON_ROW, None, "no image to inspect", ref_missing=True)\n', ""),
 ]
