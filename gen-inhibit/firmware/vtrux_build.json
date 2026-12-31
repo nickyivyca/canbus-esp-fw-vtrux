@@ -27,6 +27,7 @@
     "forcefb": {"TWAI_PORT_FORCE_FALLBACK": "1"},
     "pro_man": {"GI_BOARD": "wican_pro"},
     "pro_engmon": {"GI_BOARD": "wican_pro", "GI_ENGINE_MONITOR": "1"},
+    "pro_engmon23": {"GI_BOARD": "wican_pro", "GI_ENGINE_MONITOR": "1", "EM_CAP_ZERO_RPM": "2300"},
     "pro_rt": {"GI_BOARD": "wican_pro", "RESTART_GUARD_TEST": "1"},
     "pro_rxq": {"GI_BOARD": "wican_pro", "GI_INSTRUMENT_RXQ": "1"},
     "pro_errtime": {"GI_BOARD": "wican_pro", "GI_INSTRUMENT_ERRTIME": "1"},
