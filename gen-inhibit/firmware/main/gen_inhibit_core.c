@@ -311,6 +311,25 @@ void gi_reset_stats(gi_state_t *st)
     gi_inh_arm(&st->inh);
 }
 
+#if GI_ENGINE_MONITOR
+em_arm_t gi_engmon_arm(gi_state_t *st, em_mode_t mode, bool new_bus,
+                       int64_t now)
+{
+    const em_arm_t r = em_arm(&st->em, mode, now);
+
+    if (r == EM_ARMED && new_bus)
+    {
+        /* gi_set_mode()'s part for the link, with nothing of gi_inh_arm(). */
+        gi_ic_arm(&st->ic);
+        gi_ic_err_reseed(&st->ic);
+        st->other_frames  = 0;
+        st->rx_errors     = 0;
+        st->self_off      = GI_SELF_OFF_NONE;
+    }
+    return r;
+}
+#endif
+
 void gi_init(gi_state_t *st, const gi_config_t *cfg)
 {
     memset(st, 0, sizeof(*st));
@@ -342,6 +361,9 @@ void gi_init(gi_state_t *st, const gi_config_t *cfg)
     gi_sig_init(&st->sig);
     gi_reset_stats(st);
     gi_inh_init(&st->inh);
+#if GI_ENGINE_MONITOR
+    em_init(&st->em);
+#endif
 }
 
 void gi_set_mode(gi_state_t *st, gi_mode_t mode, uint32_t offset_us,
@@ -391,6 +413,17 @@ void gi_set_mode(gi_state_t *st, gi_mode_t mode, uint32_t offset_us,
          */
         gi_ic_err_reseed(&st->ic);
     }
+#if GI_ENGINE_MONITOR
+    /*
+     * With the module armed the worker stays on the bus and does not come to
+     * gi_notify_off(), so the inhibit's live state ends here. The intercept's
+     * part of gi_notify_off() does not apply: the module still uses it.
+     */
+    else
+    {
+        gi_inh_off(&st->inh);
+    }
+#endif
     st->mode = mode;
     gi_ev_add(ev, now, GI_EV_MODE, (int32_t)mode, (int32_t)offset_us, 0);
 }
@@ -417,6 +450,94 @@ static void report_trip(gi_state_t *st, gi_abort_t why, int64_t now,
         gi_inh_abort(&st->inh, why, now, ev);
     }
 }
+
+#if GI_ENGINE_MONITOR
+/*
+ * A trip about an answer of ours, trip 7: it goes to the user whose answer it
+ * was (engine monitor spec M7, last row). With no run on, the module takes no
+ * notice of it (em_intercept_trip()).
+ */
+static void report_answer_trip(gi_state_t *st, gi_abort_t why, int64_t now,
+                               gi_events_t *ev)
+{
+    if (!st->ic.module_sent)
+    {
+        report_trip(st, why, now, ev);
+    }
+    else if (why != GI_ABORT_NONE)
+    {
+        em_intercept_trip(&st->em, (uint8_t)why);
+    }
+}
+
+/*
+ * The module's half of a pass: what only time can end, and trips 2 and 6 while
+ * a run is on. The error history is recorded while the module is armed, as it
+ * is for the inhibit (spec 7 trip 6). A second call in one pass, by gi_tick()
+ * for an armed inhibit, finds nothing new.
+ *
+ * em_tick() first: a 0x051 that stopped reads `lost_051`, the module's own row
+ * of M7, and not the intercept's link loss, which has the same 0.5 s.
+ */
+static void engmon_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus)
+{
+    if (!gi_module_armed(st))
+    {
+        return;
+    }
+    em_set_busy(&st->em, st->inh.inhibit_live);
+    em_tick(&st->em, now);
+    gi_ic_err_history_tick(&st->ic, &st->cfg, now, bus);
+    if (st->em.run.on)
+    {
+        gi_abort_t why = gi_ic_link_trip(&st->sig, &st->cfg, now);
+        if (why == GI_ABORT_NONE)
+        {
+            why = gi_ic_error_trip(&st->ic, &st->cfg, now);
+        }
+        if (why != GI_ABORT_NONE)
+        {
+            em_intercept_trip(&st->em, (uint8_t)why);
+        }
+    }
+}
+
+/*
+ * The module's half of a received frame, in every mode of the inhibit, so its
+ * signals have a history when it is armed.
+ *
+ * For a 0x051 in a run, the trips of the intercept that a frame can show come
+ * before the answer: trip 8, a frame too short to answer, and trip 6, so a run
+ * that starts into a recent error burst sends nothing (spec 7, "Checked before
+ * going live"). Both apply in a dry run too (M2.7).
+ */
+static void engmon_frame(gi_state_t *st, uint32_t id, uint8_t dlc,
+                         const uint8_t *data, int64_t now, gi_emit_t *out)
+{
+    uint8_t answer[6];
+
+    em_set_busy(&st->em, st->inh.inhibit_live);
+    const bool answers = em_frame(&st->em, id, dlc, data, now, answer);
+
+    if (id != GI_VCM_ID || !st->em.run.on)
+    {
+        return;
+    }
+    const gi_abort_t why = (dlc < 6)
+                           ? GI_ABORT_SHORT_VCM_FRAME
+                           : gi_ic_error_trip(&st->ic, &st->cfg, now);
+    if (why != GI_ABORT_NONE)
+    {
+        em_intercept_trip(&st->em, (uint8_t)why);
+    }
+    else if (answers)
+    {
+        (void)gi_ic_answer_module(&st->ic, answer, now, out);
+    }
+}
+#else
+#define report_answer_trip  report_trip
+#endif
 
 /*
  * Spec 7: the trips that end a live run. Called every loop, not only on an
@@ -685,6 +806,9 @@ static void build_diag(const gi_state_t *st, const gi_bus_t *bus, int64_t now,
 void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
              gi_emit_t *out, gi_events_t *ev)
 {
+#if GI_ENGINE_MONITOR
+    engmon_tick(st, now, bus);
+#endif
     if (st->mode == GI_OFF)
     {
         return;
@@ -773,8 +897,12 @@ void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
      * defect and not a judgement call. Found by review, 2026-09-26.
      */
     const bool suppressed = st->inh.shutdown_suppressed;
-    const bool sending = st->mode == GI_INHIBIT
+    bool sending = st->mode == GI_INHIBIT
         && st->inh.inhibit_live && gi_key_on(st, now) && !suppressed;
+#if GI_ENGINE_MONITOR
+    /* The module's answers compete for the buffer as the inhibit's do. */
+    sending = sending || em_sending(&st->em);
+#endif
 
     /*
      * THE COMPLETION RECORD BELONGS TO ONE TRANSMITTING EPISODE, and until
@@ -856,7 +984,7 @@ void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
     {
         gi_ic_err_history_tick(&st->ic, &st->cfg, now, bus);
     }
-    else
+    else if (!gi_module_armed(st))
     {
         gi_ic_err_reseed(&st->ic);
     }
@@ -980,11 +1108,23 @@ void gi_on_frame(gi_state_t *st, uint32_t id, uint8_t dlc, const uint8_t *data,
     if (id != GI_VCM_ID)
     {
         st->other_frames++;
+#if GI_ENGINE_MONITOR
+        engmon_frame(st, id, dlc, data, now, out);
+#endif
         return;
     }
 
     gi_ic_take(&st->ic, &st->cfg, dlc, data, now);
     gi_inh_take_command(&st->inh, dlc, data, now, ev);
+#if GI_ENGINE_MONITOR
+    /*
+     * Before RESPOND's probe: the platform waits for the probe's due time
+     * before it queues what comes after it. Before the inhibit's answer too,
+     * which this cannot take: the module does not answer while the inhibit is
+     * live, and the inhibit answers only then.
+     */
+    engmon_frame(st, id, dlc, data, now, out);
+#endif
 
     if (st->mode == GI_RESPOND)
     {
@@ -1020,15 +1160,15 @@ void gi_on_decided(gi_state_t *st, uint32_t id, gi_mode_t mode, int64_t t_rx,
 void gi_on_tx_result(gi_state_t *st, const gi_frame_t *f, bool queued,
                      bool behind, int64_t t_tx, gi_events_t *ev)
 {
-    report_trip(st, gi_ic_tx_result(&st->ic, f, queued, behind, t_tx, ev),
-                t_tx, ev);
+    report_answer_trip(st, gi_ic_tx_result(&st->ic, f, queued, behind, t_tx, ev),
+                       t_tx, ev);
 }
 
 void gi_on_inhibit_skip(gi_state_t *st, gi_skip_kind_t kind, bool trip,
                         int64_t now, gi_events_t *ev)
 {
-    report_trip(st, gi_ic_skip(&st->ic, kind, trip, st->inh.inhibit_live, now, ev),
-                now, ev);
+    report_answer_trip(st, gi_ic_skip(&st->ic, kind, trip, gi_answering(st), now, ev),
+                       now, ev);
 }
 
 void gi_on_inhibit_standdown(gi_state_t *st)
@@ -1059,7 +1199,7 @@ void gi_on_tx_done(gi_state_t *st, bool ok, int64_t t_done, gi_events_t *ev)
      * needs it to.
      */
     st->diag_after_tx = true;
-    report_trip(st, gi_ic_tx_done(&st->ic, ok, t_done, ev), t_done, ev);
+    report_answer_trip(st, gi_ic_tx_done(&st->ic, ok, t_done, ev), t_done, ev);
 }
 
 bool gi_on_rx_error(gi_state_t *st, int64_t now, gi_events_t *ev)
@@ -1076,6 +1216,7 @@ bool gi_on_rx_error(gi_state_t *st, int64_t now, gi_events_t *ev)
          */
         st->self_off = GI_SELF_OFF_RX_ERRORS;
         st->mode = GI_OFF;
+        gi_module_bus_lost(st);
         st->rx_errors = 0;
         return true;
     }

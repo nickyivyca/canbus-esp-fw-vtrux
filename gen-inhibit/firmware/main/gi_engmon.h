@@ -10,24 +10,29 @@
  *
  * ONLY WiCAN PRO IMAGES WITH THE MODULE MAY COMPILE THIS (spec M1.2). It can
  * make a torque value, and spec 1 goal 2 holds in the inhibit's images because
- * no such code is in them. So no other file of the core includes this header,
- * and main/CMakeLists.txt does not list gi_engmon.c.
+ * no such code is in them. So the core includes this header only under
+ * GI_ENGINE_MONITOR (gi_types.h), and main/CMakeLists.txt lists the module's
+ * files only with that switch.
  *
- * WHAT IS HERE: spec M2 to M7. Not here yet: the hook into the intercept,
- * which sends the answer and reports its own trips (em_intercept_trip()), and
- * M8's page, requests and diag frame.
+ * WHERE THE REST IS. This file is spec M2 to M7. gi_engmon_page.c is M8.2's
+ * status, gi_engmon_web.c M8.1's requests. The hook into the intercept is in
+ * gen_inhibit_core.c (engmon_frame(), engmon_tick()) and gi_intercept.c
+ * (gi_ic_answer_module()); the bus and the request's worker side are in
+ * gen_inhibit.c. M8.3's diag frame has no ID yet.
  *
  * It is pure, like the rest of the core: no clock, no log, no allocation.
  * Times are int64 microseconds. TORQUE is in mNm, above 0 when the generator
  * drives the engine; on the wire a count is 1/8 Nm. SPEED is in rpm.
  *
  * HOW IT IS CALLED. em_init() once. Then, from one task: em_frame() for every
- * received frame, em_tick() on every pass, and em_arm() and em_disarm() on a
- * request. em_frame() returns true for a VCM 0x051 that is to be answered.
+ * received frame, em_tick() on every pass, each after em_set_busy(), and
+ * em_arm() and em_disarm() on a request. em_frame() returns true for a VCM
+ * 0x051 that is to be answered.
  */
 #ifndef GI_ENGMON_H
 #define GI_ENGMON_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -111,14 +116,14 @@ extern "C" {
 #error "EM_CAP_ZERO_RPM: spec M6.3 has two zero points, 2100 and 2300 rpm"
 #endif
 
-/* Spec M7. The ones marked [ ] are open in the spec. */
+/* Spec M7. */
 #define EM_OVERSPEED_RPM        3000
 #define EM_OVERSPEED_FRAMES     2
-#define EM_BAND_GRACE_US        5000000     /* [5 s] from the run's start */
+#define EM_BAND_GRACE_US        5000000     /* 5 s from the run's start */
 #define EM_BAND_OUT_US          3000000     /* 3 s in total */
 #define EM_BAND_WINDOW_US       20000000    /* within any 20 s */
-#define EM_FOLLOW_TOL_MNM       15000       /* [15 Nm] */
-#define EM_FOLLOW_US            300000      /* [0.3 s] */
+#define EM_FOLLOW_TOL_MNM       15000       /* 15 Nm */
+#define EM_FOLLOW_US            300000      /* 0.3 s */
 #define EM_FAULT_ACTIVE         0xCA
 
 /* The VCM sends one 0x051 each 10 ms, and the module acts once for each. */
@@ -206,6 +211,7 @@ typedef enum
     EM_WAIT_ENGINE_SPEED,
     EM_WAIT_ROAD_SPEED,
     EM_WAIT_HOLD,           /* all of it holds, but not yet for 1 s */
+    EM_WAIT_BUSY,           /* the inhibit has the intercept (M8.6); judged first */
 } em_wait_t;
 
 /* Why the last run ended by itself (spec M4.2). A trip is not one of these. */
@@ -225,6 +231,7 @@ typedef struct
     int32_t  road_rpm;      /* 0x5A2, above 0 when the truck moves forward */
     bool     speed_old;     /* M4.2: 0x054's last frame is over 0.1 s old */
     bool     signals_ok;    /* no VCM fault, and M4.1's signals are fresh */
+    bool     busy;          /* M8.6: the inhibit has the intercept */
 } em_view_t;
 
 typedef struct
@@ -266,6 +273,7 @@ typedef enum
     EM_OFF_KEY,             /* a key-off (M3.6) */
     EM_OFF_PASSED,          /* both monitors are complete (M2.2) */
     EM_OFF_TIME,            /* 2 hours of running time (M2.2) */
+    EM_OFF_BUS,             /* the device lost the bus (spec 8.1 rows 7 and 9) */
 } em_off_t;
 
 /* Spec M7. A trip is latched until the module is armed again. */
@@ -324,6 +332,7 @@ typedef struct
 {
     em_mode_t    mode;
     em_off_t     off_why;
+    bool         busy;          /* em_set_busy() */
     em_trip_t    trip;          /* the first since the last arm */
     uint8_t      ic_reason;     /* a gi_abort_t, with EM_TRIP_INTERCEPT */
     em_signals_t sig;
@@ -359,6 +368,19 @@ void em_init(em_t *m);
 em_arm_t em_arm(em_t *m, em_mode_t mode, int64_t now);
 void em_disarm(em_t *m);
 
+/* The device lost the bus, so nothing is left to serve an armed module. */
+void em_bus_lost(em_t *m);
+
+/*
+ * Spec M8.6: whether the inhibit has the intercept. No run starts meanwhile.
+ * The two are never live together (spec 1 goal 2); if they were, the run would
+ * end here, and it would not be a trip.
+ */
+void em_set_busy(em_t *m, bool busy);
+
+/* A run is on and its answers go on the bus: not a dry run's. */
+bool em_sending(const em_t *m);
+
 /*
  * A received frame of any ID. Returns true if it is a VCM 0x051 that the
  * module answers: `answer` is then the 6 bytes to send. A dry run gives none.
@@ -377,6 +399,16 @@ void em_intercept_trip(em_t *m, uint8_t reason);
 
 /* Spec M2.2: both monitors are complete, by the last 0x63C. */
 bool em_monitors_complete(const em_signals_t *sig);
+
+/* -------------------------------------------------------- gi_engmon_page.c -- */
+
+/*
+ * Spec M8.2: `"engine_monitor":{...}`, with no comma at either end. Returns
+ * the length that it needs, as snprintf() does. `ic_trip` is the name of the
+ * intercept's trip in m->ic_reason: the names are the core's.
+ */
+int em_json(const em_t *m, const char *ic_trip, int64_t now, char *buf,
+            size_t buflen);
 
 #ifdef __cplusplus
 }

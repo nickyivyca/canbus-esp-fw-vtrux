@@ -21,6 +21,24 @@
 #define GI_FORCE_INHIBIT 0
 #endif
 
+/*
+ * THE ENGINE MONITOR MODULE (spec 1 goal 2; engine-monitor/SPEC.md): 1 in the
+ * WiCAN Pro images that contain it (main/CMakeLists.txt) and 0 in every other,
+ * where none of its code is compiled: it can make a torque other than zero.
+ */
+#ifndef GI_ENGINE_MONITOR
+#define GI_ENGINE_MONITOR 0
+#endif
+/*
+ * Its two switches for the host simulation stop every firmware build, with the
+ * module or without (engine monitor spec M9.1). gi_engmon.h says the same to
+ * who compiles the module alone. Here too, because every image reads this file:
+ * a switch in the table must be tested in each of them (shared/tools R20).
+ */
+#if defined(ESP_PLATFORM) && (EM_SIM_STUCK_AT_CAP || EM_SIM_NO_CAP)
+#error "EM_SIM_STUCK_AT_CAP and EM_SIM_NO_CAP are for the host simulation only (engine monitor spec M9.1)"
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -141,7 +159,8 @@ void gi_config_defaults(gi_config_t *c);
 typedef enum
 {
     GI_TX_PROBE = 0,    /* 0x7F0 timing probe, honours due_us */
-    GI_TX_INHIBIT,      /* 0x051 zero-torque command */
+    GI_TX_INHIBIT,      /* 0x051: our answer to the VCM's. Zero torque, but for
+                         * the engine monitor module's (GI_ENGINE_MONITOR) */
     GI_TX_DIAG,         /* 0x7F1-0x7F3 self-telemetry */
 } gi_tx_kind_t;
 

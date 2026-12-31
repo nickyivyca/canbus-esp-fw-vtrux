@@ -47,6 +47,18 @@ endif()
 if(GI_INSTRUMENT_BENCH)
     list(APPEND srcs "gi_bench_probe.c")
 endif()
+
+# THE ENGINE MONITOR MODULE (spec 1 goal 2; engine-monitor/SPEC.md), only in the
+# WiCAN Pro images built with it (firmware/CMakeLists.txt stops any other).
+#
+#   vtrux_tools.py build pro_engmon                    (-DGI_ENGINE_MONITOR=1)
+#
+# It can command a torque other than zero, so no other image compiles any of
+# it: its sources are in the component only here, and its calls in the shared
+# files are under the same switch.
+if(GI_ENGINE_MONITOR)
+    list(APPEND srcs "gi_engmon.c" "gi_engmon_page.c" "gi_engmon_web.c")
+endif()
 # hal and soc: the restart step's register reads are twai_port's now (T12),
 # and the abort command with them (T8), which E3 confines to its one site;
 # they stay listed so this component's graph is as it was.
@@ -166,6 +178,17 @@ if(GI_FORCE_INHIBIT)
     message(STATUS "gen_inhibit: FORCE-INHIBIT build (spec 6.5) -- "
                    "/gen_inhibit_force is registered; M mode does not release "
                    "while it is on")
+endif()
+
+# The engine monitor module, above. Every other build defines
+# GI_ENGINE_MONITOR 0 (gi_types.h), and its code is compiled out there.
+if(GI_ENGINE_MONITOR)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE GI_ENGINE_MONITOR=1)
+    if(EM_CAP_ZERO_RPM)
+        target_compile_definitions(${COMPONENT_LIB} PRIVATE EM_CAP_ZERO_RPM=${EM_CAP_ZERO_RPM})
+    endif()
+    message(STATUS "gen_inhibit: with the ENGINE MONITOR module -- "
+                   "/engine_monitor_arm and /engine_monitor_disarm are registered")
 endif()
 
 # AUTO-ARM BUILD, for spec 12.4's auto-arm row.

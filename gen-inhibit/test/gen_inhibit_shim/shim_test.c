@@ -9493,6 +9493,10 @@ int main(void)
     return g_fail ? 1 : 0;
 }
 
+#elif SHIM_ENGMON_BUILD
+/* The engine monitor module's cases, and that build's main(). */
+#include "engmon_cases.h"
+
 #elif SHIM_ABORTARB_BUILD
 /* The abort-in-arbitration build's page (spec 12.4), and that build's main(). */
 #include "abortarb_cases.h"

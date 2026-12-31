@@ -382,8 +382,9 @@ class Launcher(unittest.TestCase):
 # image (spec 6.5), armed by hand; from 2026-12-29 (the port to the WiCAN
 # Pro), the Pro's: pro_man, pro_rt and the one-core pro_uni, and those its
 # measurements and bench rows need; from 2026-12-30 (gen-inhibit reviewer,
-# user Q199), abortarb and pro_abortarb, whose first abort of each frame waits
-# for the arbitration field (vtrux/twai_port T23).
+# user Q188), pro_engmon, the first with the engine monitor module; and (user
+# Q199) abortarb and pro_abortarb, whose first abort of each frame waits for the
+# arbitration field (vtrux/twai_port T23).
 VARIANTS = {
     "man": {},
     "man2": {},
@@ -412,6 +413,7 @@ VARIANTS = {
     "s3probe": {"TWAI_PORT_S3_PROBE": "1"},
     "forcefb": {"TWAI_PORT_FORCE_FALLBACK": "1"},
     "pro_man": {"GI_BOARD": "wican_pro"},
+    "pro_engmon": {"GI_BOARD": "wican_pro", "GI_ENGINE_MONITOR": "1"},
     "pro_rt": {"GI_BOARD": "wican_pro", "RESTART_GUARD_TEST": "1"},
     "pro_rxq": {"GI_BOARD": "wican_pro", "GI_INSTRUMENT_RXQ": "1"},
     "pro_errtime": {"GI_BOARD": "wican_pro", "GI_INSTRUMENT_ERRTIME": "1"},

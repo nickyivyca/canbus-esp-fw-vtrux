@@ -316,6 +316,7 @@ typedef enum
     REQ_KIND_OTA_BEGIN,
     REQ_KIND_FORCE,
     REQ_KIND_HOLD,
+    REQ_KIND_ENGMON,    /* the engine monitor module: `mode` is its em_mode_t */
 } req_kind_t;
 
 static portMUX_TYPE s_req_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -1168,7 +1169,7 @@ static const gs_hal_t DEV_HAL = {
  */
 static bool live_fell(void)
 {
-    const bool live_now = s_core.inh.inhibit_live;
+    const bool live_now = gi_answering(&s_core);
     const bool fell = s_was_live && !live_now;
     s_was_live = live_now;
     return fell;
@@ -1510,7 +1511,7 @@ bool gen_inhibit_owns_bus(void)
      * runs in between. On two, a stock task on the network core could enter the
      * driver there while the worker uninstalls it on the CAN core.
      */
-    return s_core.mode != GI_OFF || s_wstate != GI_WORKER_IDLE || s_we_enabled_bus;
+    return gi_bus_wanted(&s_core) || s_wstate != GI_WORKER_IDLE || s_we_enabled_bus;
 }
 
 /*
@@ -1826,13 +1827,8 @@ static esp_err_t apply_mode(gen_inhibit_mode_t mode, uint32_t offset_us)
             ESP_LOGE(TAG, "cannot arm: controller not running after install");
             return ESP_ERR_INVALID_STATE;
         }
-        /*
-         * Spec 7 trip 7 (review C1) needs the TX alerts on. Since port step 1b
-         * the port enables them at every install, as a step of the install
-         * (twai_port T4, T5), so an install whose alerts would not enable is
-         * an install failure (spec 3.3). Until 1b this file turned them on
-         * here, at every arm.
-         */
+        /* Spec 7 trip 7 (review C1) needs the TX alerts on: the port enables them
+         * at every install (twai_port T4, T5), or the install fails (3.3). */
         /*
          * Refuse to arm OBSERVE unless the flag that selects g_config_silent
          * is actually set. Note what this does and does not prove: the TWAI
@@ -1862,8 +1858,7 @@ static esp_err_t apply_mode(gen_inhibit_mode_t mode, uint32_t offset_us)
      * A fresh scheduler for every mode change. Its counters are per-arm like every
      * other figure on the status page, and a stale `held` flag from a previous arm
      * would stop the first frame of this one going out.
-     */
-    /*
+     *
      * D8: gs_rearm(), NOT gs_init(). The counters and the queues are per-arm; what
      * the CONTROLLER is holding is not, and a diag page may still be awaiting
      * arbitration in it. A scheduler that forgot that would hand over the next frame
@@ -1907,35 +1902,38 @@ static esp_err_t apply_mode(gen_inhibit_mode_t mode, uint32_t offset_us)
     {
         s_release_bus = true;
     }
-    /*
-     * No wake here any more: this runs in the worker. The poster woke it
-     * (gen_inhibit_post_mode()).
-     */
     return ESP_OK;
 }
 
-/*
- * A mode request, by state (spec 8.1 rows 1-3, 5, 6 and 12).
- */
+/* A mode request, by state (spec 8.1 rows 1-3, 5, 6 and 12). */
 static esp_err_t apply_mode_request(gen_inhibit_mode_t mode, uint32_t offset_us)
 {
     if (s_wstate == GI_WORKER_UPDATING)
     {
         return ESP_ERR_NOT_ALLOWED;                     /* row 12 */
     }
-    if (s_wstate == GI_WORKER_IDLE && mode == GEN_INHIBIT_OFF)
+    if (mode == GEN_INHIBIT_OBSERVE && gi_module_armed(&s_core))
+    {
+        return ESP_ERR_NOT_SUPPORTED;                   /* engine monitor M8.4 */
+    }
+    if ((s_wstate == GI_WORKER_IDLE || (gi_module_armed(&s_core) && s_core.mode == GI_OFF))
+        && mode == GEN_INHIBIT_OFF)
     {
         return ESP_OK;                                  /* row 3 */
     }
     const esp_err_t r = apply_mode(mode, offset_us);   /* rows 1, 2, 5, 6 */
+    /* A reinstall that failed took the bus from an armed module too. */
+    if (gi_module_armed(&s_core) && !can_is_enabled())
+    {
+        gi_module_bus_lost(&s_core);
+    }
     /*
-     * Where that left us. A refused arm from IDLE (row 2) leaves the core OFF;
-     * a refused re-arm whose reinstall had already taken the old driver down
-     * (row 5) left it OFF too, through gen_inhibit_quiesce()'s worker branch.
-     * Either way IDLE, and IDLE means the driver is not ours: one the refused
+     * Where that left us. A refused arm from IDLE (row 2), and a refused re-arm
+     * after its teardown (row 5, gen_inhibit_quiesce()'s worker branch), leave
+     * the core OFF. That is IDLE, where the driver is not ours: one the refused
      * arm brought up is given back by the OFF branch.
      */
-    s_wstate = (s_core.mode != GI_OFF) ? GI_WORKER_ARMED : GI_WORKER_IDLE;
+    s_wstate = gi_bus_wanted(&s_core) ? GI_WORKER_ARMED : GI_WORKER_IDLE;
     if (s_wstate == GI_WORKER_IDLE && s_we_enabled_bus)
     {
         s_release_bus = true;
@@ -2005,6 +2003,7 @@ static void take_request(void)
     }
 
     const esp_err_t r = (GI_FORCE_INHIBIT && kind == REQ_KIND_FORCE) ? gi_set_force_inhibit(&s_core, mode)
+                      : (GI_ENGINE_MONITOR && kind == REQ_KIND_ENGMON) ? gen_inhibit_apply_engmon((int)mode)
                       : (kind == REQ_KIND_HOLD) ? apply_hold(mode != GEN_INHIBIT_OFF)
                       : (kind == REQ_KIND_OTA_BEGIN) ? apply_ota_begin(poster)
                       : apply_mode_request(mode, offset_us);
@@ -2044,6 +2043,7 @@ static void serve_teardown(void)
                       "(spec 8.1 row 9)");
         s_core.self_off = GI_SELF_OFF_QUIESCE;
         s_core.mode = GI_OFF;
+        gi_module_bus_lost(&s_core);
         s_we_enabled_bus = false;   /* the caller owns the teardown now, not us */
         s_release_bus = false;
         s_violations += n;
@@ -2085,7 +2085,7 @@ static void serve_ota_end(void)
 /* THE CORE SWITCHED ITSELF OFF (spec 8.1 row 7: receive errors, section 7). */
 static void serve_self_off(void)
 {
-    if (s_wstate != GI_WORKER_ARMED || s_core.mode != GI_OFF)
+    if (s_wstate != GI_WORKER_ARMED || gi_bus_wanted(&s_core))
     {
         return;
     }
@@ -2480,7 +2480,9 @@ static void gen_inhibit_task(void *arg)
             (void)state_copy_serve(s_page_copy);
         }
 
-        if (s_core.mode == GI_OFF)
+        /* Not gi_bus_wanted(): in this form the Pro's images without the module
+         * keep their code hash. */
+        if (s_core.mode == GI_OFF && !gi_module_armed(&s_core))
         {
             gi_notify_off(&s_core);
             /*
@@ -3312,6 +3314,12 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
                      "\"worker\":\"%s\",\"bus_violations\":%lu,",
                      worker_state_name(s_page.wstate),
                      (unsigned long)s_page.violations), buflen);
+#if GI_ENGINE_MONITOR
+    /* Engine monitor spec M8.2, from the same copy. */
+    n = gi_clamp(n + em_json(&st->em, gi_abort_name((gi_abort_t)st->em.ic_reason),
+                             t_now, buf + n, (size_t)(buflen - n)), buflen);
+    n = gi_clamp(n + snprintf(buf + n, buflen - n, ","), buflen);
+#endif
 
     n = gi_clamp(n + hist_json(&st->ic.rx_gap, "rx_gap", buf + n, buflen - n),
                  buflen);
@@ -3531,6 +3539,158 @@ void gen_inhibit_bench_state(int *mode, bool *updating)
 {
     *mode = (int)s_core.mode;
     *updating = s_wstate == GI_WORKER_UPDATING;
+}
+#endif
+
+#if GI_ENGINE_MONITOR
+/* --------------------------------------------- the engine monitor module -- */
+
+/*
+ * At the end of the file for force-inhibit's reason, below: the __LINE__ of
+ * the two ESP_ERROR_CHECKs above stays, and with it the code hash of every
+ * image without the module.
+ */
+
+/*
+ * Bring the bus up for the module alone, with the inhibit OFF (engine monitor
+ * spec M8.4; spec 8.1): what apply_mode() does for an arm from IDLE into a
+ * normal mode. A driver that is up with its controller off the bus is the
+ * module's own, after a bus-off, and is installed again.
+ */
+static esp_err_t engmon_bus_up(void)
+{
+    if (can_is_enabled())
+    {
+        worker_teardown();
+    }
+    if (can_filter_narrowed())
+    {
+        can_set_filter(0);              /* spec 5.1 item 2 */
+        can_set_mask(0xFFFFFFFF);
+    }
+    gi_fixed_bus_settings(false);       /* spec 3.2 */
+    s_we_enabled_bus = true;            /* before the call: see apply_mode() */
+    const esp_err_t up = can_port_stock_enable();
+    if (up != ESP_OK)
+    {
+        s_we_enabled_bus = false;
+        ESP_LOGE(TAG, "engine monitor: port 0 would not come up, step %d: %s",
+                 (int)twai_port_last_step(), esp_err_to_name(up));
+        return GEN_INHIBIT_ERR_EM_BUS;
+    }
+    return (controller_running() && !can_filter_narrowed())
+           ? ESP_OK : GEN_INHIBIT_ERR_EM_BUS;
+}
+
+/*
+ * Arm the module. With the inhibit OFF this brings the bus up. With the inhibit
+ * armed the bus is up already; if its controller is off the bus, that is for
+ * an arm of the inhibit to end (spec 7), so the module's is refused.
+ *
+ * The boot's flash writes must be done (spec 5.1 item 3; reviewer, 2026-12-30):
+ * a write in a run stalls the worker, and answers are late or lost. The inhibit
+ * waits for them in its gate (condition 10). The module is armed by hand only,
+ * so its arm is refused and nothing waits.
+ */
+static esp_err_t engmon_arm(em_mode_t mode)
+{
+    if (s_core.mode == GI_OBSERVE)
+    {
+        return GEN_INHIBIT_ERR_EM_OBSERVE;
+    }
+    if (s_core.boot_writes_pending)
+    {
+        return GEN_INHIBIT_ERR_EM_BOOT_WRITES;
+    }
+    const bool new_bus = !controller_running();
+    if (new_bus)
+    {
+        if (s_core.mode != GI_OFF)
+        {
+            return GEN_INHIBIT_ERR_EM_CONTROLLER;
+        }
+        const esp_err_t up = engmon_bus_up();
+        if (up != ESP_OK)
+        {
+            gi_module_bus_lost(&s_core);
+            return up;
+        }
+    }
+    if (gi_engmon_arm(&s_core, mode, new_bus, esp_timer_get_time()) != EM_ARMED)
+    {
+        return GEN_INHIBIT_ERR_EM_PASSED;
+    }
+    if (new_bus)
+    {
+        /*
+         * The scheduler and its watermarks from new, which is apply_mode()'s
+         * work, for the mode that the inhibit has: OFF. The bus is not
+         * released, because the worker's OFF branch, which does that, does not
+         * run while the module is armed.
+         */
+        return apply_mode(GEN_INHIBIT_OFF, s_core.offset_us);
+    }
+    return ESP_OK;
+}
+
+/*
+ * A request for the module, in the worker at its update point: `mode` is an
+ * em_mode_t, EM_OFF for a disarm.
+ */
+esp_err_t gen_inhibit_apply_engmon(int mode)
+{
+    if (s_wstate == GI_WORKER_UPDATING)
+    {
+        return ESP_ERR_NOT_ALLOWED;                     /* spec 8.1 row 12 */
+    }
+    esp_err_t r = ESP_OK;
+    if (mode == EM_OFF)
+    {
+        em_disarm(&s_core.em);
+    }
+    else
+    {
+        r = engmon_arm((em_mode_t)mode);
+    }
+
+    /* The pending answer of a run that this ended is withdrawn below, or by the
+     * worker later in this pass (live_fell()). */
+    if (gi_bus_wanted(&s_core))
+    {
+        s_wstate = GI_WORKER_ARMED;
+        return r;
+    }
+    if (s_wstate == GI_WORKER_ARMED)
+    {
+        withdraw_pending();                             /* row 6 */
+        s_wstate = GI_WORKER_IDLE;
+    }
+    if (s_we_enabled_bus)
+    {
+        s_release_bus = true;                           /* the OFF branch, next */
+    }
+    return r;
+}
+
+esp_err_t gen_inhibit_set_engmon(int mode)
+{
+    if (mode != EM_OFF && mode != EM_DRY_RUN && mode != EM_UNTIL_PASSED)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    /* The worker would wait for itself; nothing in it calls this. */
+    if (s_worker != NULL && xTaskGetCurrentTaskHandle() == s_worker)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint32_t ticket = 0;
+    const esp_err_t perr = post_request(REQ_KIND_ENGMON, (gen_inhibit_mode_t)mode,
+                                        0, &ticket);
+    if (perr != ESP_OK)
+    {
+        return perr;
+    }
+    return gen_inhibit_await_mode(ticket);
 }
 #endif
 

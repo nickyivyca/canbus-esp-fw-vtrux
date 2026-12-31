@@ -536,3 +536,53 @@ void case_intercept(void)
     ck_eq(k.m.ic_reason, 7, "with its own reason");
     ck(!round10(&k), "no answer after it");
 }
+
+/* M8.6: the inhibit has the intercept */
+void case_busy(void)
+{
+    truck_t k;
+
+    truck(&k);
+    em_set_busy(&k.m, true);
+    rounds(&k, 5);
+    ck_eq(em_arm(&k.m, EM_UNTIL_PASSED, k.t), EM_ARMED, "the module arms all the same");
+    rounds(&k, 300);
+    ck_eq(k.sent, 0, "no answer while it is busy");
+    ck_eq(k.m.run.wait, EM_WAIT_BUSY, "and it says why");
+    ck_eq(k.m.trip, EM_TRIP_NONE, "which is no trip");
+    k.b0 = 0x08;
+    rounds(&k, 5);
+    ck_eq(k.m.run.wait, EM_WAIT_BUSY, "before any other reason");
+    k.b0 = 0x0B;
+    em_set_busy(&k.m, false);
+    rounds(&k, 100);
+    ck_eq(k.sent, 0, "the 1 s starts when it is free");
+    rounds(&k, 2);
+    ck(k.sent > 0, "and then a run starts");
+    ck(em_sending(&k.m), "whose answers go out");
+
+    em_set_busy(&k.m, true);
+    ck(!k.m.run.on, "a busy intercept ends a run");
+    ck_eq(k.m.torque_mnm, 0, "with no torque");
+    ck_eq(k.m.run.wait, EM_WAIT_BUSY, "for the same reason");
+    ck_eq(k.m.trip, EM_TRIP_NONE, "without a trip");
+
+    running(&k, EM_DRY_RUN);
+    ck(!em_sending(&k.m), "a dry run sends nothing");
+}
+
+/* The device lost the bus (spec 8.1 rows 7 and 9) */
+void case_bus(void)
+{
+    truck_t k;
+
+    truck(&k);
+    em_bus_lost(&k.m);
+    ck_eq(k.m.off_why, EM_OFF_BOOT, "Off keeps the reason it has");
+    running(&k, EM_UNTIL_PASSED);
+    em_bus_lost(&k.m);
+    ck_eq(k.m.mode, EM_OFF, "an armed module goes to Off");
+    ck_eq(k.m.off_why, EM_OFF_BUS, "and says why");
+    ck(!k.m.run.on && k.m.torque_mnm == 0, "with no run");
+    ck_eq(k.m.trip, EM_TRIP_NONE, "and no trip");
+}

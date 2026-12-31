@@ -47,6 +47,17 @@ if(GI_ONE_CORE AND NOT GI_BOARD STREQUAL "wican_pro")
     message(FATAL_ERROR "GI_ONE_CORE is for GI_BOARD=wican_pro: ${GI_BOARD} has one core")
 endif()
 
+# THE ENGINE MONITOR MODULE, a shipping variant of the Pro (spec 1 goal 2, user
+# Q167; engine-monitor/SPEC.md M1.2). It can command a torque other than zero, so
+# no WiCAN OBD image may have it. EM_CAP_ZERO_RPM is its cap's zero point (M6.3):
+# 2100 unless given, or 2300; gi_engmon.h refuses any other.
+if(GI_ENGINE_MONITOR AND NOT GI_BOARD STREQUAL "wican_pro")
+    message(FATAL_ERROR "GI_ENGINE_MONITOR is for GI_BOARD=wican_pro (spec 1 goal 2), not ${GI_BOARD}")
+endif()
+if(EM_CAP_ZERO_RPM AND NOT GI_ENGINE_MONITOR)
+    message(FATAL_ERROR "EM_CAP_ZERO_RPM is GI_ENGINE_MONITOR's")
+endif()
+
 # LOG LEVELS (spec 12.3 item 3, shared/tools R28; port step 1a2). The board's
 # committed configuration (sdkconfig, or the Pro's sdkconfig.wican_pro, below
 # "the committed sdkconfig") has the release levels: ESP-IDF default and maximum none,
@@ -227,6 +238,13 @@ if(GI_ONE_CORE)
 else()
     set(GI_CORE_SUFFIX "")
 endif()
+# AND THE ENGINE MONITOR MODULE: an image that can command a torque other than
+# zero must not be taken for one that cannot (spec 1 goal 2).
+if(GI_ENGINE_MONITOR)
+    set(GI_EM_SUFFIX "_em")
+else()
+    set(GI_EM_SUFFIX "")
+endif()
 # AND THE ABORT IN THE ARBITRATION FIELD (spec 12.4; user, 2026-12-30, Q199),
 # by absence, for the fault build's reason: its CAN worker turns interrupts off
 # for up to 1 ms, so it must not be taken for the image it tests. The switch is
@@ -237,7 +255,7 @@ if(TWAI_PORT_ABORT_IN_ARBITRATION)
 else()
     set(GI_ARB_SUFFIX "")
 endif()
-set(PRJ_BIN "${PROJECT_PREF}_${HW_PREF}${GI_ARM_SUFFIX}${GI_CORE_SUFFIX}${GI_FAULT_SUFFIX}${GI_TEST_SUFFIX}${GI_ARB_SUFFIX}")
+set(PRJ_BIN "${PROJECT_PREF}_${HW_PREF}${GI_ARM_SUFFIX}${GI_EM_SUFFIX}${GI_CORE_SUFFIX}${GI_FAULT_SUFFIX}${GI_TEST_SUFFIX}${GI_ARB_SUFFIX}")
 
 #
 # esp_app_desc.project_name is a 32-byte field -- 31 characters plus the NUL -- and
@@ -249,8 +267,8 @@ set(PRJ_BIN "${PROJECT_PREF}_${HW_PREF}${GI_ARM_SUFFIX}${GI_CORE_SUFFIX}${GI_FAU
 #
 # The name holds no commit (spec 12.3 item 3), so nothing in a build's tree
 # changes its length: the longest today is "wican-fw_pro" (12) with "_auto",
-# "_uni", "_flt" and "_rt", 28. With "_arb" too it would be 32, a mix that no
-# variant has. The check is kept for a suffix that takes the name over 31, which
+# "_em", "_uni", "_flt" and "_rt", 31. With "_arb" too it would be 35, a mix that
+# no variant has. The check is kept for a mix that takes the name over 31, which
 # should produce this message instead of a static assert about a struct field.
 #
 string(LENGTH "${PRJ_BIN}" PRJ_BIN_LEN)
@@ -259,7 +277,8 @@ if(PRJ_BIN_LEN GREATER 31)
         "project name '${PRJ_BIN}' is ${PRJ_BIN_LEN} characters; "
         "esp_app_desc.project_name holds 31 plus a NUL.\n"
         "  It is PROJECT_PREF, HW_PREF and this build configuration's "
-        "GI_ARM_SUFFIX, GI_CORE_SUFFIX, GI_FAULT_SUFFIX, GI_TEST_SUFFIX and GI_ARB_SUFFIX "
+        "GI_ARM_SUFFIX, GI_EM_SUFFIX, GI_CORE_SUFFIX, GI_FAULT_SUFFIX, GI_TEST_SUFFIX "
+        "and GI_ARB_SUFFIX "
         "(CMakeLists.txt): "
         "shorten a suffix.\n"
         "  Left unchecked this surfaces as a _Static_assert in "
