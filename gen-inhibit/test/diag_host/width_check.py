@@ -20,6 +20,15 @@ table, in a copy under scratch/width-check/<pid>/:
                        maximum (spec 10 names tx_fail among the capped ones), which spec
                        10 allows: builds
 
+The engine monitor's frames have a table of their own (engine-monitor SPEC M8.3), and gi_engmon_diag.c fills them
+through that table's checks; the same, against it (2026-12-31):
+
+  em-control           builds
+  em-dbc-narrow-zero   em_cap_zero_rpm 8 -> 7 bits (a constant, 210, that does not fit): must FAIL, naming it
+  em-dbc-signed-torque em_torque made signed: must FAIL, naming it
+  em-core-signed-speed the core putting the engine speed as it is, signed: must FAIL, naming it
+  em-dbc-narrow-run    em_running 16 -> 12 bits, which the core caps: builds
+
 A FAIL case passes only when the compiler stops on a static assertion naming the
 signal; another compile error is not the width check and the case is VOID. The core's
 and the DBC's text are read only to plant the cases. Exit 0 every case as expected, 1
@@ -69,7 +78,17 @@ CASES = [
     ("core-signed-flags", [], [(FLAGS_PUT, "GI_PUT(v, WICAN_Diag_Status, diag_flags, (int8_t)flags);")], "fail",
      "WICAN_Diag_Status.diag_flags"),
     ("dbc-narrow-tx_fail", [(" SG_ diag_tx_fail : 32|8@1+", " SG_ diag_tx_fail : 32|4@1+")], [], "build", None),
+    ("em-control", [], [], "build", None),
+    ("em-dbc-narrow-zero", [(" SG_ em_cap_zero_rpm : 40|8@1+", " SG_ em_cap_zero_rpm : 40|7@1+")], [], "fail",
+     "ENGMON_Values.em_cap_zero_rpm"),
+    ("em-dbc-signed-torque", [(" SG_ em_torque : 16|16@1+", " SG_ em_torque : 16|16@1-")], [], "fail",
+     "ENGMON_Values.em_torque"),
+    ("em-core-signed-speed", [], [("em_engine_rpm, from_zero(m->sig.engine_rpm));", "em_engine_rpm, m->sig.engine_rpm);")], "fail",
+     "ENGMON_Values.em_engine_rpm"),
+    ("em-dbc-narrow-run", [(" SG_ em_running : 48|16@1+", " SG_ em_running : 48|12@1+")], [], "build", None),
 ]
+# (the DBC, the table's prefix, its files' stem) of a case by its name
+TABLES = {"em-": ("gen-inhibit/engine-monitor/diag/vtrux-engmon-diag.dbc", "em_dbc", "gi_engmon_diag_table")}
 
 
 class Refused(Exception):
@@ -95,23 +114,26 @@ def restate_hash(text):
 def run_case(gen, name, dbc_subs, core_subs):
     d = os.path.join(TMP, name)
     os.makedirs(d)
+    dbc_git, prefix, stem = TABLES.get(name[:3], (DBC_GIT, PREFIX, "gi_diag_table"))
     for f in os.listdir(DH.MAIN):
-        if f.endswith(".h") or f in DH.CORE_C + ("gi_diag_table.c",):
+        if f.endswith(".h") or f in DH.CORE_C + ("gi_diag_table.c", "gi_engmon_diag.c", "gi_engmon_diag_table.c"):
             shutil.copy(os.path.join(DH.MAIN, f), d)
     if dbc_subs:
         import gi_diag
-        dbc = os.path.join(d, os.path.basename(DBC_GIT))
-        text = gi_diag.git(DH.WORKTREE, "show", "HEAD:%s" % DBC_GIT).decode("utf-8")
+        dbc = os.path.join(d, os.path.basename(dbc_git))
+        text = gi_diag.git(DH.WORKTREE, "show", "HEAD:%s" % dbc_git).decode("utf-8")
         open(dbc, "w", encoding="utf-8", newline="").write(restate_hash(sub(text, dbc_subs, "the DBC")))
-        r = subprocess.run([sys.executable, "-B", gen, dbc, "--prefix", PREFIX, "--c-header", "gi_diag_table.h",
-                            "--c-source", "gi_diag_table.c", "--python", "gi_diag_table.py"],
+        r = subprocess.run([sys.executable, "-B", gen, dbc, "--prefix", prefix, "--c-header", stem + ".h",
+                            "--c-source", stem + ".c", "--python", stem + ".py"],
                            cwd=d, capture_output=True, text=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
         if r.returncode:
             raise Refused("%s: the generator refused the planted DBC: %s" % (name, r.stderr.strip()[-300:]))
     # the core's sources that pack diag frames: gen_inhibit_core.c, and from spec 3.4's step 3 gi_inhibit_module.c
-    packs = [p for p in DH.core_sources(d) if '#include "gi_diag_table.h"' in open(p, encoding="utf-8").read()]
+    # and for the engine monitor's table its gi_engmon_diag.c
+    sources = sorted(set(DH.core_sources(d)) | {p for p in [os.path.join(d, "gi_engmon_diag.c")] if os.path.exists(p)})
+    packs = [p for p in sources if '#include "%s.h"' % stem in open(p, encoding="utf-8").read()]
     if not packs:
-        raise Refused("no source of the core includes gi_diag_table.h")
+        raise Refused("no source of the core includes %s.h" % stem)
     if core_subs:
         with_it = [p for p in packs if core_subs[0][0] in open(p, encoding="utf-8").read()]
         if len(with_it) != 1:
@@ -120,7 +142,7 @@ def run_case(gen, name, dbc_subs, core_subs):
         text = sub(open(p, encoding="utf-8").read(), core_subs, "the core")   # read before the "w" truncates
         open(p, "w", encoding="utf-8").write(text)
     inc = "-I" + os.path.join(DH.diag_dir(), "include")
-    rs = [subprocess.run([CC, "-std=gnu17", "-c", "-o", p[:-2] + ".o", "-I" + d, inc, p], capture_output=True, text=True)
+    rs = [subprocess.run([CC, "-std=gnu17", *(["-DGI_ENGINE_MONITOR=1"] if name[:3] in TABLES else []), "-c", "-o", p[:-2] + ".o", "-I" + d, inc, p], capture_output=True, text=True)
           for p in packs]
     return max(r.returncode for r in rs), "".join(r.stderr for r in rs)
 

@@ -57,7 +57,8 @@ ARM_BUILD_ARGS = ("-Wl,--wrap=can_port_up,--wrap=can_port_down,--wrap=twai_start
 # product_mutants.py build it the same way.
 ENGMON_BUILD_ARGS = ("-Ihttp -DGI_ENGINE_MONITOR=1 ../../firmware/main/gi_engmon.c ../../firmware/main/gi_engmon_page.c "
                      "../../firmware/main/gi_engmon_web.c ../../firmware/main/gi_engmon_module.c "
-                     "../../firmware/main/gi_engmon_dev.c")
+                     "../../firmware/main/gi_engmon_dev.c ../../firmware/main/gi_engmon_diag.c "
+                     "../../firmware/main/gi_engmon_diag_table.c")
 
 
 def _gi_paths():

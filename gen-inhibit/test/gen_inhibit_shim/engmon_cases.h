@@ -64,7 +64,10 @@ static void ec_round(void)
 {
     uint8_t d[8];
     const bool run = json_has("\"run\":true");
-    const ft_frame_t *mine = run ? ec_last_answer() : NULL;
+    const ft_frame_t *a = run ? ec_last_answer() : NULL;
+    const bool mine = a != NULL;
+    /* Copied now: each feed() can grow the log, and move it. */
+    const uint8_t lo = mine ? a->data[1] : 0, hi = mine ? a->data[2] : 0;
 
     memset(d, 0, 8); d[0] = ec.key;                              feed(0x592, d, 8, 1000);
     memset(d, 0, 8); d[7] = 0xC8;                                feed(0x617, d, 8, 1000);
@@ -73,8 +76,8 @@ static void ec_round(void)
     memset(d, 0, 8); d[5] = ec.b5; d[7] = ec.b7;                 feed(0x63C, d, 8, 1000);
     memset(d, 0, 8); ec_le16(d, ec.rpm + 32767);                 feed(0x054, d, 8, 1000);
     memset(d, 0, 8);
-    if (mine != NULL) { d[0] = mine->data[1]; d[1] = mine->data[2]; }
-    else              { ec_le16(d, ec_idle_counts()); }
+    if (mine) { d[0] = lo; d[1] = hi; }
+    else      { ec_le16(d, ec_idle_counts()); }
     feed(0x471, d, 8, 1000);
     if (!ec.quiet_cmd)
     {
@@ -128,6 +131,34 @@ static int ec_wire(void)
     return ft_wire_count_id(0x051);
 }
 
+/* The image's seven diag pages, in the order they go out (M8.3). */
+static const uint32_t EC_PAGES[] = { 0x7FA, 0x7FB, 0x7F1, 0x7F2, 0x7F3, 0x7F8, 0x7F9 };
+#define EC_NPAGES ((int)(sizeof EC_PAGES / sizeof EC_PAGES[0]))
+
+/* A frame's place among the pages, or -1. */
+static int ec_page_of(uint32_t id)
+{
+    for (int i = 0; i < EC_NPAGES; i++)
+    {
+        if (EC_PAGES[i] == id)
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* Frames on the wire that are no answer and no diag page. */
+static int ec_others(void)
+{
+    int n = ft_wire_count() - ec_wire();
+    for (int i = 0; i < EC_NPAGES; i++)
+    {
+        n -= ft_wire_count_id(EC_PAGES[i]);
+    }
+    return n;
+}
+
 /* Armed with the inhibit OFF, and a run on. */
 static void ec_running(int mode)
 {
@@ -165,7 +196,8 @@ static void case_em_alone(void)
           "the page after the arm: %s", stats());
 
     ec_rounds(95);
-    CHECK(ft_wire_count() == 0, "%d frames went out before the run", ft_wire_count());
+    CHECK(ec_wire() == 0 && ec_others() == 0, "%d answers and %d other frames went out before "
+          "the run", ec_wire(), ec_others());
     CHECK(json_has("\"wait\":\"hold\""), "not waiting for the 1 s: %s", stats());
     ec_rounds(15);
     CHECK(json_has("\"run\":true"), "no run after 1.1 s: %s", stats());
@@ -186,8 +218,7 @@ static void case_em_alone(void)
     /* The last completion is seen on the worker's next pass. */
     CHECK((uint32_t)ec_wire() - json_need("\"tx_ok\":") <= 1, "tx_ok %u, %d on the wire",
           json_u32("\"tx_ok\":"), ec_wire());
-    CHECK(ft_wire_count() == ec_wire(), "%d other frames went out: the inhibit is off, "
-          "so no diag page does (spec 10)", ft_wire_count() - ec_wire());
+    CHECK(ec_others() == 0, "%d frames that are no answer and no diag page", ec_others());
 
     CHECK(ec_arm(EM_OFF) == ESP_OK, "the disarm was refused");
     CHECK(json_has("\"mode\":\"off\",\"off_reason\":\"request\"") && json_has("\"run\":false"),
@@ -211,7 +242,9 @@ static void case_em_dry_run(void)
     ec_rounds(60);
     CHECK(json_has("\"run\":true") && !json_has("\"torque_nm\":0.000"),
           "no torque on the page: %s", stats());
-    CHECK(ft_wire_count() == 0, "a dry run sent %d frames", ft_wire_count());
+    CHECK(ec_wire() == 0 && ec_others() == 0, "a dry run sent %d answers and %d other frames",
+          ec_wire(), ec_others());
+    CHECK(ft_wire_count_id(0x7FA) > 0, "a dry run sent no 0x7FA (M8.3)");
     CHECK(json_need("\"running_ms\":") == 0, "a dry run's time counts (M2.2)");
     ec_teardown();
     case_end();
@@ -816,6 +849,156 @@ static void case_em_page_fits(void)
     case_end();
 }
 
+/* M8.3: when the pages go out. */
+static void ec_rotation(const char *what, int from, int to)
+{
+    int last = -1, n = 0;
+    int64_t at[EC_NPAGES] = { 0 };
+
+    for (int i = from; i < to; i++)
+    {
+        const int p = ec_page_of(ft_wire(i)->id);
+        if (p < 0)
+        {
+            continue;
+        }
+        CHECK(last < 0 || p == (last + 1) % EC_NPAGES, "%s: 0x%03X after 0x%03X", what,
+              (unsigned)EC_PAGES[p], (unsigned)EC_PAGES[last < 0 ? 0 : last]);
+        const int64_t gap = ft_wire(i)->t_queued - at[p];
+        CHECK(at[p] == 0 || (gap >= 1150000 && gap <= 1350000),
+              "%s: 0x%03X again after %lld us, not about 1.2 s", what, (unsigned)EC_PAGES[p],
+              (long long)gap);
+        at[p] = ft_wire(i)->t_queued;
+        last = p;
+        n++;
+    }
+    CHECK(n >= 3 * EC_NPAGES, "%s: only %d pages", what, n);
+}
+
+static const ft_frame_t *ec_last(uint32_t id)
+{
+    for (int i = ft_wire_count() - 1; i >= 0; i--)
+    {
+        if (ft_wire(i)->id == id)
+        {
+            return ft_wire(i);
+        }
+    }
+    return NULL;
+}
+
+static void case_em_diag_rotation(void)
+{
+    case_begin("engmon 22: the seven pages go round in 1.2 s while either is armed (M8.3)");
+    setup();
+    ec_running(EM_UNTIL_PASSED);
+    int from = ft_wire_count();
+    ec_rounds(450);
+    CHECK(json_has("\"run\":true"), "PRECONDITION: the run ended: %s", stats());
+    ec_rotation("the module alone", from, ft_wire_count());
+    const ft_frame_t *a = ec_last(0x7FA), *s = ec_last(0x7F1);
+    CHECK(a != NULL && a->data[1] == 2 && (a->data[2] & 1) == 1, "0x7FA does not show the run");
+    CHECK(s != NULL && s->data[2] == 0, "0x7F1's mode is not OFF with the inhibit off");
+
+    CHECK(ec_mode(GEN_INHIBIT_PASSIVE, 500) == ESP_OK, "PASSIVE was refused");
+    CHECK(ec_arm(EM_OFF) == ESP_OK, "the disarm was refused");
+    ec_rounds(30);
+    from = ft_wire_count();
+    ec_rounds(450);
+    ec_rotation("the inhibit alone", from, ft_wire_count());
+    a = ec_last(0x7FA);
+    CHECK(a != NULL && a->data[1] == 0 && a->data[4] == 1,
+          "0x7FA does not show the module's Off and its reason");
+
+    CHECK(ec_mode(GEN_INHIBIT_OFF, 500) == ESP_OK, "OFF was refused");
+    ec_rounds(2);
+    from = ft_wire_count();
+    ec_rounds(150);
+    CHECK(ft_wire_count() == from, "%d frames with both off", ft_wire_count() - from);
+
+    /* Armed again: B4 still says why it last went to Off. */
+    CHECK(ec_arm(EM_DRY_RUN) == ESP_OK, "the second arm was refused");
+    ec_rounds(150);
+    a = ec_last(0x7FA);
+    CHECK(a != NULL && a->data[1] == 1 && a->data[4] == 1,
+          "0x7FA does not keep the last Off's reason after an arm");
+    CHECK(ec_arm(EM_OFF) == ESP_OK, "the second disarm was refused");
+    teardown();
+    case_end();
+}
+
+/* M8.3, diag/engmon_diag_schema.md: the bytes, written out here by hand. */
+static gi_state_t ec_st;
+
+static void ec_bytes(const char *what, int page, int64_t now, uint32_t id,
+                     const uint8_t want[8])
+{
+    gi_frame_t f;
+    memset(&f, 0, sizeof f);
+    gm_em_diag_page(&ec_st, NULL, now, (uint8_t)page, &f);
+    CHECK(f.id == id && f.dlc == 8 && memcmp(f.data, want, 8) == 0,
+          "%s: 0x%03X, %d bytes, %02X %02X %02X %02X %02X %02X %02X %02X", what,
+          (unsigned)f.id, f.dlc, f.data[0], f.data[1], f.data[2], f.data[3], f.data[4],
+          f.data[5], f.data[6], f.data[7]);
+}
+#define EC_B(...) ((const uint8_t[8]){ __VA_ARGS__ })
+
+static void case_em_diag_bytes(void)
+{
+    const int64_t now = 50000000;
+    em_t *m = &ec_st.em;
+
+    case_begin("engmon 23: 0x7FA and 0x7FB byte by byte (M8.3)");
+    memset(&ec_st, 0, sizeof ec_st);
+    em_init(m);
+    ec_bytes("at boot", 0, now, 0x7FA, EC_B(1, 0, 0x0C, 0, 0, 0, 0, 0));
+    ec_bytes("at boot", 1, now, 0x7FB, EC_B(0, 0, 0x40, 0x1F, 180, 210, 0, 0));
+
+    /* A run. What a start waits for is not shown in one. */
+    m->mode = EM_UNTIL_PASSED;
+    m->off_why = EM_OFF_KEY;
+    m->run.on = true;
+    m->run.wait = EM_WAIT_HOLD;
+    m->run.last_end = EM_END_VCM;
+    m->sig.engine_rpm = 2050;
+    m->torque_mnm = -125;
+    m->running_us = 7199999999LL;
+    m->sig.monitors_seen.have = true;
+    m->sig.monitors_seen.at = now - 500000;
+    m->sig.bit_b7 = true;
+    ec_bytes("a run", 0, now, 0x7FA, EC_B(1, 2, 0x07, 0, 2, 2, 0, 0));
+    ec_bytes("a run", 1, now, 0x7FB, EC_B(0x02, 0x08, 0x3F, 0x1F, 0x60, 210, 0x1F, 0x1C));
+
+    /* Waiting, in a dry run; the monitors' status is 1 us too old, then frozen. */
+    m->mode = EM_DRY_RUN;
+    m->run.on = false;
+    m->sig.bit_b5 = true;
+    ec_bytes("waiting", 0, now + 1, 0x7FA, EC_B(1, 1, 0x08, 5, 2, 2, 0, 0));
+    m->sig.status_frozen = true;
+    ec_bytes("frozen", 0, now, 0x7FA, EC_B(1, 1, 0x08, 5, 2, 2, 0, 0));
+
+    /* A trip: the intercept's own number only with trip 10. */
+    m->trip = EM_TRIP_INTERCEPT;
+    m->ic_reason = 14;
+    ec_bytes("intercept", 0, now, 0x7FA, EC_B(1, 1, 0x08, 0, 2, 2, 10, 14));
+    m->trip = EM_TRIP_LOST_FAULT;
+    ec_bytes("another trip", 0, now, 0x7FA, EC_B(1, 1, 0x08, 0, 2, 2, 9, 0));
+
+    /* The ends of the values. The cap is rounded down below 0 too. */
+    m->sig.engine_rpm = -5;
+    m->torque_mnm = 50000;
+    m->running_us = 70000LL * 1000000;
+    ec_bytes("high", 1, now, 0x7FB, EC_B(0, 0, 0xD0, 0x20, 180, 210, 0xFF, 0xFF));
+    m->sig.engine_rpm = 3000;
+    m->torque_mnm = -40000;
+    m->running_us = 256LL * 1000000;
+    ec_bytes("low", 1, now, 0x7FB, EC_B(0xB8, 0x0B, 0x00, 0x1E, 40, 210, 0x00, 0x01));
+    m->sig.engine_rpm = 2101;
+    m->torque_mnm = 0;
+    ec_bytes("the cap at 2101 rpm", 1, now, 0x7FB, EC_B(0x35, 0x08, 0x40, 0x1F, 79, 210, 0x00, 0x01));
+    case_end();
+}
+
 /* A controller that holds what it is given, for the scheduler alone. */
 static struct
 {
@@ -925,6 +1108,8 @@ int main(void)
     case_em_pending_answer();
     case_em_boot_writes();
     case_em_withdrawn_by_module();
+    case_em_diag_rotation();
+    case_em_diag_bytes();
     printf("\n%s\n", g_fail ? "FAILURES" : "all engine monitor cases pass");
     return g_fail ? 1 : 0;
 }

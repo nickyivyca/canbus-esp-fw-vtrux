@@ -54,6 +54,11 @@ MUTANTS = [
      "            rec = json.load(fh)[\"core\"]\n        if not (isinstance(rec, dict)",
      "            rec = json.load(fh).get(\"core\") or {}\n        if False and not (isinstance(rec, dict)"),
     ("the export records no core", '"core": D.GI_CORE, "interposer"', '"core": {}, "interposer"'),
+    # the engine monitor's own set (2026-12-31)
+    ("the engine monitor's set is the inhibit's", "from_git(repo or repo_root(), ENGMON_DBC_PATH, ENGMON_SCHEMA_PAGES, {})",
+     "from_git(repo or repo_root(), DBC_PATH, SCHEMA_PAGES, UNVERSIONED)"),
+    ("the engine monitor's schema byte is another", 'ENGMON_SCHEMA_PAGES = {0x7FA: ("em_schema_ver", 0)}',
+     'ENGMON_SCHEMA_PAGES = {0x7FA: ("em_mode", 1)}'),
     ("the interposer DBC's sha256 is not compared", '    if got != pin["sha256"]:', "    if False:"),
     ("an unpinned interposer read is allowed",
      '    if pin is None:\n        raise DiagError("%s has no pin',

@@ -92,6 +92,13 @@ engine monitor and one for the inhibit.
   function of a module, in any image.
 - **On the real images of the implementor's `85acbfd9`** (2026-12-31): `man`, `pro_man` and `pro_engmon`
   pass every row that has a reference.
+- **The module's frames** (engine-monitor SPEC M8.3; user, 2026-12-31, Q204). `0x7FA` and `0x7FB` have a
+  DBC, a schema doc and generated tables of their own. Three rows hold them, on every image: the
+  tables regenerate from the DBC byte for byte, the DBC's `DiagSchemaHash` is its layout hash, and the
+  doc states the DBC's version and hash. `test_diag_table_row.py` tests them.
+- **The zero point of the cap** (engine-monitor SPEC M6.3; variant `pro_engmon23`). The name says
+  `_em_z23` if, and only if, every file of the module was compiled with `EM_CAP_ZERO_RPM=2300`, by the
+  build's `compile_commands.json`. `_em` alone is 2100 rpm.
 
 ## Two boards
 

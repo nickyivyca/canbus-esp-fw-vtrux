@@ -37,6 +37,13 @@ the DBC's commit, schema version and layout hash. A Decoder given that identity
 refuses a schema page whose DBC is not that one (SchemaMismatch). A capture with no
 such record (the e3d9437 baseline) is decoded by schema byte alone.
 
+THE ENGINE MONITOR'S FRAMES, 0x7FA and 0x7FB (engine-monitor SPEC M8.3; user, 2026-12-31, Q204),
+have a DBC, a schema version and a schema doc of their own, in gen-inhibit/engine-monitor/diag/.
+engmon_schemas() gives their set, from git, on the same core and by the same rules: 0x7FA B0 is the
+schema byte, and a 0x7FB before the first 0x7FA is UNDECODABLE. They are not in the inhibit's set: that
+one leaves them out, as it leaves out every frame that is not its own. An image without the module
+sends neither. The export for a copy with no git does not carry this set: no bench tool needs it yet.
+
 OFF GIT. The host suite and B15host run on madhouse-debian from tar copies with no
 history, so export() writes the set (one DBC per version, a manifest of commit, version
 and hash, shared/bench's decode.py with its record, the interposer's DBC at its pin, and the run identity
@@ -106,6 +113,11 @@ SCHEMA_SIGNALS = frozenset(n for n, _b in SCHEMA_PAGES.values())
 # Frames outside the schema: frame id -> message name (wican_diag_schema.md, "0x7F0: the
 # RESPOND timing probe"; reviewer, 2026-10-25, reading Q8).
 UNVERSIONED = {0x7F0: "WICAN_Probe"}
+# The engine monitor's own two frames (THE ENGINE MONITOR'S FRAMES, above)
+ENGMON_DBC_PATH = "gen-inhibit/engine-monitor/diag/vtrux-engmon-diag.dbc"
+ENGMON_DOC_PATH = "gen-inhibit/engine-monitor/diag/engmon_diag_schema.md"
+ENGMON_SCHEMA_PAGES = {0x7FA: ("em_schema_ver", 0)}
+ENGMON_IDS = (0x7FA, 0x7FB)
 MANIFEST = "manifest.json"
 INTERPOSER_FILE = "vtrux-interposer-diag.dbc"
 EXPORT_DIR = "diag_schemas"
@@ -399,6 +411,14 @@ def schemas_for(root=None):
     if os.path.isfile(os.path.join(exp, MANIFEST)):
         return SchemaSet.from_export(exp)
     raise DiagError("%s is neither a git worktree nor a copy with %s/%s" % (root, EXPORT_DIR, MANIFEST))
+
+
+def engmon_schemas(repo=None):
+    """The engine monitor's schema set, from git: one DBC per version, each checked as the
+    inhibit's are. Decoder(engmon_schemas()) and decode_pages(frames, engmon_schemas()) decode
+    0x7FA and 0x7FB."""
+    real = _classes(core())[0]
+    return super(SchemaSet, real).from_git(repo or repo_root(), ENGMON_DBC_PATH, ENGMON_SCHEMA_PAGES, {})
 
 
 def run_identity(repo=None, schemas=None):

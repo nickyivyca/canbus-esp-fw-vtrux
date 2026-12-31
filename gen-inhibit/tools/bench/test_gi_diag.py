@@ -259,6 +259,42 @@ def t1():
 
 # ---------------------------------------------------------------- 2. decoding
 
+def t_engmon():
+    """The engine monitor's frames (engine-monitor SPEC M8.3; user, 2026-12-31, Q204), on this repo's own DBC of them.
+    The bytes are written by hand from engmon_diag_schema.md."""
+    own = G.SchemaSet.from_git(REPO)
+    try:
+        em = G.engmon_schemas(REPO)
+    except G.DiagError as e:
+        check("engmon: the set builds from this repo's history", lambda: False, "refused: %s" % e)
+        return
+    check("engmon: one schema, version 1", lambda: em.head_version == 1 and em.get(1).version == 1)
+    status, values = (0x7FA, "0102060001020A06"), (0x7FB, "A406DD1E9BD23D00")
+    first = [(0.0, *values), (0.1, *status), (0.2, *values)]
+    try:
+        pages, d = G.decode_pages(first, em)
+    except G.DiagError as e:
+        check("engmon: 0x7FA B0 is the schema byte: a page of schema 1 decodes", lambda: False, "refused: %s" % e)
+        return
+    check("engmon: a 0x7FB before the first 0x7FA is undecodable, and the next one is not",
+          lambda: isinstance(pages[0][2], G.Undecodable) and len(d.undecodable) == 1 and bool(pages[2][2]), pages)
+    s = {k: str(v) for k, v in pages[1][2].items()}
+    check("engmon: 0x7FA", lambda: s == {
+        "em_schema_ver": "1", "em_mode": "until_passed", "em_run": "0", "em_monitors_live": "1", "em_monitors_done": "one",
+        "em_wait": "none", "em_off_reason": "request", "em_last_end": "vcm", "em_trip": "intercept", "em_trip_intercept": "6"}, s)
+    v = pages[2][2]
+    check("engmon: 0x7FB", lambda: (v["em_engine_rpm"], v["em_torque"], v["em_cap"], v["em_cap_zero_rpm"], v["em_running"])
+          == (1700, -12.375, 37.5, 2100, 61), v)
+    check("engmon: a schema byte 2 is refused", lambda: raises(lambda: G.decode_pages([(0.0, 0x7FA, "0202060001020A06")], em), G.UnknownSchema, "schema byte 2"))
+    mine = [(0.0, 0x7F1, "%02X00030600FF0000" % own.head_version)]
+    got, d2 = G.decode_pages(mine + first, own)
+    check("engmon: the inhibit's set leaves the two frames out, and counts none of them undecodable",
+          lambda: [i for _t, i, _p in got] == [0x7F1] and not d2.undecodable, (got, d2.undecodable))
+    got, d2 = G.decode_pages(mine + first, em)
+    check("engmon: and its set leaves the inhibit's frames undecoded",
+          lambda: not any(p for _t, i, p in got if i == 0x7F1), got)
+
+
 def t2():
     d = G.Decoder(SET2)
     check("2 a schema byte no DBC states is refused",
@@ -659,7 +695,7 @@ def t8():
 
 
 def main():
-    for t in (t1, t2, t3, t4, t5, t6, t7, t8):
+    for t in (t1, t_engmon, t2, t3, t4, t5, t6, t7, t8):
         try:
             t()
         except Exception as e:      # noqa: BLE001

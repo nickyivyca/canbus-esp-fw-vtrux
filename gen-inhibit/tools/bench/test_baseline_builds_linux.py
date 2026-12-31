@@ -196,9 +196,10 @@ def cases(d):
     # this branch merges with or after it); 35 since the WiCAN Pro's 13 pro_* variants (gen-inhibit/implementor
     # 7efe7e02 and b6a2dbac, 2026-12-29); 37 since abortarb and pro_abortarb (spec 12.4's abort in the arbitration
     # field, Q199; gen-inhibit/implementor 3afc2dd7, 2026-12-30); 38 since pro_engmon (the engine monitor
-    # module, Q188; gen-inhibit/implementor fbf35787, 2026-12-30)
-    check("names: the real vtrux_build.json was read (23 variants of the OBD, 15 of the Pro)",
-          (len([n for n in real if not n.startswith("pro_")]), len([n for n in real if n.startswith("pro_")])) == (23, 15),
+    # module, Q188; gen-inhibit/implementor fbf35787, 2026-12-30); 39 since pro_engmon23 (the module with the
+    # other zero point of its cap, engine-monitor SPEC M6.3; gen-inhibit/implementor d7310aa1, 2026-12-31)
+    check("names: the real vtrux_build.json was read (23 variants of the OBD, 16 of the Pro)",
+          (len([n for n in real if not n.startswith("pro_")]), len([n for n in real if n.startswith("pro_")])) == (23, 16),
           real)
     with open(SETTINGS_EXAMPLE, encoding="utf-8") as f:
         gi_images = json.load(f).get("gi_images", "")
