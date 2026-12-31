@@ -264,6 +264,17 @@ def judging():
     v, _why, an, dev = verdict("loses", gap_every=3)
     check("loses: a gap in the tail lets pages win; they are taken off the count", an["classes"]["won"] > 0
           and v == ("PASS" if dev["in_arbitration"] - an["classes"]["won"] >= 200 else "VOID"), (v, an["classes"], dev))
+    fr, dev = wire("wins")
+    check("a correct device mixes no frame", AB.mixed(fr) == [])
+    vcm = next(f[2] for f in fr if f[1] == 0x051)
+    k = next(i for i, f in enumerate(fr) if f[1] in AB.PAGES and f[0] > 30.0)
+    for name, bad in (("a page with a 0x051's data", (fr[k][0], fr[k][1], vcm)), ("a page of 6 bytes", (fr[k][0], fr[k][1], "0102030405ff"))):
+        got = fr[:k] + [bad] + fr[k + 1:]
+        v, why = AB.judge("wins", AB.analyse("wins", got, [], 0.05, 59.9), counts(dev), True, 0)
+        check("%s fails, and is named" % name, v == "FAIL" and "another frame's data" in why[0] and bad[2] in why[0], (v, why))
+    j = next(i for i, f in enumerate(fr) if f[1] == 0x051 and f[0] > 30.0)
+    check("a 0x051 with a payload of no other 0x051 is found", [m[1:] for m in AB.mixed(fr[:j] + [(fr[j][0], 0x051, "080080ffffff")] + fr[j + 1:])]
+          == [["0x051", "080080ffffff"]])
     fr, _dev = wire("loses", seconds=5.0)
     cut = [f for i, f in enumerate(fr) if not (f[1] == AB.FILLER and i > len(fr) // 2 and AB.role_of(f)[0] == "fill")]
     check("frames that the witness lost make no false event", all(e["class"] != "blocked" for e in AB.events(cut, "loses")))
@@ -306,6 +317,10 @@ MUTANTS = [
     ("the same page much later is a copy", "TWICE_S = 0.030", "TWICE_S = 0.300"),
     ("blocked does not fail", '    if c["blocked"]:\n', "    if False:\n"),
     ("bus errors do not fail", '    if an["errors"]:\n', "    if False:\n"),
+    ("a mixed frame does not fail", '    if an["mixed"]:\n', "    if False:\n"),
+    ("a page with a 0x051's data is not found", "(h in seen or len(h) != 16)", "len(h) not in (12, 16)"),
+    ("a page's length is not read", "(h in seen or len(h) != 16)", "h in seen"),
+    ("an odd 0x051 is not found", " or (a == VCM and seen[h] * 10 < most)", ""),
     ("not live does not fail", "    if not live:\n", "    if False:\n"),
     ("twice in loses does not fail", 'if case == "loses" and an["twice"] > c["won"]:', "if False:"),
     ("three times in wins does not fail", 'an["most_copies"] > 2', 'an["most_copies"] > 3'),

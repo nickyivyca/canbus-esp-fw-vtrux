@@ -31,7 +31,10 @@ THE WITNESS (the Kvaser) judges, by ORDER, not by time (its stamps are coarse at
   - loses: the answer goes before the page, and not after the whole tail. A page that still waits when
     the tail ends goes out first and holds up the answer: BLOCKED, a FAIL. No page goes out twice.
     A page that found a gap in the tail won (counted, no fault);
-  - wins: a page goes out once or twice (5.2 item 6), never three times.
+  - wins: a page goes out once or twice (5.2 item 6), never three times;
+  - no frame has another frame's data: no page with a 0x051's data or not 8 bytes long, no 0x051 with
+    a payload that is not one of the slice's (added after the first run on the Pro, 2026-12-30). A page
+    with only some of its bytes changed is not found.
 FROM THE DEVICE'S PAGE, as differences over the case: no skipped answer; INHIBIT live throughout; the
 aborts issued in the arbitration field; in "loses", the longest time from a first abort to a free
 buffer, at most 1 ms (T23: the figure can be too long, never too short). It is a maximum since the
@@ -49,7 +52,8 @@ a page that comes due in the free cycle looks the same.
 
 THE CAN-FAIL is the same build with the abort command taken out. It must FAIL "loses" (BLOCKED). In
 "wins" it gives the same order as a correct one: the page completes, then the answer goes. Only the
-second copy is missing, so "wins" is then VOID, not FAIL.
+second copy is missing, so "wins" is then VOID, not FAIL. (On the Pro, 2026-12-30, it failed "wins"
+too: the device counted three skips within 1 s and latched after 10 s.)
 
     GI_WICAN_SSID=... python3.13 -B abort_arb_bench.py --out <folder> [--cases loses,wins] [--seconds 200]
     python3.13 -B abort_arb_bench.py --judge <record.json>      (a saved run; no bench)
@@ -282,6 +286,18 @@ def twice(frames):
     return out
 
 
+def mixed(frames):
+    """The frames with another frame's data, [t, id, data]: a page whose data is a 0x051's or not 8 bytes long,
+    and a 0x051 whose payload is nearly never seen (the VCM and the answers repeat 16 of them evenly)."""
+    seen = {}
+    for _t, a, h in frames:
+        if a == VCM:
+            seen[h] = seen.get(h, 0) + 1
+    most = max(seen.values(), default=0)
+    return [[round(t, 5), "0x%03X" % a, h] for t, a, h in frames
+            if (a in PAGES and (h in seen or len(h) != 16)) or (a == VCM and seen[h] * 10 < most)]
+
+
 def analyse(case, frames, errs, t0, t1):
     fr = [f for f in frames if t0 <= f[0] < t1]
     ev = events(fr, case)
@@ -293,7 +309,7 @@ def analyse(case, frames, errs, t0, t1):
             "pages": sum(1 for f in fr if f[1] in PAGES), "twice": len(tw), "most_copies": max([c[2] for c in tw] or [1]),
             "answer_after_ms_when_page_after": [ms[0], ms[len(ms) // 2], ms[-1]] if ms else None,
             "tail_before_answer_most": max([e["tail_before_answer"] for e in ev if e["class"] == "after"] or [0]),
-            "first_bad": [e for e in ev if e["class"] in ("blocked", "broken")][:5]}
+            "mixed": mixed(fr), "first_bad": [e for e in ev if e["class"] in ("blocked", "broken")][:5]}
 
 
 def delta(before, after):
@@ -320,6 +336,8 @@ def judge(case, an, dev, live, sender_fail):
         fails.append("%d answers waited for a page behind the whole tail" % c["blocked"])
     if an["errors"]:
         fails.append("%d bus-error frames" % an["errors"])
+    if an["mixed"]:
+        fails.append("%d frames with another frame's data, the first %s %s" % (len(an["mixed"]), an["mixed"][0][1], an["mixed"][0][2]))
     if not live:
         fails.append("the inhibit was not live throughout")
     if case == "loses" and an["twice"] > c["won"]:
@@ -479,7 +497,7 @@ def finish(rec, frames, errs):
         v, why = "VOID", ["the witness: " + rec["witness_void"]]
     rec.update(analysis=an, device=dev, live=live, verdict=v, why=why)
     print("%s: %s: %s" % (rec["case"], v, "; ".join(why)))
-    print("  wire: %s" % json.dumps({k: an[k] for k in ("events", "classes", "leaked", "pages", "twice", "most_copies", "errors", "answers",
+    print("  wire: %s" % json.dumps({k: an[k] for k in ("events", "classes", "leaked", "pages", "twice", "most_copies", "errors", "mixed", "answers",
                                                         "answer_after_ms_when_page_after", "tail_before_answer_most")}))
     print("  device: %s; live %s; sender %s" % (json.dumps(dev), live, json.dumps(rec.get("sender"))))
     return v
