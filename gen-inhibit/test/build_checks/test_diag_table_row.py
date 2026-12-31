@@ -135,6 +135,50 @@ def table_cases(dbc, gen):
     check("no DBC: both rows NO REF", (r[T][0], r[H][0]), ("NO REF", "NO REF"))
 
 
+def engmon_cases(gen):
+    """The engine monitor's frames (engine-monitor SPEC M8.3): the same rows on its own DBC, tables and doc."""
+    T, H, D = B.ENGMON_TABLE_ROW, B.ENGMON_HASH_ROW, B.ENGMON_DOC_ROW
+    repo = os.environ.get("BUILD_CHECKS_REF_REPO") or B.WORKTREE
+    r = rows_of(B.check_engmon_diag, repo)
+    check("the engine monitor: the real tables, DBC and doc of HEAD: three rows pass", (r[T][0], r[H][0], r[D][0]), ("ok",) * 3)
+    d = os.path.join(TMP, "em-ref")
+    dbc, doc = B.reference_file(repo, B.ENGMON_DBC_REL, d), B.reference_file(repo, B.ENGMON_DOC_REL, d)
+    real = B.committed_tables("gi_engmon_diag_table")
+
+    def table(path, committed=real, g=gen):
+        return rows_of(B.check_diag_table, path, committed=committed, gen=g, rows_=(T, H), prefix=B.ENGMON_TABLE_PREFIX, stem="gi_engmon_diag_table")
+    for name in sorted(real):
+        p = os.path.join(TMP, "em-" + name)
+        b = bytearray(open(real[name], "rb").read())
+        k = b.rindex(b"8")
+        b[k:k + 1] = b"9"
+        open(p, "wb").write(bytes(b))
+        r = table(dbc, dict(real, **{name: p}))
+        check("the engine monitor: one byte changed in %s: FAIL naming it" % name, (r[T][0], name in r[T][1], r[H][0]), ("FAIL", True, "ok"))
+    r = table(dbc, {n: p for n, p in zip(sorted(real), (v for _k, v in sorted(B.committed_tables().items())))})
+    check("the engine monitor: the inhibit's tables in its place: FAIL", r[T][0], "FAIL")
+    text, words = open(dbc, encoding="utf-8").read(), open(doc, encoding="utf-8").read()
+    narrowed = text.replace(" SG_ em_running : 48|16@1+", " SG_ em_running : 48|15@1+")
+    if narrowed == text:
+        raise SystemExit("fixture: em_running's line not found in the DBC")
+    for label, t, want in (("the layout moved, the hash restated: table FAIL, hash ok, doc FAIL", restate_hash(narrowed), ("FAIL", "ok", "FAIL")),
+                           ("the layout moved, the hash not restated: hash FAIL", narrowed, ("FAIL", "FAIL", "ok"))):
+        p = os.path.join(TMP, "em-moved.dbc")
+        open(p, "w", encoding="utf-8", newline="").write(t)
+        r = table(p)
+        q = rows_of(B.check_engmon_doc, doc, p)
+        check("the engine monitor: %s" % label, (r[T][0], r[H][0], q[D][0]), want)
+    for label, old, new in (("another version for the byte", "**1**", "**2**"), ("another hash", "`DiagSchemaHash` `4", "`DiagSchemaHash` `5"),
+                            ("no hash", "`DiagSchemaHash`", "the hash")):
+        if words.count(old) != 1:
+            raise SystemExit("fixture: %r is in the doc %d times" % (old, words.count(old)))
+        p = os.path.join(TMP, "em-doc.md")
+        open(p, "w", encoding="utf-8").write(words.replace(old, new))
+        check("the engine monitor: the doc with %s: FAIL" % label, rows_of(B.check_engmon_doc, p, dbc)[D][0], "FAIL")
+    check("the engine monitor: a tree from before its DBC: no row passes",
+          sorted({v[0] for v in (*rows_of(B.check_diag_table, None, committed=real, gen=gen, rows_=(T, H)).values(), *rows_of(B.check_engmon_doc, None, None).values())}), ["NO REF"])
+
+
 def reserved_cases():
     """_decode_emitted's schema 9 row, on goldens written here (B.PROJECT pointed at them)."""
     R = B.RESERVED_ROW
@@ -177,6 +221,7 @@ def main():
             return 2
         gen = os.path.join(B._diag_host().diag_dir(), "tools", "diag_table_gen.py")
         table_cases(dbc, gen)
+        engmon_cases(gen)
         reserved_cases()
     finally:
         gi_paths.remove_tree(TMP)

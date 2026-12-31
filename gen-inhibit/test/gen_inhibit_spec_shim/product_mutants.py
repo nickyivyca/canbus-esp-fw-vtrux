@@ -16,6 +16,7 @@ mutants of the shipped code, each run through the tester's probe cases.
     python3.13 -B product_mutants.py --arm [--only X59] [--keep]       (2026-12-29, arm_test.c, both builds)
     python3.13 -B product_mutants.py --abort [--only X70] [--keep]     (2026-12-30, abort_test.c)
     SPEC_BOARD=wican_pro python3.13 -B product_mutants.py --engmon [--only X74] [--keep]  (2026-12-30, engmon_test.c)
+    SPEC_BOARD=wican_pro python3.13 -B product_mutants.py --engmon-diag [--only X140]     (2026-12-31, engmon_diag_check.py)
 SPEC_BOARD in the environment names the board's configuration (build.sh; wican_v3 without it).
 
 --fixbatch (2026-12-09): the can-fail of fixbatch_test.c (the gate review fix batch's
@@ -560,6 +561,35 @@ def t_mutants(path=IMPL_MUTATE, prefix="T"):
     return out, skipped
 
 
+# --engmon-diag (2026-12-31, engine-monitor SPEC M8.3; user, Q204): the can-fail of engmon_diag_check.py, on the
+# frames 0x7FA and 0x7FB. Only that judge decides here, not engmon_test.c's own lines.
+_EDIAG = "firmware/main/gi_engmon_diag.c"
+_ETAB = "firmware/main/gi_engmon_diag_table.c"
+_S, _V = "    em_dbc_FIT_CAP(raw, ENGMON_Status, ", "    em_dbc_FIT_CAP(raw, ENGMON_Values, "
+ENGDIAG_TESTER_MUT = {
+    "X140_mode_always_dry_run": (_EDIAG, [(_S + "em_mode, (uint32_t)m->mode);", _S + "em_mode, m->mode ? 1u : 0u);")]),
+    "X141_run_is_armed": (_EDIAG, [("em_run, m->run.on);", "em_run, m->mode != EM_OFF);")]),
+    "X142_live_is_always": (_EDIAG, [("em_monitors_live, em_monitors_live(&m->sig, now));", "em_monitors_live, 1);")]),
+    "X143_not_received_reads_none": (_EDIAG, [("em_monitors_done, em_monitors_done(&m->sig));", "em_monitors_done, em_monitors_done(&m->sig) % 3u);")]),
+    "X144_the_wait_not_the_shown_one": (_EDIAG, [("(uint32_t)em_shown_wait(m));", "0u);")]),
+    "X145_off_reason_gone_while_armed": (_EDIAG, [("(uint32_t)m->off_why);", "m->mode == EM_OFF ? (uint32_t)m->off_why : 0u);")]),
+    "X146_last_end_only_with_no_run": (_EDIAG, [("(uint32_t)m->run.last_end);", "m->run.on ? 0u : (uint32_t)m->run.last_end);")]),
+    "X147_trip_gone_when_off": (_EDIAG, [(_S + "em_trip, (uint32_t)m->trip);", _S + "em_trip, m->mode ? (uint32_t)m->trip : 0u);")]),
+    "X148_the_intercepts_trip_left_out": (_EDIAG, [("(uint32_t)(m->trip == EM_TRIP_INTERCEPT ? m->ic_reason : 0));", "0u);")]),
+    "X149_speed_below_0_is_large": (_EDIAG, [("em_engine_rpm, from_zero(m->sig.engine_rpm));", "em_engine_rpm, (uint32_t)m->sig.engine_rpm);")]),
+    "X150_torque_sign": (_EDIAG, [("(m->torque_mnm + TORQUE_OFFSET_MNM)", "(TORQUE_OFFSET_MNM - m->torque_mnm)")]),
+    "X151_torque_offset": (_EDIAG, [("#define TORQUE_OFFSET_MNM   1000000", "#define TORQUE_OFFSET_MNM   1001000")]),
+    "X152_cap_rounded_up": (_EDIAG, [("(cap + CAP_OFFSET_MNM) / CAP_COUNT_MNM", "(cap + CAP_OFFSET_MNM + CAP_COUNT_MNM - 1) / CAP_COUNT_MNM")]),
+    "X153_cap_zero_in_rpm": (_EDIAG, [("EM_CAP_ZERO_RPM / CAP_ZERO_COUNT_RPM);", "EM_CAP_ZERO_RPM / 100);")]),
+    "X154_running_in_100_ms": (_EDIAG, [("from_zero(m->running_us / 1000000));", "from_zero(m->running_us / 100000));")]),
+    "X155_schema_byte": (_EDIAG, [("em_schema_ver, em_dbc_SCHEMA_VERSION);", "em_schema_ver, em_dbc_SCHEMA_VERSION + 1);")]),
+    "X156_the_two_ids_exchanged": (_ETAB, [('"ENGMON_Status", 0x7FAu,', '"ENGMON_Status", 0x7FBu,'), ('"ENGMON_Values", 0x7FBu,', '"ENGMON_Values", 0x7FAu,')]),
+    "X157_dlc_7": (_EDIAG, [("    f->dlc = msg->dlc;\n", "    f->dlc = 7;\n")]),
+    "X158_one_page_of_the_two": ("firmware/main/gen_inhibit_core.c", [("        st->diag_page = (uint8_t)((st->diag_page + 1) % page_count());\n",
+        "        st->diag_page = (uint8_t)((st->diag_page + 1) % page_count());\n        if (page_count() == 7 && st->diag_page == 1) st->diag_page = 2;\n")]),
+}
+
+
 def make_copy(dst):
     """The project folder's parts build.sh compiles, at the same relative paths."""
     shutil.copytree(os.path.join(PROJECT, "firmware", "main"), os.path.join(dst, "firmware", "main"))
@@ -612,9 +642,10 @@ def apply(dst, f, edits):
     return None
 
 
-def run_cases(dst, env, test="probe_test.c", args=None):
+def run_cases(dst, env, test="probe_test.c", args=None, judge=None):
     """Build the test (probe_test.c by default) in the copy and run every case:
-    (RESULT lines, build log)."""
+    (RESULT lines, build log). judge: a script of this folder that runs the test's cases itself and
+    prints the RESULT lines, in place of the test's own."""
     spec = os.path.join(dst, "test", "gen_inhibit_spec_shim")
     exe = os.path.join(spec, test[:-2] + "_bin")
     b = subprocess.run("NN_TEST=%s bash build.sh %s %s" % (test, exe, host_env.PROBE_BUILD_ARGS if args is None
@@ -622,6 +653,10 @@ def run_cases(dst, env, test="probe_test.c", args=None):
                        shell=True, cwd=spec, capture_output=True, text=True, env=env)
     if b.returncode or not os.path.exists(exe):
         return [], (b.stdout + b.stderr)[-400:]
+    if judge:
+        r = subprocess.run([sys.executable, "-B", os.path.join(HERE, judge), exe], capture_output=True, text=True, env=env)
+        res = [ln for ln in r.stdout.splitlines() if ln.startswith("RESULT ")]
+        return res, "" if res else r.stderr[-300:]
     cases = subprocess.run([exe], capture_output=True, text=True, env=env).stdout.split()
     res = []
     for c in cases:
@@ -642,7 +677,13 @@ def main(argv):
         only = set(argv[argv.index("--only") + 1].split(","))
     fixbatch = "--fixbatch" in argv
     left = []
-    if "--engmon" in argv:
+    if "--engmon-diag" in argv:
+        if os.environ.get("SPEC_BOARD") != "wican_pro":
+            print("ERROR    --engmon-diag needs SPEC_BOARD=wican_pro: only the WiCAN Pro has the module; nothing run")
+            return 2
+        muts, skipped = dict(ENGDIAG_TESTER_MUT), []
+        test, builds = "engmon_test.c", [host_env.ENGMON_BUILD_ARGS]
+    elif "--engmon" in argv:
         if os.environ.get("SPEC_BOARD") != "wican_pro":
             print("ERROR    --engmon needs SPEC_BOARD=wican_pro: only the WiCAN Pro has the module; nothing run")
             return 2
@@ -726,7 +767,7 @@ def main(argv):
         out, logs = [], []
         for bargs in builds:
             t, b = bargs if isinstance(bargs, tuple) else (test, bargs)
-            res, log = run_cases(d, env, t, b)
+            res, log = run_cases(d, env, t, b, "engmon_diag_check.py" if "--engmon-diag" in argv else None)
             out += res
             if log or not res:
                 logs.append(log or "no RESULT line from the build with %r" % (bargs,))

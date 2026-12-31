@@ -78,7 +78,8 @@ SHARED_BUILT = ["can_port/can_port.c", "can_port/can_stock.c", "twai_port/twai_p
                 "twai_port/test/twai_fake.c", "state_copy/state_copy.c"]
 # engmon_test's (2026-12-30), in the WiCAN Pro's configuration only
 ENGMON_BUILT = [MAIN + "/gi_engmon.c", MAIN + "/gi_engmon_page.c", MAIN + "/gi_engmon_web.c",
-                MAIN + "/gi_engmon_module.c", MAIN + "/gi_engmon_dev.c"]     # its adapter and its requests, spec 3.4
+                MAIN + "/gi_engmon_module.c", MAIN + "/gi_engmon_dev.c",     # its adapter and its requests, spec 3.4
+                MAIN + "/gi_engmon_diag.c", MAIN + "/gi_engmon_diag_table.c"]    # its diag frames, M8.3
 # build.sh's SPEC_BOARD, and the register file it compiles for it (2026-12-29)
 BOARDS = {"wican_v3": "twai_port/twai_port_ll_esp32c3.c", "wican_pro": "twai_port/twai_port_ll_esp32s3.c"}
 WICAN_REF = os.path.join(REPO, "test", "gen_inhibit_shim", "wican_ref.py")
@@ -361,6 +362,8 @@ def main():
     # (engine-monitor SPEC M8, SPEC 8.1 and 9.3: the engine monitor module in the whole firmware;
     # user, Q188), into engmon.txt. No WiCAN OBD image has the module.
     engmon = (("engmon", "engmon_test.c", host_env.ENGMON_BUILD_ARGS),) if a.board == "wican_pro" else ()
+    # Since 2026-12-31 engmon_diag_check.py on the same binary, into engmon_diag.txt: the module's
+    # frames 0x7FA and 0x7FB against the status page (engine-monitor SPEC M8.3; user, Q204).
     for label, test, args in engmon + (("force", "force_test.c", host_env.FORCE_BUILD_ARGS),
                               ("force_plain", "force_test.c", ""), ("boot_sha", "boot_sha_test.c", ""),
                               ("failcount", "failcount_test.c", ""), ("hold", "hold_test.c", ""),
@@ -372,8 +375,17 @@ def main():
         work = host_env.scratch_dir("spec_shim_run")
         fo = host_env.build_path(os.path.join(work, label), a.local)
         rc, out = build('cd "%s" && NN_TEST=%s bash build.sh "%s" %s 2>&1 | grep -ci error; for c in $("%s"); '
-                        'do echo "=== $c"; timeout 600 "%s" $c; echo "=== rc $?"; done; rm -f "%s"'
-                        % (here, test, fo, args, fo, fo, fo))
+                        'do echo "=== $c"; timeout 600 "%s" $c; echo "=== rc $?"; done; %s rm -f "%s"'
+                        % (here, test, fo, args, fo, fo,
+                           'echo "=== engmon_diag_check"; "%s" -B engmon_diag_check.py "%s" 2>&1;' % (sys.executable, fo)
+                           if label == "engmon" else "", fo))
+        if label == "engmon":
+            out, diag = out.split("=== engmon_diag_check\n", 1) if "=== engmon_diag_check\n" in out else (out, "")
+            open(os.path.join(a.out, "engmon_diag.txt"), "w", encoding="utf-8", newline="\n").write(diag)
+            dres = [ln.split(" ", 4) for ln in diag.splitlines() if ln.startswith("RESULT ")]
+            if not dres:
+                fails.append("no RESULT line from engmon_diag_check: it did not run")
+            res += dres
         try:
             os.rmdir(work)
         except OSError:
@@ -432,7 +444,7 @@ def main():
                "and spec 11 a status reading is one snapshot (page_test), "
                "and spec 3 and 8.1 who owns the bus during a bring-up (arm_test), "
                "and spec 5.2 items 4 and 9 the abort on each chip (abort_test), "
-               "and, on the WiCAN Pro only, engine-monitor SPEC M8 (engmon_test), "
+               "and, on the WiCAN Pro only, engine-monitor SPEC M8 (engmon_test, engmon_diag_check), "
                "and the shortest truck gaps (gaps_sched_test, gaps_test), run %s"
                % ident["started"],
                "board: %s's configuration" % a.board,
