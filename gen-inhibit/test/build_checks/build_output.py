@@ -1512,7 +1512,11 @@ def listed_modules(text):
 DECIDES_ROW = "a module only decides: no board, driver, clock, web or flash header"
 C_HEADERS = {"stdint.h", "stdbool.h", "stddef.h", "string.h", "inttypes.h", "limits.h", "assert.h", "math.h", "type_traits"}
 PACKER = {"diag_pack.h"}
+# The device side of a module's requests, *_web.* and *_dev.*, is on the shared part's side (gen-inhibit reviewer,
+# 2026-12-31): it is not held to this row, and no file that decides may include it, whatever is in it.
 DECIDES = {"ENGMON": ("gi_engmon.c", "gi_engmon_module.c"), "INHIBIT": ("gi_inhibit.c", "gi_inhibit_module.c")}
+DECIDES_SHARED = ("gi_signals.c", "gi_intercept.c")     # what they decide with
+DEVICE_SIDE = ("_web.h", "_dev.h")
 
 
 def included(name, read):
@@ -1536,9 +1540,10 @@ def included(name, read):
     return out
 
 
-def decides_row(read, decides=DECIDES):
+def decides_row(read, decides=None):
     """(row, ok, detail): spec 3.4, on each file of `decides` that the tree has. Pure (test_engmon_row.py)."""
     bad, n, gone = [], 0, []
+    decides = decides or dict(DECIDES, **{"": DECIDES_SHARED})
     for mod, files in sorted(decides.items()):
         for f in files:
             if read(f) is None:
@@ -1546,14 +1551,13 @@ def decides_row(read, decides=DECIDES):
                 continue
             n += 1
             for h, by in sorted(included(f, read).items()):
-                if h not in C_HEADERS | PACKER and read(h) is None:
+                if h.endswith(DEVICE_SIDE) or h not in C_HEADERS | PACKER and read(h) is None:
                     bad.append("%s includes %s%s" % (f, h, " through %s" % by if by != f else ""))
     if bad:
         return DECIDES_ROW, False, "; ".join(bad[:6]) + (" and %d more" % (len(bad) - 6) if len(bad) > 6 else "")
     if gone:
         return DECIDES_ROW, None, "no %s in firmware/main" % ", ".join(gone)
-    return DECIDES_ROW, True, "%d files of %s; they include only the core's files, C headers and the packer" % (
-        n, " and ".join(MODULES[m]["what"] for m in sorted(decides)))
+    return DECIDES_ROW, True, "%d files; they include only the core's files, C headers and the packer" % n
 
 
 def main_text(name, main=None):

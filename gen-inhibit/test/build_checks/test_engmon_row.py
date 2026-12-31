@@ -241,9 +241,15 @@ INH = (
 BASE = {"gi_engmon.c": '#include <string.h>\n#include "gi_engmon.h"\n', "gi_engmon.h": "#include <stdint.h>\n",
         "gi_engmon_module.c": '#include "gen_inhibit_core.h"\n', "gen_inhibit_core.h": '#include "gi_types.h"\n',
         "gi_types.h": "#include <stdbool.h>\n", "gi_inhibit.c": '#include "gi_inhibit.h"\n', "gi_inhibit.h": '#include "gi_types.h"\n',
-        "gi_inhibit_module.c": '#include "gen_inhibit_core.h"\n#include "gi_diag_table.h"\n', "gi_diag_table.h": '#include "diag_pack.h"\n'}
+        "gi_inhibit_module.c": '#include "gen_inhibit_core.h"\n#include "gi_diag_table.h"\n', "gi_diag_table.h": '#include "diag_pack.h"\n',
+        "gi_signals.c": '#include "gi_types.h"\n', "gi_intercept.c": '#include "gi_types.h"\n', "gi_engmon_dev.h": "#include <stdint.h>\n",
+        "gi_engmon_web.h": "", "gi_inhibit_dev.c": '#include "can.h"\n#include "esp_timer.h"\n'}
 TREES = (
-    ("a tree as it must be", {}, True, "4 files"),
+    ("a tree as it must be", {}, True, "6 files"),
+    ("the device side of a request, with nothing bad in it", {"gi_engmon_module.c": '#include "gi_engmon_dev.h"\n'}, False, "includes gi_engmon_dev.h"),
+    ("a web header, one header down", {"gen_inhibit_core.h": '#include "gi_engmon_web.h"\n'}, False, "gi_engmon_web.h through gen_inhibit_core.h"),
+    ("the clock in the shared signals", {"gi_signals.c": '#include "esp_timer.h"\n'}, False, "gi_signals.c includes esp_timer.h"),
+    ("the CAN port in the intercept", {"gi_intercept.c": '#include "can_port.h"\n'}, False, "gi_intercept.c includes can_port.h"),
     ("a comment that names one", {"gi_inhibit.c": '/* not\n#include "esp_timer.h"\n*/\n#include "gi_inhibit.h"\n'}, True, ""),
     ("the clock", {"gi_inhibit.c": '#include "esp_timer.h"\n'}, False, "gi_inhibit.c includes esp_timer.h"),
     ("the CAN driver, two headers down", {"gi_types.h": '#include "driver/twai.h"\n'}, False, "driver/twai.h through gi_types.h"),
@@ -356,6 +362,8 @@ MUTANTS = [
     ("an include by a macro passes", 'h = h.group(1) if h else "a macro: %s" % m.group(1).strip()', 'h = h.group(1) if h else "stdint.h"'),
     ("time.h let through", 'C_HEADERS = {"stdint.h",', 'C_HEADERS = {"time.h", "stdint.h",'),
     ("the monitor's adapter not read", '"ENGMON": ("gi_engmon.c", "gi_engmon_module.c")', '"ENGMON": ("gi_engmon.c",)'),
+    ("a header of the device side passes when it is clean", "if h.endswith(DEVICE_SIDE) or h not in", "if h not in"),
+    ("the shared signals and the intercept not read", 'dict(DECIDES, **{"": DECIDES_SHARED})', "DECIDES"),
     ("a file that has gone passes", '        return DECIDES_ROW, None, "no %s in', '        return DECIDES_ROW, True, "no %s in'),
     ("a new module goes unseen", "    unknown = [m for m in names if m not in MODULES or m not in DECIDES]\n", "    unknown = []\n"),
     ("no list passes", "    row(LISTED_ROW, bool(names) and not unknown,", "    row(LISTED_ROW, not unknown,"),
