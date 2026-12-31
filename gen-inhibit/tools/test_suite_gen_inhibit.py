@@ -493,16 +493,16 @@ def test_suites(settings, shas):
           and hcf[0].argv[-1] == "HOLDcanfail" and "HOLDcanfail_hold_flash.txt" in hcf[0].outputs
           and getattr(hcf[0].judge, "__name__", None) == "exit_code_judge" and hcf[0].cls == "wallclock",
           hcf and (hcf[0].argv, hcf[0].outputs))
-    # the step lines themselves (bench/ is this folder's): the eight hold cases, read from interlock_bench.py's
+    # the step lines themselves (bench/ is this folder's): the nine hold cases, read from interlock_bench.py's
     # HOLD_CASES as text (importing it would load the DBCs), and hold_flash.py with its exit
     sh = open(os.path.join(HERE, "bench", "baseline_b_hand.sh"), encoding="utf-8").read()
     ib = open(os.path.join(HERE, "bench", "interlock_bench.py"), encoding="utf-8").read()
     hc = re.search(r"\nHOLD_CASES = \((.*?)\)\n", ib, re.S)
     hold_cases = sorted(re.findall(r'"([a-z0-9-]+)"', hc.group(1))) if hc else None
     hold_line = re.search(r"\n    HOLD\)[^\n]*\n(.*?);;", sh, re.S)
-    check("bench: baseline_b_hand.sh HOLD runs exactly interlock_bench's HOLD_CASES (8); HOLDflash runs "
+    check("bench: baseline_b_hand.sh HOLD runs exactly interlock_bench's HOLD_CASES (9); HOLDflash runs "
           "hold_flash.py and its exit fails the script",
-          hold_line is not None and hold_cases and len(hold_cases) == 8
+          hold_line is not None and hold_cases and len(hold_cases) == 9
           and sorted(re.findall(r"\b(?:hold-[a-z0-9]+|gate-fc-high)\b", hold_line.group(1))) == hold_cases
           and "hold_flash.py --out" in sh and '[ "${HOLDFLASH_RC:-0}" -eq 0 ]' in sh
           and 'hold_flash.py --out "$D" --can-fail' in sh and '[ "${HOLDCANFAIL_RC:-0}" -eq 0 ]' in sh,
