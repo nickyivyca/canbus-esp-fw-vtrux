@@ -28,9 +28,16 @@
  *   em_upload     M8.5: an update is refused while the module is armed, and not after a disarm
  *   em_busy       M8.6, goal 2: with the inhibit answering, no run and no trip; `intercept_busy`
  *
+ *   em_diag_when  M8.3, engmon_diag_schema.md: the seven pages, every 1.2 s, while either is armed
+ *   em_diag_names M8.3: a state for every value of 0x7FA's names
+ *
+ * THE DIAG FRAMES 0x7FA AND 0x7FB (M8.3; user, 2026-12-31, Q204) are judged by engmon_diag_check.py, with
+ * cantools and the module's own DBC. For it, EM_DIAG=1 in the environment makes every case print a line for each
+ * diag frame that the driver takes, with the page's object from just before and just after it. Without it nothing
+ * is printed, and em_diag_when and em_diag_names judge only that they reached their states.
+ *
  * Not here: 405, which the real server gives (here: that no other method is registered); the flash
- * writers of SPEC 5.1 item 3, which ask gen_inhibit_owns_bus() (em_upload reads it); M8.3's diag frame,
- * which has no ID yet.
+ * writers of SPEC 5.1 item 3, which ask gen_inhibit_owns_bus() (em_upload reads it).
  *
  * One line per verdict: RESULT <case> <req> PASS|NOT-AS-SPECIFIED|VOID <detail>.
  * Exit 0 only when every line is PASS.
@@ -141,14 +148,17 @@ static const httpd_uri_t SET_URI = { .uri = "/gen_inhibit_set", .method = HTTP_P
 
 /* A POST: the status, or 404 for a URI that is not registered. -1: not one answer, or a handler that
  * did not return ESP_OK (the server would then close the socket, and the answer may be lost). */
+static void watch(void);
 static int post(const char *uri, const char *query)
 {
+    watch();
     memset(&g_resp, 0, sizeof g_resp);
     for (int i = 0; i < g_uris; i++)
     {
         if (strcmp(g_uri[i].uri, uri) || g_uri[i].method != HTTP_POST) continue;
         httpd_req_t r = { .query = query };
         const esp_err_t e = g_uri[i].handler(&r);
+        watch();
         return e == ESP_OK && g_resp.answers == 1 ? g_resp.status : -1;
     }
     return 404;
@@ -223,8 +233,36 @@ static double nm_of(const uint8_t *d) { return ((d[1] | d[2] << 8) - 32768) / 8.
 /* The torque that the inverter was told last: the device's answer, if one came after the VCM's. */
 static double g_told;
 
+/* EM_DIAG: the page's object now, and what engmon_diag_check.py judges the diag frames by (see the header). */
+static int  g_watch = -1, g_seen;
+static char g_was[900], g_last_off[32] = "boot";
+
+static void watch(void)
+{
+    if (g_watch < 0) g_watch = getenv("EM_DIAG") != NULL;
+    if (!g_watch) return;
+    const char *p = page(), *q = strstr(p, "\"engine_monitor\":{"), *end = q ? strchr(q, '}') : NULL;
+    char now[900] = "none";
+    if (end) snprintf(now, sizeof now, "%.*s", (int)(end + 1 - q - (int)strlen("\"engine_monitor\":")), q + strlen("\"engine_monitor\":"));
+    const char *why = em_of(p, "off_reason");
+    for (; g_seen < twai_fake_sent_count(); g_seen++)
+    {
+        const twai_fake_frame_t *f = twai_fake_sent(g_seen);
+        if (f->id < 0x7F0 || f->id > 0x7FF) continue;
+        printf("DIAG %lld %03X %d%d%d ", (long long)f->t_queued, (unsigned)f->id, f->dlc, f->extd, f->rtr);
+        for (int i = 0; i < f->dlc && i < 8; i++) printf("%02x", f->data[i]);
+        printf(" %ld %s %s %s %s\n", own("mode"), g_last_off, why[0] && why[0] != '?' ? why : "-", g_was[0] ? g_was : now, now);
+    }
+    if (why[0] && why[0] != '?') snprintf(g_last_off, sizeof g_last_off, "%s", why);
+    snprintf(g_was, sizeof g_was, "%s", now);
+}
+/* A mode change waits for the worker, on a quiet bus: look right after it. */
+static esp_err_t set_mode(gen_inhibit_mode_t m, uint32_t us) { watch(); const esp_err_t e = gen_inhibit_set_mode(m, us); watch(); return e; }
+#define gen_inhibit_set_mode set_mode
+static void mark(const char *what) { watch(); if (g_watch > 0) printf("MARK %lld %s\n", (long long)ft_now(), what); }
+
 /* A frame of the truck; none of the ID that a case takes away (T.lost). */
-static void put(uint32_t id, const uint8_t *d, uint8_t dlc) { if (id != T.lost) ft_deliver(id, d, dlc); ft_run(300); }
+static void put(uint32_t id, const uint8_t *d, uint8_t dlc) { if (id != T.lost) ft_deliver(id, d, dlc); ft_run(300); watch(); }
 
 /* 10 ms of the bus; 80 ms on a slow one (T.slow), where every message comes once in that time, still
  * under each limit of M4 and M7 for a lost signal. */
@@ -257,10 +295,12 @@ static void ten_ms(void)
     put(0x051, d, T.vcm_dlc ? (uint8_t)T.vcm_dlc : 6);
     for (int i = sent; i < twai_fake_sent_count(); i++)
         if (twai_fake_sent(i)->id == 0x051) g_told = nm_of(twai_fake_sent(i)->data);
+    watch();
     if (T.hold) return;
     if (T.slow) ft_run(t0 + 80 * MS - ft_now());
     /* the truck's other traffic, if a case asks for it: the worker sees a completion when a frame wakes it */
     while (ft_now() < t0 + 10 * MS) { if (T.traffic) { memset(d, 0, 8); put(0x120, d, 8); } ft_run(T.traffic ? 200 : 500); }
+    watch();
 }
 
 static void drive(double s) { for (int i = 0; i < (int)(s * 100 + 0.5); i++) ten_ms(); }
@@ -290,7 +330,7 @@ static bool to_run(const char *cs, const char *mode);
 
 static bool down(void) { return !twai_fake_installed() && !can_is_enabled() && !gen_inhibit_owns_bus(); }
 static bool up(void) { return twai_fake_installed() && twai_fake_mode() == TWAI_MODE_NORMAL && gen_inhibit_owns_bus(); }
-static void settle(void) { for (int i = 0; i < 200; i++) ft_run(100); }
+static void settle(void) { for (int i = 0; i < 200; i++) { ft_run(100); watch(); } }
 
 /* -------------------------------------------------------------------- cases -- */
 
@@ -457,10 +497,15 @@ static void em_releases(void)
     judge(cs, "latches", d0 == 0 && own("disabled") == 1 && !strcmp(why, "m_mode"), D);
     judge(cs, "run_goes_on", is("run", "true") && is("trip", ""), D);
     drive(5.0);
-    int other = 0, answers = 0;
-    for (int i = 0; i < twai_fake_sent_count(); i++) if (twai_fake_sent(i)->id == 0x051) answers++; else other++;
-    SAY("the whole case, over 6 s: %d answers, %d frames of another ID (want more than 500, 0: no diag page)", answers, other);
-    judge(cs, "no_diag_page", answers > 500 && other == 0, D);
+    int other = 0, answers = 0, diag = 0;
+    for (int i = 0; i < twai_fake_sent_count(); i++)
+    {
+        const uint32_t id = twai_fake_sent(i)->id;
+        if (id == 0x051) answers++; else if ((id >= 0x7F1 && id <= 0x7F3) || (id >= 0x7F8 && id <= 0x7FB)) diag++; else other++;
+    }
+    /* until 2026-12-31 no page went out here; since M8.3's frames all seven do, with the module alone armed too */
+    SAY("the whole case, over 6 s: %d answers, %d diag pages, %d frames of another ID (want more than 500, more than 30, 0)", answers, diag, other);
+    judge(cs, "only_answers_and_pages", answers > 500 && diag > 30 && other == 0, D);
 
     /* Recorded, not judged: SPEC 5.1 item 4 names the inhibit's answers, not the module's. With the inhibit
      * in PASSIVE the diag pages go out during a run: how long after the last answer was complete. */
@@ -956,6 +1001,9 @@ static void em_time(void)
     SAY("after %.2f s: mode %s, off_reason %s, running_ms %s, trip '%s' (want off after 7200 s, within 1 s, time_limit)", s, em("mode"),
         em("off_reason"), em("running_ms"), em("trip"));
     judge(cs, "time_limit", is("mode", "off") && is("off_reason", "time_limit") && s >= 7199.0 && s <= 7201.0 && is("trip", ""), D);
+    T.slow = false;                             /* for the diag frames: they go out while the inhibit is armed */
+    gen_inhibit_set_mode(GEN_INHIBIT_PASSIVE, 500);
+    drive(1.5);
 }
 
 static void em_dry(void)
@@ -1106,6 +1154,106 @@ static void em_busy(void)
     printf("REPORT em_busy after: inhibit_live %ld, run %s, wait '%s', answers with a torque %d\n", own("inhibit_live"), em("run"), em("wait"), torque);
 }
 
+/* When the pages go out (engmon_diag_schema.md, "When they are sent"). Judged by engmon_diag_check.py. */
+static void em_diag_when(void)
+{
+    const char *cs = "em_diag_when";
+    setup();
+    mark("off");
+    drive(3.0);
+    mark("dry_run_alone");
+    const int a = post(ARM, "mode=dry_run");
+    drive(12.0);
+    const bool dry = is("run", "true") && own("mode") == 0;
+    mark("until_passed_alone");
+    const int b = post(ARM, "mode=until_passed");
+    drive(12.0);
+    const bool run = is("run", "true") && own("mode") == 0;
+    mark("both");
+    gen_inhibit_set_mode(GEN_INHIBIT_PASSIVE, 500);
+    drive(12.0);
+    const bool both = own("mode") == GEN_INHIBIT_PASSIVE && is("mode", "until_passed");
+    mark("inhibit_alone");
+    post(DISARM, NULL);
+    drive(12.0);
+    const bool inh = own("mode") == GEN_INHIBIT_PASSIVE && is("mode", "off");
+    mark("off_again");
+    gen_inhibit_set_mode(GEN_INHIBIT_OFF, 500);
+    drive(3.0);
+    mark("silent_bus");
+    const int c = post(ARM, "mode=dry_run");
+    for (int i = 0; i < 1200; i++) { ft_run(10 * MS); watch(); }
+    mark("end");
+    SAY("armed %d %d %d; dry run alone %d, a run alone %d, both %d, the inhibit alone %d (want 200 200 200, 1 1 1 1)", a, b, c, dry, run, both, inh);
+    judge(cs, "states", a == 200 && b == 200 && c == 200 && dry && run && both && inh, D);
+}
+
+/* A state for each value of 0x7FA's names, each for longer than the frame's 1.2 s. The inhibit is in PASSIVE, so the
+ * frames go out with the module Off too. time_limit is em_time's, intercept_busy em_busy's. */
+static void em_diag_names(void)
+{
+    const char *cs = "em_diag_names";
+    const double S = 1.5;
+    int bad = 0;
+    setup();
+    gen_inhibit_set_mode(GEN_INHIBIT_PASSIVE, 500);
+    drive(S);                                                                   /* off, boot */
+    T.lost = 0x054;
+    drive(1.0);
+    post(ARM, "mode=until_passed");
+    drive(S); bad += !is("wait", "signals");
+    truck(); T.b0 = 0x08;   drive(S); bad += !is("wait", "vcm_idle");
+    truck(); T.rpm = 2400;  drive(S); bad += !is("wait", "engine_speed");
+    truck(); T.road = 4000; drive(S); bad += !is("wait", "road_speed");
+    for (int i = 0; i < 8; i++) { truck(); T.b0 = 0x08; drive(0.3); truck(); drive(0.9); }      /* hold */
+    bad += !is("wait", "hold");
+    truck(); bad += drive_until("run", "true", 3.0) < 0; drive(S);
+    T.b0 = 0x08; drive(S); bad += !is("last_end", "vcm");
+    truck(); bad += drive_until("run", "true", 3.0) < 0;
+    T.road = 3800; drive(S); bad += !is("last_end", "road_speed");
+    truck(); bad += drive_until("run", "true", 3.0) < 0;
+    T.lost = 0x054; drive(0.3); truck(); T.b0 = 0x08; drive(S); bad += !is("last_end", "speed_old");
+    truck(); T.b0 = 0x08; T.monitors = true; drive(S); bad += !is("monitors_done", "0");
+    T.b5 = 1; drive(S); bad += !is("monitors_done", "1");
+    T.scan = 1; drive(S); bad += !is("monitors_live", "false");
+    T.scan = 0; T.b7 = 1; drive(S); bad += !is("off_reason", "passed");
+    truck(); T.monitors = true; drive(0.3);                                     /* the bits back to 0 */
+    static const char *const MODE[] = { "mode=dry_run", "mode=until_passed" };
+    for (int i = 0; i < 2; i++) { post(ARM, MODE[i]); bad += drive_until("run", "true", 3.0) < 0; T.rpm = 1700; drive(S); T.rpm = 1951; drive(S); T.rpm = 1800; }
+    post(DISARM, NULL); drive(S); bad += !is("off_reason", "request");
+    post(ARM, MODE[1]); drive(0.2); T.key = 0; drive(S); bad += !is("off_reason", "key_off");
+    T.key = 1; drive(0.2);
+    post(ARM, MODE[1]); drive(0.2); lose(1); drive(0.2);
+    gen_inhibit_set_mode(GEN_INHIBIT_PASSIVE, 500); drive(S); bad += !is("off_reason", "bus_lost");
+    static const struct { const char *trip; uint32_t lost; int rpm; double gen_off, s; } N[] = {
+        { "lost_051", 0x051, 1800, 0, 1 }, { "lost_054", 0x054, 1800, 0, 1 }, { "lost_471", 0x471, 1800, 0, 1 }, { "lost_5a2", 0x5A2, 1800, 0, 1 },
+        { "lost_617", 0x617, 1800, 0, 4 }, { "overspeed", 0, 3000, 0, 1 }, { "not_following", 0, 1800, 40, 3 }, { "out_of_band", 0, 1450, 0, 15 } };
+    for (unsigned i = 0; i < sizeof N / sizeof N[0]; i++)
+    {
+        truck();
+        post(ARM, MODE[1]);
+        bad += drive_until("run", "true", 3.0) < 0;
+        T.lost = N[i].lost; T.rpm = N[i].rpm; T.gen_off = N[i].gen_off;
+        bad += drive_until("trip", N[i].trip, N[i].s) < 0;
+        drive(S);
+    }
+    for (int i = 0; i < 3; i++)                                                 /* the VCM's fault; two of the intercept's trips */
+    {
+        truck();
+        post(ARM, MODE[1]);
+        bad += drive_until("run", "true", 3.0) < 0;
+        if (i == 0) T.fault = 0xCA; else if (i == 1) ft_fail_id(0x051, 1); else T.vcm_dlc = 5;
+        bad += drive_until("trip", i ? "intercept" : "vcm_fault", 1.0) < 0;
+        T.vcm_dlc = 0;
+        drive(S);
+    }
+    post(DISARM, NULL); drive(S); bad += !is("trip", "intercept");              /* off, with its trip still on the page */
+    T.rpm = 2152; drive(S);                                                     /* a cap of -8.667 Nm; 1951 rpm above gives 24.833 */
+    T.rpm = -3; drive(S); bad += !is("engine_rpm", "-3");                       /* 0x054 can say it; the frame says 0 */
+    SAY("%d states not reached (want 0)", bad);
+    judge(cs, "states", bad == 0, D);
+}
+
 static const struct { const char *name; void (*fn)(void); } CASES[] = {
     { "em_requests", em_requests }, { "em_update", em_update }, { "em_refused", em_refused }, { "em_boot_verify", em_boot_verify },
     { "em_boot_radio", em_boot_radio }, { "em_no_bus", em_no_bus }, { "em_releases", em_releases },{ "em_late", em_late },
@@ -1113,6 +1261,7 @@ static const struct { const char *name; void (*fn)(void); } CASES[] = {
     { "em_intercept", em_intercept }, { "em_withdrawn", em_withdrawn }, { "em_bus_lost", em_bus_lost }, { "em_names", em_names },
     { "em_time", em_time }, { "em_dry", em_dry },
     { "em_bus", em_bus }, { "em_observe", em_observe }, { "em_upload", em_upload }, { "em_busy", em_busy },
+    { "em_diag_when", em_diag_when }, { "em_diag_names", em_diag_names },
 };
 
 int main(int argc, char **argv)

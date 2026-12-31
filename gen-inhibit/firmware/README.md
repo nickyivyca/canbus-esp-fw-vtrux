@@ -22,6 +22,30 @@ but a bench or dev build does not, so `git status` after a configure shows
 it. The bootloader moves with the IDF version, and OTA cannot replace it,
 so a WiCAN moved to v5.4.2 gets its bootloader flashed by USB (spec 15).
 
+**The checks after a release build** (spec 12.3 item 3). Run them in this
+order, in a shell exported for the IDF. The checks use its tools: ninja, and
+the chip's `nm`.
+1. Make sure that `build/` holds no other build folder, such as
+   `build/man`. The scope and switch checks read every CMake build folder
+   below `build/`. Do not build the Pro before the checks have ended: its
+   configure removes the OBD's board from `managed_components/`, and three
+   rows then read NO REF.
+2. In `../test/build_checks/`, run `build_output.py --bin <the image>
+   --records $REVERSE_IT_DIR/firmware/builds/gen-inhibit`. Use the Python that
+   `local-paths.md` names, by its full path (`/usr/bin/python3.13` on
+   `madhouse-debian`). In an exported shell, the bare name is the IDF's own
+   Python. That one has no cantools, so the rows on the diag DBC and the
+   schema doc then read NO REF, which is not a pass.
+3. In this folder, with `PYTHONPATH` set to the pinned checkout's
+   `shared/tools`, run `<python> -B -m vtrux_checks` five times: `scope
+   --build build --release`, then `options`, `switches`, `board` and `pins`,
+   each with `--build build`.
+
+`build_output.py` must be first. It writes `build/vtrux_project_rows.json`,
+and `switches` (shared/tools R20) reads the results of the project's own
+rows from it. Without that file, `switches` fails each switch whose refusal
+is a project row.
+
 **One project, two boards** (spec 2; user, 2026-12-29, Q155 and Q166). The
 CMake option `GI_BOARD` names the board. Both boards run the same source
 files, and what differs comes from the board's `board.h` and the

@@ -50,10 +50,14 @@ Each prints REFUSED on stderr (exit 2) with no board, or for an image that is no
 import glob
 import json
 import os
+import re
 import sys
 
 ENV = "GI_WICAN_BOARD"
 SETTING = ("wican", "board")
+# The user's ruling that lifts the limit on the WiCAN OBD's console (wican_console.py). No default: absent, it stands.
+CONSOLE_ENV = "GI_WICAN_CONSOLE_ALLOWED"
+CONSOLE_KEY = "console_allowed"
 BOARDS = {
     "wican_v3": {"what": "WiCAN OBD", "chip": "ESP32-C3", "esptool_chip": "esp32c3",
                  "slots": {"ota_0": 0x10000, "ota_1": 0x1D0000}, "slot_size": 0x1B3000,
@@ -103,13 +107,20 @@ def wican(environ=None):
 
 
 def env_from_settings(settings):
-    """{GI_WICAN_BOARD: settings.wican.board}, or {} when the settings name no board: the tools
+    """{GI_WICAN_BOARD: settings.wican.board}, and GI_WICAN_CONSOLE_ALLOWED when the settings have
+    wican.console_allowed (the user's ruling, in words with its date), or {} when the settings name no board: the tools
     that need it then refuse, naming the variable. Refused when they name an unknown one."""
     sect, key = SETTING
     name = (settings.get(sect) or {}).get(key)
     if name is None:
         return {}
-    return {ENV: named(name, "settings.%s" % ".".join(SETTING))["board"]}
+    out = {ENV: named(name, "settings.%s" % ".".join(SETTING))["board"]}
+    allowed = settings[sect].get(CONSOLE_KEY)
+    if allowed is not None:
+        if not isinstance(allowed, str) or not re.search(r"\d{4}-\d\d-\d\d", allowed):
+            raise Refused("settings.%s.%s: the user's ruling in words, with its date" % (sect, CONSOLE_KEY))
+        out[CONSOLE_ENV] = allowed
+    return out
 
 
 def from_settings(settings):

@@ -24,6 +24,7 @@ No whole firmware image is built here. Gen-inhibit tester, 2026-12-29.
 """
 import hashlib
 import importlib.util
+import json
 import os
 import shutil
 import struct
@@ -99,7 +100,29 @@ NAMED = (
     ("a clean image", b"gen_inhibit", "wican-fw_pro_man", PRO, CLEAN, DEPS, ROW, True),
     ("its text alone in the image", b"..engine_monitor_arm..", "wican-fw_pro_man", PRO, CLEAN, DEPS, ROW, False),
     ("an image that cannot be read", None, None, None, CLEAN, DEPS, ROW, None),
+    ("the module with the other zero point, named for it", b"engine_monitor", "wican-fw_pro_man_em_z23", PRO, EM_NM, EM_DEPS, IN_ROW, True),
 )
+
+# The zero point of the cap (engine-monitor SPEC M6.3): (what, project_name, zero_defines(), the verdict)
+Z21 = {"gi_engmon.c": ["2100"], "gi_engmon_diag.c": ["2100"]}
+Z23 = {"gi_engmon.c": ["2300"], "gi_engmon_diag.c": ["2300"]}
+ZEROS = (
+    ("the default, with no mark", "wican-fw_pro_man_em", Z21, True),
+    ("2300 rpm, named z23", "wican-fw_pro_man_em_z23", Z23, True),
+    ("2300 rpm with no mark", "wican-fw_pro_man_em", Z23, False),
+    ("named z23, with the default", "wican-fw_pro_man_em_z23", Z21, False),
+    ("one file with another value", "wican-fw_pro_man_em_z23", dict(Z23, **{"gi_engmon_diag.c": ["2100"]}), False),
+    ("two values on one compile", "wican-fw_pro_man_em_z23", dict(Z23, **{"gi_engmon.c": ["2100", "2300"]}), False),
+    ("a mark that the spec does not have", "wican-fw_pro_man_em_z25", {"gi_engmon.c": ["2500"]}, False),
+    ("two marks", "wican-fw_pro_man_em_z23_z23", Z23, False),
+    ("the mark away from the module's", "wican-fw_pro_man_em_uni_z23", Z23, False),
+    ("the mark on an image without the module", "wican-fw_pro_man_z23", {}, False),
+    ("an image without the module", "wican-fw_obd_man", {}, True),
+    ("no compile record", "wican-fw_pro_man_em_z23", {}, None),
+)
+COMMANDS = [{"file": "/x/main/gi_engmon.c", "command": "cc -DEM_CAP_ZERO_RPM=2300 -c gi_engmon.c"},
+            {"file": "/x/main/gi_engmon_diag.c", "arguments": ["cc", "-c", "gi_engmon_diag.c"]},
+            {"file": "/x/main/gi_engmon.h", "command": "cc"}, {"file": "/x/main/main.c", "command": "cc -DEM_CAP_ZERO_RPM=2300"}]
 
 # A stand-in for the firmware: a source of its own, and with -DWITH_MODULE a call into the module.
 APP = """
@@ -125,7 +148,7 @@ def check(label, ok, detail=""):
         FAILS.append(label)
 
 
-def judge(BO, path, deps, rc=0):
+def judge(BO, path, deps, rc=0, names=(ROW, IN_ROW)):
     """The row that check_no_engine_monitor() writes for the image, with `deps` as the paths that
     the build's record names. Everything but ninja really runs."""
     def run(argv, **kw):
@@ -135,7 +158,7 @@ def judge(BO, path, deps, rc=0):
         return subprocess.run(argv, **kw)
     BO.rows.clear()
     BO.check_no_engine_monitor(path, run)
-    got = [r for r in BO.rows if r[0] in (ROW, IN_ROW)]
+    got = [r for r in BO.rows if r[0] in names]
     BO.rows.clear()
     return got
 
@@ -202,6 +225,17 @@ def real_module(BO):
         got = judge(BO, em + ".bin", DEPS + [module])
         check("%s: with the module and named for it: %s" % (what, "passes" if chip == 9 else "fails"),
               [r[:2] for r in got] == [(IN_ROW, chip == 9)], got)
+        # the zero point, by the build folder's compile_commands.json
+        cc = os.path.join(SCRATCH, "compile_commands.json")
+        for value, want in (("2300", True), ("2100", False), (None, None)):
+            if value:
+                with open(cc, "w", encoding="utf-8") as fh:
+                    json.dump([{"file": module, "command": "cc -DEM_CAP_ZERO_RPM=%s -c x" % value}], fh)
+            image(em + ".bin", chip, em + ".elf", b"wican-fw_x_man_em_z23")
+            got = judge(BO, em + ".bin", DEPS + [module], names=(BO.ZERO_ROW,))
+            check("%s: named z23, compiled with %s: %s" % (what, value, want), [(r[1], r[3]) for r in got] == [(want, want is None)], got)
+            if value:
+                os.remove(cc)
         got = judge(BO, unused, DEPS + [module])
         check("%s: compiled in and called by nothing fails" % what, [r[:2] for r in got] == [(ROW, False)], got)
         got = judge(BO, clean, DEPS, rc=1)
@@ -239,18 +273,20 @@ INH = (
 
 # Trees for the row on what a module includes: {file: text}. BASE passes
 BASE = {"gi_engmon.c": '#include <string.h>\n#include "gi_engmon.h"\n', "gi_engmon.h": "#include <stdint.h>\n",
+        "gi_engmon_diag.c": '#include "gen_inhibit_core.h"\n#include "gi_diag_table.h"\n',
         "gi_engmon_module.c": '#include "gen_inhibit_core.h"\n', "gen_inhibit_core.h": '#include "gi_types.h"\n',
         "gi_types.h": "#include <stdbool.h>\n", "gi_inhibit.c": '#include "gi_inhibit.h"\n', "gi_inhibit.h": '#include "gi_types.h"\n',
         "gi_inhibit_module.c": '#include "gen_inhibit_core.h"\n#include "gi_diag_table.h"\n', "gi_diag_table.h": '#include "diag_pack.h"\n',
         "gi_signals.c": '#include "gi_types.h"\n', "gi_intercept.c": '#include "gi_types.h"\n', "gi_engmon_dev.h": "#include <stdint.h>\n",
         "gi_engmon_web.h": "", "gi_inhibit_dev.c": '#include "can.h"\n#include "esp_timer.h"\n'}
 TREES = (
-    ("a tree as it must be", {}, True, "6 files"),
+    ("a tree as it must be", {}, True, "7 files"),
     ("the device side of a request, with nothing bad in it", {"gi_engmon_module.c": '#include "gi_engmon_dev.h"\n'}, False, "includes gi_engmon_dev.h"),
     ("a web header, one header down", {"gen_inhibit_core.h": '#include "gi_engmon_web.h"\n'}, False, "gi_engmon_web.h through gen_inhibit_core.h"),
     ("the clock in the shared signals", {"gi_signals.c": '#include "esp_timer.h"\n'}, False, "gi_signals.c includes esp_timer.h"),
     ("the CAN port in the intercept", {"gi_intercept.c": '#include "can_port.h"\n'}, False, "gi_intercept.c includes can_port.h"),
     ("a comment that names one", {"gi_inhibit.c": '/* not\n#include "esp_timer.h"\n*/\n#include "gi_inhibit.h"\n'}, True, ""),
+    ("the clock in the monitor's frames", {"gi_engmon_diag.c": '#include "esp_timer.h"\n'}, False, "gi_engmon_diag.c includes esp_timer.h"),
     ("the clock", {"gi_inhibit.c": '#include "esp_timer.h"\n'}, False, "gi_inhibit.c includes esp_timer.h"),
     ("the CAN driver, two headers down", {"gi_types.h": '#include "driver/twai.h"\n'}, False, "driver/twai.h through gi_types.h"),
     ("the board", {"gi_engmon.c": '#include "board.h"\n'}, False, "gi_engmon.c includes board.h"),
@@ -314,6 +350,11 @@ def cases(BO):
     for label, img, project, board, nm_text, deps, want_row, want in NAMED:
         got = BO.engmon_row(nm_text, deps, img, project, board)
         check("made up: %s: %s" % (label, want), got[0] == want_row and got[1] is want, got)
+    for label, project, defines, want in ZEROS:
+        got = BO.zero_row(project, defines)
+        check("the zero point: %s: %s" % (label, want), got[0] == BO.ZERO_ROW and got[1] is want, got)
+    got = BO.zero_defines(COMMANDS)
+    check("the zero point: the values are read from the module's compiles alone", got == {"gi_engmon.c": ["2300"], "gi_engmon_diag.c": ["2100"]}, got)
     the_modules(BO)
     real_module(BO)
     main_calls_it(BO)
@@ -354,14 +395,26 @@ MUTANTS = [
     ("nm without the file symbols", '(tools[0], "-a", "--defined-only", elf)', '(tools[0], "--defined-only", elf)'),
     ("a failed ninja is an empty, good record", "        if d.returncode != 0:\n            return None\n        out +=",
      "        out +="),
-    ("no reference not marked as one", "row(n, ok, detail, ref_missing=ok is None)", "row(n, ok, detail)"),
+    ("no reference not marked as one", "        row(n, ok, detail, ref_missing=ok is None)", "        row(n, ok, detail)"),
+    ("the zero point: no reference not marked as one", "or []))\n    row(n, ok, detail, ref_missing=ok is None)", "or []))\n    row(n, ok, detail)"),
+    # the zero point (engine-monitor SPEC M6.3)
+    ("the zero point: the name is not compared", "    bad = {f: v for f, v in sorted(defines.items()) if v != want}\n", "    bad = {}\n"),
+    ("the zero point: one file is enough", "for f, v in sorted(defines.items()) if v != want}", "for f, v in sorted(defines.items())[:1] if v != want}"),
+    ("the zero point: any mark passes", "if any(t not in ZERO_NAMES for t in marks) or", "if"),
+    ("the zero point: two marks pass", " or len(marks) > 1 or", " or"),
+    ("the zero point: the mark anywhere", ' or marks and tokens[tokens.index(marks[0]) - 1] != MODULES["ENGMON"]["token"]:', ":"),
+    ("the zero point: no record passes", '        return ZERO_ROW, None, "cannot read', '        return ZERO_ROW, True, "cannot read'),
+    ("the zero point: a mark without the module passes", "        return ZERO_ROW, not marks,", "        return ZERO_ROW, True,"),
+    ("the zero point: every file's define", 'if name.startswith(MODULES["ENGMON"]["files"]) and name.endswith(".c"):', 'if name.endswith(".c"):'),
+    ("the zero point: not judged on an image", "    n, ok, detail = zero_row(desc and desc[1],", "    return\n    n, ok, detail = zero_row(desc and desc[1],"),
     # the modules (spec 3.4)
+    ("the monitor's frames not read", '"gi_engmon_module.c", "gi_engmon_diag.c")', '"gi_engmon_module.c")'),
     ("the inhibit's own file not wanted", '"main": "gi_inhibit.c"', '"main": "gi_inhibit_module.c"'),
     ("only the file's own includes", "                todo.append(h)\n", ""),
     ("an include in a comment counts", '        text = re.sub(r"/\\*.*?\\*/", " ", text, flags=re.S)\n', ""),
     ("an include by a macro passes", 'h = h.group(1) if h else "a macro: %s" % m.group(1).strip()', 'h = h.group(1) if h else "stdint.h"'),
     ("time.h let through", 'C_HEADERS = {"stdint.h",', 'C_HEADERS = {"time.h", "stdint.h",'),
-    ("the monitor's adapter not read", '"ENGMON": ("gi_engmon.c", "gi_engmon_module.c")', '"ENGMON": ("gi_engmon.c",)'),
+    ("the monitor's adapter not read", '"ENGMON": ("gi_engmon.c", "gi_engmon_module.c", "gi_engmon_diag.c")', '"ENGMON": ("gi_engmon.c", "gi_engmon_diag.c")'),
     ("a header of the device side passes when it is clean", "if h.endswith(DEVICE_SIDE) or h not in", "if h not in"),
     ("the shared signals and the intercept not read", 'dict(DECIDES, **{"": DECIDES_SHARED})', "DECIDES"),
     ("a file that has gone passes", '        return DECIDES_ROW, None, "no %s in', '        return DECIDES_ROW, True, "no %s in'),

@@ -15530,8 +15530,8 @@ WiCAN OBD: NOT RUN.** Spec 12.4 (added 2026-12-30, user, Q192), 3, 8.1 row 1; tw
 - **Also in this run:** 0 error frames at the 500 disarms and in the whole run. So the bench half of
   "A disarm waits for the frame on the wire" passes on the WiCAN Pro too.
 - **The machine:** the resource record over the run is clean.
-- **The WiCAN OBD is not run, because it is on the truck** (user, 2026-12-28). The row waits until
-  it is next off the truck. It must pass there before an OBD image with the new start order goes on
+- **The WiCAN OBD is not run, because it is on the truck** (user, 2026-12-28; *run on 2026-12-31, the
+  next entry*). The row waits until it is next off the truck. It must pass there before an OBD image with the new start order goes on
   the truck (gen-inhibit reviewer, 2026-12-30).
 - **Can-fail:** the same test on an image that releases the transceiver 50 us after the
   controller's start: `45340141`, a measurement build that is never merged, with twai_port at
@@ -15546,12 +15546,34 @@ WiCAN OBD: NOT RUN.** Spec 12.4 (added 2026-12-30, user, Q192), 3, 8.1 row 1; tw
   witness file, `images/`, `harness_head.txt`. The can-fail: `runs/pro_bringup_20261229/b6/` and
   `runs/pro_bringup_20261229/images/late_45340141_pro_errtime.elf`.
 
+### No error frame at an arm, on the WiCAN OBD (tester, 2026-12-31, `f2229b00` `man`)
+
+**The row "No error frame at an arm" on the WiCAN OBD -- tester, 2026-12-31, 00:54 to 01:18, on
+`f2229b00` `man`. Result: AS SPECIFIED. 500 arms from OFF put 0 error frames on the bus.** Spec 12.4
+(added 2026-12-30, user, Q192), 3, 8.1 row 1; twai_port T4. With the entry above, the row passes on
+both boards.
+
+- **The unit:** the bench's WiCAN OBD (`wican_v3`, ESP32-C3), the unit that was on the truck.
+- **The image:** ELF `7d3e6ef2...`, a dev build of gen-inhibit/main `f2229b00`, with twai_port at tag
+  `2026.12.30.2`. Its code hash `5678d129...` is also that of `man` of `1224d067`, so the pass carries
+  to that build. The page named the image after the load and after the run.
+- **How:** as on the WiCAN Pro: `disarm_wire_bench.py --cycles 500 --seed 1 --arm-row`, at
+  `a49e42ca`. The PCAN replayed the truck's interlock slice, and the Kvaser was the witness, on its
+  hardware clock. The X2 was held in its ROM loader. The bus load was 10.5 %. Each arm went live,
+  and each was disarmed.
+- **Also in this run:** 0 error frames at the 500 disarms and in the whole run. So the bench half of
+  "A disarm waits for the frame on the wire" passes on this image too.
+- **The machine:** the resource record over the run is clean.
+- **Can-fail:** the one of the entry above, on the WiCAN Pro. It was not made on the WiCAN OBD.
+- **What it does not show:** as in the entry above. 0 in 500 does not prove a rate of zero.
+- **Run files:** `runs/abort_arb_obd_885ec416/disarm_wire_20261231T005443.json` and its witness file.
+
 ### An abort in the arbitration field, on the hardware (tester, 2026-12-30, `25838863` `pro_abortarb`)
 
 **The row "an abort in the arbitration field, on the hardware" on the WiCAN Pro -- tester,
 2026-12-30, 19:54 to 20:16, on `25838863` `pro_abortarb`. Result: "the page loses" AS SPECIFIED;
 "the page wins" NOT AS SPECIFIED. In that case nearly every such abort gave a bus-error frame, and
-9 VCM frames got no answer. On the WiCAN OBD: NOT RUN.** Spec 12.4 (added 2026-12-30, user, Q199),
+9 VCM frames got no answer. On the WiCAN OBD: NOT RUN (*run on 2026-12-31, the next entry*).** Spec 12.4 (added 2026-12-30, user, Q199),
 5.2 items 4, 5, 6 and 9; twai_port T8 and T23.
 
 - **The unit:** the bench's WiCAN Pro (`wican_pro`, ESP32-S3).
@@ -15604,6 +15626,133 @@ WiCAN OBD: NOT RUN.** Spec 12.4 (added 2026-12-30, user, Q192), 3, 8.1 row 1; tw
   `abort_arb_20261230T200322.json` and `abort_arb_20261230T200908.json` with their witness files, the
   device's pages, `images/`, `mixed_frames.txt`, `harness_head.txt`. The normal image:
   `runs/abort_arb_stimulus_20261230/`.
+
+### An abort in the arbitration field, on the WiCAN OBD (tester, 2026-12-31, `885ec416` `abortarb`)
+
+**The row "an abort in the arbitration field, on the hardware" on the WiCAN OBD -- tester, 2026-12-31,
+00:22 to 01:29, on `885ec416` `abortarb`. Result: "the page loses" AS SPECIFIED; "the page wins" NOT
+AS SPECIFIED. The device also put `0x051` frames with wrong data on the bus, some with a torque
+command that is not zero.** Spec 12.4 (added 2026-12-30, user, Q199), 4, 5.2 items 4, 5, 6 and 9;
+twai_port T8 and T23.
+
+- **The unit:** the bench's WiCAN OBD (`wican_v3`, ESP32-C3).
+- **The images:** both are dev builds with twai_port T23's switch on.
+  - The test build: ELF `237d0bfe...`, of `885ec416`, with twai_port at tag `2026.12.30.3`.
+  - The can-fail: ELF `14342c82...`, of `7036e1ac`, with twai_port at `f9eab687`: the same build with
+    T8's abort command taken out. `7036e1ac` and `f9eab687` are never merged.
+- **How:** as on the WiCAN Pro (the entry above), 200 s for each case, with `abort_arb_bench.py` at
+  `a49e42ca`.
+- **Results:**
+
+  | Image | Case | VCM frames | No answer | Skips counted by the device | Aborts in the arbitration field | Bus-error frames | A page went out at most | Verdict |
+  |---|---|---|---|---|---|---|---|---|
+  | test build | loses | 20,057 | 0 | 0 | 404 | 0 | once | PASS |
+  | test build | wins | 20,060 | 8 | 6 | 920 | 347 | 10 times | FAIL |
+  | test build | wins, again | 20,049 | 9 | 5 | 863 | 330 | 9 times | FAIL |
+  | can-fail | loses | 20,035 | 19,920 | 3 | 5, no command | 0 | 4 times | FAIL |
+
+- **"The page loses":** each answer went before the page, and each page went out once. The longest time
+  from a first abort to a free buffer was 284 us. There were 186 abort commands after a first one, for
+  404 aborts. That is no fault (5.2 item 9).
+- **"The page wins", observed against the spec:**
+  - 5.2 item 4 wants a free buffer within 1 ms. The longest time was 9.8 ms and 20.0 ms.
+  - The spec expects one answer to each VCM `0x051`. 17 got none in the two runs.
+  - After a page that won, the answer was 3 to 10 ms late in 456 and 442 held cycles. It started when
+    the next frame of another node had ended.
+  - The device missed one VCM `0x051` in each run (`ctr_bad` 1). The witness has the frame.
+- **Wrong data under `0x051`** (spec 4: only zero torque is ever commanded). This was found with another
+  stimulus: the same held batches, with no other frame between a batch's end and the next VCM `0x051`.
+  - One run of 200 s, and 25 short arms. In the run and in each arm, trip 7 latched within 0.4 s of going
+    live.
+  - 23 of the 26 put one `0x051` with wrong bytes on the bus, just before or as trip 7 latched. In 8 of
+    them B1-B2, the torque command, was not `00 80`. Two examples, where `08 00 80 ff 7f 02` was due:
+    `08 00 03 66 00 03` and `08 00 fd 23 00 00`.
+  - Each of the 23 frames is the right answer up to a bit, and from there the bytes of the last diag page
+    that went out. The bit is from 15 to 31, counted from 0 at the start of B0.
+  - No `0x051` had wrong data in the runs of the table.
+- **Older records:** 4173 saved witness files of both boards, with 31.8 million `0x051` frames, hold no
+  other device `0x051` with wrong bytes. In those runs few aborts landed at a page's start.
+- **The normal build** `man` of `f2229b00`, ELF `7d3e6ef2...`, without T23's switch, in 60 short arms of
+  the other stimulus: 17 of 10,607 VCM `0x051` got no answer, in 14 of the arms. No bus-error frame, no
+  wrong data, no trip. The device was live in each.
+- **What it does not show.** How often any of this would happen on the truck. The stimulus is made to put
+  an abort at a page's start, or to leave the bus free after a page.
+- **The machine:** the resource record over the runs is clean for the bench's slice.
+- **Run files:** `runs/abort_arb_obd_885ec416/`. The table: `abort_arb_20261231T002241.json`,
+  `abort_arb_20261231T003036.json` and `abort_arb_20261231T003950.json` with their witness files. The
+  other stimulus: `abort_arb_20261231T003417.json`, `nextvcm_abortarb_*.json`,
+  `foreign_bytes_abortarb.txt`; the normal build: `nextvcm_mandisarm_*.json`. Its scripts and the search are in `driver/`: they are not committed
+  harness, so this part is a finding and no pass rests on it.
+
+### The new structure on the WiCAN OBD (tester, 2026-12-31, `1224d067`)
+
+**Images of `1224d067`, the first main with the new structure of the CAN port and the page, on the
+WiCAN OBD -- tester, 2026-12-31, 02:20 to 04:19. Result: AS SPECIFIED, with one exception. The
+`decide` limit of 12.3 is NOT AS SPECIFIED: the longest `decide` was 2033 us while the status page
+was read back to back. The limit is 1600 us.**
+
+- **The unit:** the bench's WiCAN OBD (`wican_v3`, ESP32-C3), the unit that was on the truck.
+- **The images:** `man` ELF `78f78db7...` (code hash `5678d129...`), `flt` `07bb65bd`, `rt` `ed273209`,
+  `rxq` `30b3f43a`, `txabort` `72ee82d4`, `autoarm` `a3e0c7b0`, `autopassive` `0acf8876`. The page named
+  each image after its load.
+- **The harness:** the tester's branch at `8f867067`. The witness is the Kvaser on its hardware clock.
+  The X2 was held in its ROM loader. The supply gave 12 V, limited to 0.2 A.
+
+**The `decide` limit (12.3, 11): NOT AS SPECIFIED.** 12.3 has no exception for web traffic (the
+gen-inhibit reviewer's ruling, 2026-12-31). Every row is INHIBIT with the same replay of 90 s and 8998
+decisions. The last column is the count up to 50 / 100 / 200 / 400 / 800 / 1600 / 3200 us.
+
+| Page reads | Longest | Mean | Count per bucket |
+|---|---|---|---|
+| none | 320 us | 26 us | 8829 / 160 / 6 / 3 / 0 / 0 / 0 |
+| 200 back to back, then none | **2033 us** | 29 us | 8242 / 710 / 32 / 5 / 5 / 3 / 1 |
+| all the time, first run | **2025 us** | 74 us | 1020 / 7180 / 571 / 126 / 57 / 42 / 2 |
+| all the time, second run | 1523 us | 72 us | 1104 / 7107 / 588 / 104 / 63 / 32 / 0 |
+| the replay tool's own web load | 1243 us | 72 us | 1107 / 7155 / 504 / 118 / 77 / 37 / 0 |
+
+- 3 of about 27,000 decisions with page reads were over the limit. No answer was lost, late or double in
+  any of these runs, and nothing was skipped.
+- Without page reads none was over 320 us, in one run of 90 s.
+- In 600 s with a page read about every 5 s, the longest was 1228 us in INHIBIT and 814 us in PASSIVE.
+- It is not known whether this is new. No earlier run on the WiCAN OBD with page reads all the time was
+  found. The WiCAN Pro on one core had 1771 us that way (2026-12-29).
+
+**The other results:**
+
+| What | Spec | Result |
+|---|---|---|
+| the update from the truck's image `59852ead` to `man`, by OTA | 9 | AS SPECIFIED. The setting read before and after is the same; the bootloader `a2a167d2` and the partition table did not change; mode 0, nothing latched |
+| OTA into both slots | 9 | AS SPECIFIED: each slot was written, started and marked valid |
+| the rollback rehearsal, all phases, with `flt` | 9 | AS SPECIFIED: the faulty image went back by itself, and the good one stayed |
+| a power cut at 0.2, 0.5 and 0.9 of an upload | 9, 12.4 | AS SPECIFIED: 3 of 3 came up on the image from before, and the next upload worked |
+| restart and crash with traffic (`rt`) | 3, 12.4 | AS SPECIFIED: a reboot and two crashes while live, and a reboot in OFF: 0 error frames, no frame of the replay lost. A crash asked for core 1 is refused with 400 |
+| the page's copy, median of 200 | 11 | AS SPECIFIED: 34 us in OFF, 43.5 us in INHIBIT; at most 50 us is allowed. The longest was 662 us |
+| "a status reading is one snapshot" | 11, 12.4 | AS SPECIFIED: 2896 pages under full load, none that does not add up. None is older than its request, but for two at the end of the replay: with no more frames to count, their age cannot be measured |
+| the full replay in INHIBIT | 5, 12.4 | AS SPECIFIED: 8842, 8846 and 8842 answers, each seen by the witness, none late, none double |
+| the receive backlog (`rxq`) | 5.1, 12.4 | AS SPECIFIED: 3 and 3 idle, 9 with web load, 10 with page reads all the time. The queue holds 64 |
+| "abort-and-recheck loop" (`txabort`) | 5.2 items 4 and 9, 12.4 | AS SPECIFIED: 78 of 78 free, 36 us at most, 2 abort commands at most, no aborted frame on the wire |
+| `autoarm`, cold start by the supply with traffic | 7, 12.4 "auto-arm build" | 5 of 5 live, 2.04 to 2.10 s after the supply came on |
+| `autopassive`, the same | a test build (user, Q53) | 3 of 3: PASSIVE only, no `0x051` from the device, five diag pages |
+| B4, skipped answers | 5.2, 7 trip 7 | AS SPECIFIED: 6 of 6 cases; three skips in 1 s trip, two do not |
+
+- **The reply time,** mean and longest, by the device: 575 and 1690 us with no web traffic, 712 and 4774 us
+  with web load, 723 and 5075 us with page reads all the time. For comparison, the WiCAN Pro on one core
+  had 579 and 12400, 700 and 4321, 755 and 12590 us (2026-12-29).
+- **The row "the network does not delay the worker"** is the WiCAN Pro's. The figures here are for comparison.
+- **The machine:** the resource record from 03:19 to 04:19 is clean. The `decide` time is the device's own
+  figure, so the machine's load does not enter it.
+- **Can-fail:** three spoiled pages, planted in the record, were each found by the page's judge. The other
+  tools have their own tests.
+- **What it does not show:**
+  - The row "an abort in the arbitration field" is open on this board (the entry above).
+  - "Shortest truck gaps" and "the first trip's reason" are host rows.
+  - The figures are from one unit, and each restart was made once.
+- **A limit that was broken:** the rollback rehearsal captured the WiCAN's console into three log files,
+  against the user's limit for this board. Nobody has opened them, and nothing here rests on them. From
+  `a6c00a7e` on, the harness refuses such a capture.
+- **Run files:** `runs/obd_new_structure_1224d067/` (README). The rehearsal's own records are
+  `runs/rollback_control_20261231_024654.json`, `runs/rollback_fault_20261231_025210.json` and
+  `runs/rollback_restore_20261231_025938.json`.
 
 ## 13 Known not to be implemented
 

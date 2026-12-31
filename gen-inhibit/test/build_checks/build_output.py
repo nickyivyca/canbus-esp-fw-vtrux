@@ -77,6 +77,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -1494,6 +1495,50 @@ def engmon_row(nm_text, compiled, img=b"", project=None, board=None):
     return module_row(MODULES["ENGMON"], nm_text, compiled, img, project, board)
 
 
+# The engine monitor's cap has two zero points (engine-monitor SPEC M6.3): 2100 rpm, and 2300 rpm in an image whose
+# name says _z23 after _em. The define is read from the build's own record of its compiles, for every file of the module.
+ZERO_ROW = "engine monitor's zero point of the cap is the one its name says"
+ZERO_DEFINE, ZERO_DEFAULT, ZERO_NAMES = "EM_CAP_ZERO_RPM", "2100", ("z23",)      # a name is z and the hundreds
+
+
+def zero_defines(commands):
+    """{file of the module: the values of EM_CAP_ZERO_RPM that it was compiled with} from compile_commands.json's list.
+    A file compiled without the define has the default."""
+    out = {}
+    for c in commands:
+        name = os.path.basename(c.get("file", ""))
+        if name.startswith(MODULES["ENGMON"]["files"]) and name.endswith(".c"):
+            args = c.get("command") or " ".join(c.get("arguments", []))
+            out[name] = sorted(set(re.findall(r"-D%s=(\w+)" % ZERO_DEFINE, args))) or [ZERO_DEFAULT]
+    return out
+
+
+def zero_row(project, defines):
+    """(row, ok, detail) from an image's project_name and zero_defines(), None where that cannot be read. Pure
+    (test_engmon_row.py)."""
+    tokens = (project or "").split("_")
+    marks = [t for t in tokens if re.fullmatch(r"z\d+", t)]
+    if not engmon_named(project):
+        return ZERO_ROW, not marks, "project_name %r has no module%s" % (project, ", and names a zero point" if marks else "")
+    if not defines:
+        return ZERO_ROW, None, "cannot read the compiles of the module"
+    if any(t not in ZERO_NAMES for t in marks) or len(marks) > 1 or marks and tokens[tokens.index(marks[0]) - 1] != MODULES["ENGMON"]["token"]:
+        return ZERO_ROW, False, "project_name %r: %s names no zero point of M6.3" % (project, " ".join(marks))
+    want = [marks[0][1:] + "00" if marks else ZERO_DEFAULT]
+    bad = {f: v for f, v in sorted(defines.items()) if v != want}
+    return ZERO_ROW, not bad, "project_name %r says %s rpm; compiled with %s" % (
+        project, want[0], "another in %s" % bad if bad else "it, in %d files" % len(defines))
+
+
+def compile_commands(build_dir):
+    """compile_commands.json's list, or None if it cannot be read."""
+    try:
+        with open(os.path.join(build_dir, "compile_commands.json"), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
 # The modules by the image's one list, main/gm_image.h's X(NAME)s (spec 3.4). A tree from before the list has the
 # modules of MODULES by its own files.
 LIST_FILE = "gm_image.h"
@@ -1514,7 +1559,7 @@ C_HEADERS = {"stdint.h", "stdbool.h", "stddef.h", "string.h", "inttypes.h", "lim
 PACKER = {"diag_pack.h"}
 # The device side of a module's requests, *_web.* and *_dev.*, is on the shared part's side (gen-inhibit reviewer,
 # 2026-12-31): it is not held to this row, and no file that decides may include it, whatever is in it.
-DECIDES = {"ENGMON": ("gi_engmon.c", "gi_engmon_module.c"), "INHIBIT": ("gi_inhibit.c", "gi_inhibit_module.c")}
+DECIDES = {"ENGMON": ("gi_engmon.c", "gi_engmon_module.c", "gi_engmon_diag.c"), "INHIBIT": ("gi_inhibit.c", "gi_inhibit_module.c")}
 DECIDES_SHARED = ("gi_signals.c", "gi_intercept.c")     # what they decide with
 DEVICE_SIDE = ("_web.h", "_dev.h")
 
@@ -1626,6 +1671,8 @@ def check_no_engine_monitor(path, run=subprocess.run):
         if not own:
             detail += "; the file beside the image is not its ELF, by the hash in the image"
         row(n, ok, detail, ref_missing=ok is None)
+    n, ok, detail = zero_row(desc and desc[1], zero_defines(compile_commands(os.path.dirname(os.path.abspath(path))) or []))
+    row(n, ok, detail, ref_missing=ok is None)
 
 
 def check_switches_classified(build_dir=None):
@@ -2369,11 +2416,63 @@ HASH_ROW = "DBC's DiagSchemaHash is its layout hash"
 TABLE_PREFIX = "gi_dbc"
 
 
-def committed_tables():
+# The engine monitor's own frames (engine-monitor SPEC M8.3; user, 2026-12-31, Q204) have a DBC, a schema doc and
+# generated tables of their own. The same rows, on that set, judged with every image: the tables are in the tree, and
+# "none of the engine monitor's code" keeps them out of an image without the module.
+ENGMON_TABLE_ROW = "engine monitor's diag table regenerated from its DBC byte for byte"
+ENGMON_HASH_ROW = "engine monitor's DBC: DiagSchemaHash is its layout hash"
+ENGMON_DOC_ROW = "engine monitor's schema doc states its DBC's version and hash"
+ENGMON_TABLE_PREFIX = "em_dbc"
+ENGMON_DBC_REL = "gen-inhibit/engine-monitor/diag/vtrux-engmon-diag.dbc"
+ENGMON_DOC_REL = "gen-inhibit/engine-monitor/diag/engmon_diag_schema.md"
+
+
+def committed_tables(stem="gi_diag_table"):
     """{generated file name: the committed copy's path}, the file map's three."""
-    return {"gi_diag_table.h": os.path.join(REPO, "main", "gi_diag_table.h"),
-            "gi_diag_table.c": os.path.join(REPO, "main", "gi_diag_table.c"),
-            "gi_diag_table.py": os.path.join(PROJECT, "tools", "gi_diag_table.py")}
+    return {stem + ".h": os.path.join(REPO, "main", stem + ".h"),
+            stem + ".c": os.path.join(REPO, "main", stem + ".c"),
+            stem + ".py": os.path.join(PROJECT, "tools", stem + ".py")}
+
+
+def check_engmon_doc(doc_path, dbc_path):
+    """The engine monitor's schema doc: the version of 0x7FA B0 and the last row of its version table, with the
+    hash, are the DBC's own DiagSchemaVersion and DiagSchemaHash."""
+    if not doc_path or not dbc_path or not os.path.exists(doc_path) or not os.path.exists(dbc_path):
+        row(ENGMON_DOC_ROW, None, _no_ref("schema doc or DBC", doc_path), ref_missing=True)
+        return
+    doc, dbc = (open(p, encoding="utf-8").read() for p in (doc_path, dbc_path))
+    ver, digest = re.search(r'^BA_ "DiagSchemaVersion" (\d+);', dbc, re.M), re.search(r'^BA_ "DiagSchemaHash" "(\w+)";', dbc, re.M)
+    byte = re.search(r"em_schema_ver[^|]*\|[^|]*?\*\*(\d+)\*\*", doc)
+    last = re.findall(r"^\| (\d+) \| [^|]*\|[^|\n]*`DiagSchemaHash` `(\w+)`", doc, re.M)
+    want = (ver and ver.group(1), digest and digest.group(1))
+    got = (byte and byte.group(1), last[-1] if last else None)
+    ok = None not in want and got == (want[0], want)
+    row(ENGMON_DOC_ROW, ok, "the DBC: version %s, hash %s; the doc: 0x7FA B0 %s, its last version %s" % (want + got))
+
+
+def reference_file(repo, rel, folder):
+    """`rel` as the repo's HEAD has it, written to `folder`; None when it has none (a tree from before it)."""
+    r = subprocess.run(["git", "-C", repo, "show", "HEAD:" + rel], capture_output=True)
+    if r.returncode:
+        return None
+    os.makedirs(folder, exist_ok=True)
+    p = os.path.join(folder, os.path.basename(rel))
+    with open(p, "wb") as fh:
+        fh.write(r.stdout)
+    return p
+
+
+def check_engmon_diag(repo):
+    """Spec 12.3 item 3 on the engine monitor's frames: check_diag_table() and check_engmon_doc() on its DBC and doc,
+    from the repo's HEAD."""
+    tmp = os.path.join(WORKTREE, "scratch", "build-checks", "engmon-ref-%d" % os.getpid())
+    try:
+        dbc, doc = reference_file(repo, ENGMON_DBC_REL, tmp), reference_file(repo, ENGMON_DOC_REL, tmp)
+        check_diag_table(dbc, committed_tables("gi_engmon_diag_table"), rows_=(ENGMON_TABLE_ROW, ENGMON_HASH_ROW), prefix=ENGMON_TABLE_PREFIX,
+                         stem="gi_engmon_diag_table")
+        check_engmon_doc(doc, dbc)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=False) if os.path.isdir(tmp) else None
 
 
 def _diag_host():
@@ -2393,14 +2492,15 @@ def _first_diff(a, b):
     return "lengths differ: committed %d lines, regenerated %d" % (len(al), len(bl))
 
 
-def check_diag_table(dbc_path, committed=None, gen=None):
+def check_diag_table(dbc_path, committed=None, gen=None, rows_=None, prefix=TABLE_PREFIX, stem="gi_diag_table"):
     """Spec 12.3 item 3: the committed C and Python tables regenerated from the DBC byte
     for byte (shared/diag D3, D4), with the generator of the shared/diag tag gen-inhibit
     pins, and the DBC's DiagSchemaHash its own layout hash (D5). `committed` and `gen`
     are for the row's own test: {name: path} and a generator script."""
     committed = committed or committed_tables()
+    table_row, hash_row = rows_ or (TABLE_ROW, HASH_ROW)
     if not dbc_path or not os.path.exists(dbc_path):
-        for n in (TABLE_ROW, HASH_ROW):
+        for n in (table_row, hash_row):
             row(n, None, _no_ref("DBC", dbc_path), ref_missing=True)
         return
     # The hash row. gi_diag's core is shared/bench's decode.py, whose layout_hash the spec names.
@@ -2411,23 +2511,23 @@ def check_diag_table(dbc_path, committed=None, gen=None):
         import gi_diag
         D = gi_diag.core()
         probs = D.check_identity(D.load(text=open(dbc_path, encoding="utf-8").read()))
-        row(HASH_ROW, not probs, "; ".join(probs) if probs else "%s: DiagSchemaHash = layout_hash"
+        row(hash_row, not probs, "; ".join(probs) if probs else "%s: DiagSchemaHash = layout_hash"
             % os.path.basename(dbc_path))
     except Exception as e:      # noqa: BLE001 -- a reference this Python cannot read
-        row(HASH_ROW, None, "cannot read the DBC with gi_diag's core: %s" % e, ref_missing=True)
+        row(hash_row, None, "cannot read the DBC with gi_diag's core: %s" % e, ref_missing=True)
     # The table row.
     if gen is None:
         try:
             gen = os.path.join(_diag_host().diag_dir(), "tools", "diag_table_gen.py")
         except Exception as e:  # noqa: BLE001 -- DiagHostError, or the pin unreadable
-            row(TABLE_ROW, None, "no pinned shared/diag generator: %s" % e, ref_missing=True)
+            row(table_row, None, "no pinned shared/diag generator: %s" % e, ref_missing=True)
             return
     if not os.path.isfile(gen):
-        row(TABLE_ROW, None, "no generator at %s" % gen, ref_missing=True)
+        row(table_row, None, "no generator at %s" % gen, ref_missing=True)
         return
     missing = [n for n, p in sorted(committed.items()) if not os.path.isfile(p)]
     if missing:
-        row(TABLE_ROW, False, "no committed %s" % ", ".join(missing))
+        row(table_row, False, "no committed %s" % ", ".join(missing))
         return
     tmp = os.path.join(WORKTREE, "scratch", "build-checks", "diag-table-%d" % os.getpid())
     bench = os.path.join(PROJECT, "tools", "bench")
@@ -2438,15 +2538,15 @@ def check_diag_table(dbc_path, committed=None, gen=None):
     os.makedirs(tmp)
     try:
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
-        r = subprocess.run([sys.executable, "-B", gen, os.path.abspath(dbc_path), "--prefix", TABLE_PREFIX,
-                            "--c-header", "gi_diag_table.h", "--c-source", "gi_diag_table.c",
-                            "--python", "gi_diag_table.py"], cwd=tmp, capture_output=True, text=True, env=env)
+        r = subprocess.run([sys.executable, "-B", gen, os.path.abspath(dbc_path), "--prefix", prefix,
+                            "--c-header", stem + ".h", "--c-source", stem + ".c",
+                            "--python", stem + ".py"], cwd=tmp, capture_output=True, text=True, env=env)
         if r.returncode != 0:
             err = (r.stderr or r.stdout).strip().splitlines()
             if any("cantools" in x for x in err):
-                row(TABLE_ROW, None, "the generator needs cantools: %s" % err[-1], ref_missing=True)
+                row(table_row, None, "the generator needs cantools: %s" % err[-1], ref_missing=True)
             else:
-                row(TABLE_ROW, False, "the generator refused the DBC (exit %d): %s"
+                row(table_row, False, "the generator refused the DBC (exit %d): %s"
                     % (r.returncode, err[-1] if err else ""))
             return
         diffs = []
@@ -2456,7 +2556,7 @@ def check_diag_table(dbc_path, committed=None, gen=None):
             if want != got:
                 diffs.append("%s (%s)" % (n, _first_diff(got.decode("utf-8", "replace"),
                                                          want.decode("utf-8", "replace"))))
-        row(TABLE_ROW, not diffs, "differs: %s" % "; ".join(diffs) if diffs else
+        row(table_row, not diffs, "differs: %s" % "; ".join(diffs) if diffs else
             "%s regenerated from %s with %s: identical"
             % (", ".join(sorted(committed)), os.path.basename(dbc_path), os.path.relpath(gen, WORKTREE)
                if gen.startswith(WORKTREE) else gen))
@@ -2523,6 +2623,7 @@ def main():
     check_diag(dbc)
     check_schema_doc(doc)
     check_diag_table(dbc)
+    check_engmon_diag(args.ref_repo)
     check_module_sources()
     check_source(build_dir)
     check_one_transmit_owner(build_dir)

@@ -76,7 +76,9 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   never for the truck, with an ESP-IDF build root of its own. Its
   `vtrux_checks.json` is the tester's.
 - The engine monitor module, `gen-inhibit/firmware/main/gi_engmon.c`/`.h`, its
-  status page `gi_engmon_page.c` and its requests `gi_engmon_web.c`/`.h`
+  status page `gi_engmon_page.c`, its requests `gi_engmon_web.c`/`.h` and its
+  diag frames `gi_engmon_diag.c`, with the table `gi_engmon_diag_table.c`/`.h`
+  generated from its DBC
   (`gen-inhibit/engine-monitor/SPEC.md`), for WiCAN Pro images with the module
   only. Its unit tests are `gen-inhibit/test/engine_monitor/`.
 - The diag frame table, generated from `gen-inhibit/diag/vtrux-wican-diag.dbc`
