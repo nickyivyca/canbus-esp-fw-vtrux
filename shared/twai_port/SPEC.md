@@ -21,6 +21,9 @@ T4's order of the transceiver and the controller approved by the user on
 by the gen-inhibit reviewer, after the charge-interposer reviewer's read.
 T23 approved by the user on 2026-12-30 (Q199), in the gen-inhibit reviewer's
 session, and drafted that day by the gen-inhibit reviewer, for the
+charge-interposer reviewer's read. What "empty" means in T8, T17 and T23
+approved by the user on 2026-12-31 (Q201), in the gen-inhibit reviewer's
+session, and drafted that day by the gen-inhibit reviewer, after the
 charge-interposer reviewer's read.
 
 - **Why** each requirement is written as it is: `VALIDATION.md`, beside
@@ -138,6 +141,16 @@ Requirements are numbered T1 to T23. The numbers are stable.
   On a chip with no measured file, such as the S3, the component still
   builds, and the buffer state and the abort report themselves unsupported
   until a measurement is made there.
+
+  **What "empty" means** (*added 2026-12-31, user, Q201*). The buffer is
+  empty only when the controller has released it (TBS = 1) and is not
+  transmitting (TS = 0). While TS = 1 the state is "transmitting", also with
+  TBS = 1: an abort that lands as our frame starts can release the buffer
+  while that frame is still going out. After its own abort, a project must
+  not hand over a frame while the state is "transmitting". The new frame
+  would replace the rest of the frame on the wire, and the receivers can
+  accept the mixture. The state can also read "transmitting" just after a
+  start, while the controller waits for an idle bus.
 - **T9. Rules.** Every wait inside the port is bounded: none outlasts 1 s
   (gen-inhibit's refusal limit), and a receive waits no longer than its
   caller gives (gen-inhibit's is its 200 ms quiet-bus wait). The port takes
@@ -243,9 +256,9 @@ Requirements are numbered T1 to T23. The numbers are stable.
 
   At a T14 switch to listen-only, the switch first issues the abort command
   whenever the driver holds a frame, whatever the transmit buffer's state.
-  It then waits, bounded at 1 ms, until the buffer is free and the driver
-  holds no frame, before it puts the controller into reset mode. During
-  the wait, while the driver holds a frame, it issues the abort again at
+  It then waits, bounded at 1 ms, until the buffer is empty as T8 has it, so
+  TS = 0 too, and the driver holds no frame, before it puts the controller
+  into reset mode. During the wait, while the driver holds a frame, it issues the abort again at
   each read with TS = 0 and waits while TS = 1, as gen-inhibit spec 5.2
   item 4 does (added 2026-11-29, user). A frame
   that completes its transmission during the wait counts as sent. Where
@@ -253,6 +266,13 @@ Requirements are numbered T1 to T23. The numbers are stable.
   If the wait runs out, the switch falls back as T14 says, and the frames
   it held still count as frames discarded at a switch, not as T4's
   teardown discards (added 2026-11-28, user).
+
+  If the driver holds no frame but the state is "transmitting", the switch
+  waits in the same way and within the same 1 ms, with no abort command. It
+  counts no frame. If no frame was sent since the install, there is no wait.
+  Whenever a wait of this item runs out, the switch falls back as T14 says,
+  and the fallback can cut a frame that is still on the wire (*added
+  2026-12-31, user, Q201*).
 - **T18. The bus-error count is exact up to the switch.** Before a T14
   switch, the port polls its alerts once more after the controller stops
   sending, so T7's bus-error count includes every bus error up to the
@@ -333,7 +353,7 @@ Requirements are numbered T1 to T23. The numbers are stable.
     "awaiting", and returns that state.
   - The port counts the aborts issued at TS = 1 and, apart from them, the
     waits that ran out. It also gives the longest time from the first abort
-    of a frame to a free buffer. That time ends at the first call of the
+    of a frame to an empty buffer (T8). That time ends at the first call of the
     project that finds the buffer empty (T8's state read or its
     abort-if-awaiting), or at the next frame that the driver takes. So the
     figure can be too long. It is never too short for a project that gives
