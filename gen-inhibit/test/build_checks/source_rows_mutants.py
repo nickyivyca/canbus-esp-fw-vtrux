@@ -105,11 +105,11 @@ MUTANTS = [
      "    wifi_home = WEB_OTA if WEB_OTA in folders and os.path.exists(os.path.join(folders[WEB_OTA], "
      "\"wifi_network.c\")) else WICAN", SR),
     ("m23_bus_old_ota_caller", "build_output.py",
-     "    \"can_disable\": (\"apply_mode\", \"gen_inhibit_task\", \"wican_gate_begin\"),",
-     "    \"can_disable\": (\"apply_mode\", \"gen_inhibit_task\", \"upload_post_handler\"),", SW),
+     "    \"can_disable\": (\"port_to\", \"gen_inhibit_task\", \"wican_gate_begin\"),",
+     "    \"can_disable\": (\"port_to\", \"gen_inhibit_task\", \"upload_post_handler\"),", SW),
     ("m24_bus_both_ota_callers", "build_output.py",
-     "    \"can_disable\": (\"apply_mode\", \"gen_inhibit_task\", \"wican_gate_begin\"),",
-     "    \"can_disable\": (\"apply_mode\", \"gen_inhibit_task\", \"wican_gate_begin\", \"upload_post_handler\"),", SW),
+     "    \"can_disable\": (\"port_to\", \"gen_inhibit_task\", \"wican_gate_begin\"),",
+     "    \"can_disable\": (\"port_to\", \"gen_inhibit_task\", \"wican_gate_begin\", \"upload_post_handler\"),", SW),
     # the two boards (the port to the WiCAN Pro, 2026-12-29)
     ("m25_board_from_the_list", "build_output.py",
      "    for b in board_ref.BOARDS:\n        shared.pop(board_ref.component(b), None)\n"
