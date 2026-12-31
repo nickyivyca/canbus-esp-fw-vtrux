@@ -56,7 +56,8 @@ ARM_BUILD_ARGS = ("-Wl,--wrap=can_port_up,--wrap=can_port_down,--wrap=twai_start
 # no WiCAN OBD image has the module (SPEC 1 goal 2). One string, so run_spec_shim.py and
 # product_mutants.py build it the same way.
 ENGMON_BUILD_ARGS = ("-Ihttp -DGI_ENGINE_MONITOR=1 ../../firmware/main/gi_engmon.c ../../firmware/main/gi_engmon_page.c "
-                     "../../firmware/main/gi_engmon_web.c ../../firmware/main/gi_engmon_module.c")
+                     "../../firmware/main/gi_engmon_web.c ../../firmware/main/gi_engmon_module.c "
+                     "../../firmware/main/gi_engmon_dev.c")
 
 
 def _gi_paths():

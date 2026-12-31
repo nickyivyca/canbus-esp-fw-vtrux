@@ -79,11 +79,10 @@ TESTER_MUT = {
     # the worker state machine row (changed 2026-12-08, Q39): an auto-arm build keeps the
     # stored settings (only the auto-arm build: f3_fixed's manual build is unchanged, so
     # only f3_autoarm can catch it)
-    "X5_autoarm_keeps_stored": ("firmware/main/gen_inhibit.c", [
-        ("     */\n    gi_fixed_bus_settings(false);\n",
+    "X5_autoarm_keeps_stored": ("firmware/main/gen_inhibit.c", [("     */\n    gi_fixed_bus_settings(false);\n",
          "     */\n    if (GEN_INHIBIT_AUTOARM_MODE == GEN_INHIBIT_OFF) gi_fixed_bus_settings(false);\n"),
-        ("            gi_fixed_bus_settings(want_listen_only);\n",
-         "            if (GEN_INHIBIT_AUTOARM_MODE == GEN_INHIBIT_OFF) gi_fixed_bus_settings(want_listen_only);\n")]),
+        ("        gi_fixed_bus_settings(want_listen_only);\n",
+         "        if (GEN_INHIBIT_AUTOARM_MODE == GEN_INHIBIT_OFF) gi_fixed_bus_settings(want_listen_only);\n")]),
 }
 AUTOARM_ARGS = host_env.AUTOARM_ARGS   # fixbatch_test.c's second build, its one case f3_autoarm
 # --trip6ev (2026-12-11, gen-inhibit/main 3638091d): the can-fail of trip6ev_test.c (spec 7 trip 6's
@@ -319,17 +318,16 @@ PAGE_TESTER_MUT = {
 _ARM_FAIL = "                s_we_enabled_bus = false;\n                ESP_LOGE(TAG, \"cannot arm: port 0"
 ARM_TESTER_MUT = {
     # the bus is ours only after the bring-up
-    "X59_owned_after_bring_up": (_GI, [
-        ("            s_we_enabled_bus = true;\n            const esp_err_t up = ", "            const esp_err_t up = "),
-        ("                return ESP_ERR_INVALID_STATE;\n            }\n        }\n        /*\n         * Belt and braces",
-         "                return ESP_ERR_INVALID_STATE;\n            }\n            s_we_enabled_bus = true;\n        }\n"
-         "        /*\n         * Belt and braces")]),
+    "X59_owned_after_bring_up": (_GI, [("        s_we_enabled_bus = true;\n        const esp_err_t up = ",
+         "        const esp_err_t up = "),
+        ("            return ESP_ERR_INVALID_STATE;\n        }\n    }\n    /*\n     * Belt and braces",
+         "            return ESP_ERR_INVALID_STATE;\n        }\n        s_we_enabled_bus = true;\n    }\n    /*\n     * Belt and braces")]),
     # ... and stays ours after one that failed
-    "X60_owned_after_failure": (_GI, [(_ARM_FAIL, _ARM_FAIL.split("\n", 1)[1])]),
+    "X60_owned_after_failure": (_GI, [("            s_we_enabled_bus = false;\n            ESP_LOGE(TAG, \"cannot arm: port 0",
+         "            ESP_LOGE(TAG, \"cannot arm: port 0")]),
     # a failed bring-up is answered with OK
-    "X61_failure_replied_ok": (_GI, [(
-        "(int)twai_port_last_step(), esp_err_to_name(up));\n                return ESP_ERR_INVALID_STATE;\n",
-        "(int)twai_port_last_step(), esp_err_to_name(up));\n                return ESP_OK;\n")]),
+    "X61_failure_replied_ok": (_GI, [("(int)twai_port_last_step(), esp_err_to_name(up));\n            return ESP_ERR_INVALID_STATE;\n",
+         "(int)twai_port_last_step(), esp_err_to_name(up));\n            return ESP_OK;\n")]),
     # the owner is the core's mode alone
     "X62_owner_is_the_mode": (_GI, [(
         "    return gi_bus_wanted(&s_core) || s_wstate != GI_WORKER_IDLE || s_we_enabled_bus;\n",
@@ -344,16 +342,17 @@ ARM_TESTER_MUT = {
         "    const esp_err_t r = apply_mode(mode, offset_us);   /* rows 1, 2, 5, 6 */\n",
         "    const esp_err_t r = apply_mode(mode, offset_us);\n    if (mode == GEN_INHIBIT_OFF) s_release_bus = true;\n")]),
     # the controller is not checked after the install
-    "X65_running_not_checked": (_GI, [("        if (!controller_running())\n", "        if (0)\n")]),
+    "X65_running_not_checked": (_GI, [("    if (!controller_running())\n", "    if (0)\n")]),
     # a refused send is not counted (3.2)
     "X66_refusal_not_counted": (_GI, [("    s_refused_can_send++;\n", "")]),
     # 5.1 item 2: a narrowed filter survives the arm. Both places that force accept-all are taken
     # out: each one alone still forces it.
-    "X67_filter_survives": (_GI, [
-        ("            can_set_filter(0);\n            can_set_mask(0xFFFFFFFF);\n", ""),
-        ("        if (can_filter_narrowed())\n        {\n            ESP_LOGE(TAG, \"cannot arm: acceptance filter",
-         "        if (0)\n        {\n            ESP_LOGE(TAG, \"cannot arm: acceptance filter"),
-        ("        f->acceptance_code = 0;\n        f->acceptance_mask = 0xFFFFFFFF;\n", "")]),
+    "X67_filter_survives": (_GI, [("        can_set_filter(0);\n        can_set_mask(0xFFFFFFFF);\n",
+         ""),
+        ("    if (can_filter_narrowed())\n    {\n        ESP_LOGE(TAG, \"cannot arm: acceptance filter",
+         "    if (0)\n    {\n        ESP_LOGE(TAG, \"cannot arm: acceptance filter"),
+        ("        f->acceptance_code = 0;\n        f->acceptance_mask = 0xFFFFFFFF;\n",
+         "")]),
     # 8.1 row 6 (2026-12-30, user, Q191): the bus released before the reply to OFF
     "X68_released_before_the_reply": (_GI, [(
         "        s_release_bus = true;\n    }\n    return ESP_OK;\n}\n",
@@ -371,6 +370,7 @@ _PAGE = "firmware/main/gi_engmon_page.c"
 _EM = "firmware/main/gi_engmon.c"
 _CORE = "firmware/main/gen_inhibit_core.c"
 _CORE_H = "firmware/main/gen_inhibit_core.h"
+_DEV = "firmware/main/gi_engmon_dev.c"     # its requests in the worker, since cb7bbfaa
 _MOD = "firmware/main/gi_engmon_module.c"   # the module's adapter, since spec 3.4 (def2ffac)
 ENGMON_TESTER_MUT = {
     # M8.1, the requests and their answers
@@ -387,20 +387,17 @@ ENGMON_TESTER_MUT = {
     "X83_arms_during_an_update": (_GI, [(
         "        return ESP_ERR_NOT_ALLOWED;                     /* spec 8.1 row 12 */\n    }\n    esp_err_t r = ESP_OK;\n",
         "    }\n    esp_err_t r = ESP_OK;\n")]),
-    "X84_arms_in_observe": (_GI, [("    if (s_core.mode == GI_OBSERVE)\n    {\n        return GEN_INHIBIT_ERR_EM_OBSERVE;", "    if (0)\n    {\n        return GEN_INHIBIT_ERR_EM_OBSERVE;")]),
-    "X85_observe_while_armed": (_GI, [("    if (mode == GEN_INHIBIT_OBSERVE && gi_module_armed(&s_core))\n", "    if (0)\n")]),
+    "X84_arms_in_observe": (_DEV, [("    if (others == GM_PORT_LISTEN_ONLY)\n", "    if (0)\n")]),
+    "X85_observe_while_armed": (_GI, [("    if (mode == GEN_INHIBIT_OBSERVE && others == GM_PORT_NORMAL)\n",
+         "    if (0)\n")]),
     "X86_bus_released_while_armed": (_CORE_H, [("        if (GM_LIST[i].port_mode(st, GM_PORT_VEHICLE) != GM_PORT_OFF)\n", "        if (GM_LIST[i].port_mode == gm_inh_port_mode && st->mode != GI_OFF)\n")]),
-    # both places that ask for the release: the arm's own apply_mode(OFF) leaves one pending, so each one
-    # alone still releases the bus
-    "X87_bus_kept_after_disarm": (_GI, [
-        ("        s_release_bus = true;                           /* the OFF branch, next */\n", "        (void)0;\n"),
-        ("        s_release_bus = true;\n    }\n    return ESP_OK;\n}\n", "        (void)0;\n    }\n    return ESP_OK;\n}\n")]),
-    "X88_bus_comes_up_listen_only": (_GI, [(
-        "    gi_fixed_bus_settings(false);       /* spec 3.2 */\n    s_we_enabled_bus = true;            /* before the call: see apply_mode() */\n    const esp_err_t up = can_port_stock_enable();",
-        "    gi_fixed_bus_settings(true);\n    s_we_enabled_bus = true;\n    const esp_err_t up = can_port_stock_enable();")]),
-    "X89_update_while_armed": (_GI, [(
-        "    if (s_wstate != GI_WORKER_IDLE)\n    {\n        return ESP_ERR_INVALID_STATE;   /* row 8",
-        "    if (s_wstate != GI_WORKER_IDLE && s_core.mode != GI_OFF)\n    {\n        return ESP_ERR_INVALID_STATE;   /* row 8")]),
+    # the one place that asks for the release, since cb7bbfaa
+    "X87_bus_kept_after_disarm": (_GI, [("    if (s_wstate == GI_WORKER_IDLE && s_we_enabled_bus)\n    {\n        s_release_bus = true;\n",
+         "    if (0)\n    {\n        s_release_bus = true;\n")]),
+    "X88_bus_comes_up_listen_only": (_GI, [("    return port_to(GM_PORT_NORMAL, -1);\n",
+         "    return port_to(GM_PORT_LISTEN_ONLY, -1);\n")]),
+    "X89_update_while_armed": (_GI, [("    if (s_wstate != GI_WORKER_IDLE || gm_refused(&s_core, GM_ACT_UPDATE))\n",
+         "    if (s_wstate != GI_WORKER_IDLE && s_core.mode != GI_OFF)\n")]),
     # M2.3 and M8.6
     "X90_one_monitor_is_both": (_EM, [("    if (mode == EM_UNTIL_PASSED && em_monitors_complete(&sig)\n", "    if (mode == EM_UNTIL_PASSED && (sig.bit_b5 || sig.bit_b7)\n")]),
     "X91_arms_when_complete": (_EM, [("        return EM_REFUSED_PASSED;\n", "        (void)0;\n")]),
@@ -436,25 +433,25 @@ ENGMON_TESTER_MUT = {
     "X114_dry_run_judges_following": (_EM, [("    if (m->run.on && sends && got == GOT_GEN && not_following(m, now))\n", "    if (m->run.on && got == GOT_GEN && not_following(m, now))\n")]),
     "X115_dry_run_judges_the_band": (_EM, [("    if (sends)\n    {\n        if (out_of_band(m, now))\n", "    if (!sends && out_of_band(m, now)) { trip(m, EM_TRIP_BAND); return false; }\n    if (sends)\n    {\n        if (out_of_band(m, now))\n")]),
     # M8.1's other 409s, M8.4's 400, M8.2's null, M2.5
-    "X117_observe_refused_without_its_reason": ("firmware/main/gi_wican.c", [("    if (serr == ESP_ERR_NOT_SUPPORTED)      /*", "    if (0)      /*")]),
-    "X118_no_bus_is_200": (_GI, [("            gi_module_bus_lost(&s_core);\n            return up;\n", "            gi_module_bus_lost(&s_core);\n            return ESP_OK;\n")]),
-    "X119_controller_off_the_bus_arms": (_GI, [(
-        "        if (s_core.mode != GI_OFF)\n        {\n            return GEN_INHIBIT_ERR_EM_CONTROLLER;\n        }\n        const esp_err_t up = engmon_bus_up();",
-        "        const esp_err_t up = s_core.mode != GI_OFF ? ESP_OK : engmon_bus_up();")]),
+    "X117_observe_refused_without_its_reason": ("firmware/main/gi_wican.c", [("    if (GM_SEVERAL && serr == ESP_ERR_NOT_SUPPORTED)\n",
+         "    if (0)\n")]),
+    "X118_no_bus_is_200": (_DEV, [("            return GEN_INHIBIT_ERR_EM_BUS;\n",
+         "            return ESP_OK;\n")]),
+    "X119_controller_off_the_bus_arms": (_DEV, [("        if (others != GM_PORT_OFF)\n        {\n            return GEN_INHIBIT_ERR_EM_CONTROLLER;\n        }\n        if (gm_port_up() != ESP_OK)\n",
+         "        if (others == GM_PORT_OFF && gm_port_up() != ESP_OK)\n")]),
     "X120_a_new_arm_forgets_the_monitors": (_EM, [("    m->sig  = sig;\n", "    m->sig  = sig;\n    m->sig.monitors_seen.have = false;\n")]),
     "X121_a_release_stops_the_module": (_MOD, [
         ("    em_set_busy(&st->em, others_answer(st));\n    em_tick(", "    em_set_busy(&st->em, others_answer(st) || st->inh.disabled);\n    em_tick("),
         ("    em_set_busy(&st->em, others_answer(st));\n    const bool answers", "    em_set_busy(&st->em, others_answer(st) || st->inh.disabled);\n    const bool answers")]),
     "X122_diag_pages_in_off": (_CORE, [("    if (!pages_wanted(st))\n", "    if (!gi_bus_wanted(st))\n")]),
     # SPEC 5.1 item 3 and 7 condition 10; M8.2's off_reason bus_lost (Q196), SPEC 8.1 rows 5, 7 and 9
-    "X123_arms_before_the_boot_writes": (_GI, [(
-        "    if (s_core.boot_writes_pending)\n    {\n        return GEN_INHIBIT_ERR_EM_BOOT_WRITES;",
-        "    if (0)\n    {\n        return GEN_INHIBIT_ERR_EM_BOOT_WRITES;")]),
-    "X124_receive_errors_leave_it_armed": (_CORE, [("            GM_LIST[i].bus_lost(st, GI_SELF_OFF_RX_ERRORS);\n", "            if (GM_LIST[i].bus_lost == gm_inh_bus_lost) { GM_LIST[i].bus_lost(st, GI_SELF_OFF_RX_ERRORS); }\n")]),
-    "X125_another_caller_leaves_it_armed": (_GI, [("        s_core.mode = GI_OFF;\n        gi_module_bus_lost(&s_core);\n", "        s_core.mode = GI_OFF;\n")]),
-    "X126_failed_reinstall_leaves_it_armed": (_GI, [(
-        "    if (gi_module_armed(&s_core) && !can_is_enabled())\n    {\n        gi_module_bus_lost(&s_core);\n",
-        "    if (0)\n    {\n        gi_module_bus_lost(&s_core);\n")]),
+    "X123_arms_before_the_boot_writes": (_DEV, [("    if (st->boot_writes_pending)\n", "    if (0)\n")]),
+    "X124_receive_errors_leave_it_armed": (_CORE, [("        gm_bus_lost(st, GM_N, GI_SELF_OFF_RX_ERRORS);\n",
+         "        gm_inh_bus_lost(st, GI_SELF_OFF_RX_ERRORS);\n")]),
+    "X125_another_caller_leaves_it_armed": (_GI, [("        gm_bus_lost(&s_core, GM_N, GI_SELF_OFF_QUIESCE);\n",
+         "        gm_inh_bus_lost(&s_core, GI_SELF_OFF_QUIESCE);\n")]),
+    "X126_failed_reinstall_leaves_it_armed": (_GI, [("    if (others != GM_PORT_OFF && !can_is_enabled())\n",
+         "    if (0)\n")]),
     "X127_bus_lost_has_no_name": (_PAGE, [('return "bus_lost";', 'return "request";')]),
     "X128_bus_lost_is_a_trip": (_EM, [("        go_off(m, EM_OFF_BUS);\n", "        go_off(m, EM_OFF_BUS);\n        m->trip = EM_TRIP_INTERCEPT;\n")]),
     "X129_bus_lost_over_an_old_reason": (_EM, [("void em_bus_lost(em_t *m)\n{\n    if (m->mode != EM_OFF)\n", "void em_bus_lost(em_t *m)\n{\n    if (1)\n")]),
