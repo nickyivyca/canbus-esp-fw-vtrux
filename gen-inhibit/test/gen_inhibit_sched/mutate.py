@@ -561,14 +561,12 @@ def main():
                                                           "__pycache__"))
             m = os.path.join(tmp, "firmware", "main")
             os.makedirs(m)
-            # gi_sched.h includes gen_inhibit_core.h, which includes the
-            # layers' headers.
-            for f in ("gi_sched.c", "gi_sched.h", "gen_inhibit_core.h",
-                      "gi_types.h", "gi_signals.h", "gi_intercept.h",
-                      "gi_inhibit.h"):
-                src = os.path.join(MAIN, f)
-                if os.path.exists(src):
-                    shutil.copy(src, m)
+            # Every header, not a list of names: gi_sched.h includes the core's
+            # headers, and a list goes stale when one of them includes a new
+            # one. gm_image.h was missing so on 2026-12-31, and no mutant built.
+            for f in sorted(os.listdir(MAIN)):
+                if f == "gi_sched.c" or f.endswith(".h"):
+                    shutil.copy(os.path.join(MAIN, f), m)
 
             # The source machine's clock can be ahead of this one (measured:
             # ~2 minutes), and make then warns about files from the future and
