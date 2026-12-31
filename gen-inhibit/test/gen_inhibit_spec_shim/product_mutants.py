@@ -109,7 +109,10 @@ TRIP6_IMPL = ("E1_window_chained", "E2_no_first_frame_gate", "E3_gate_kept_at_st
               "E28_trip6_threshold_10", "E29_trip6_ring_16", "E30_err_n_search_one_short")
 TRIP6_TESTER_MUT = {
     "X6_page_bus_error_events": ("firmware/main/gen_inhibit.c", [(
-        "(unsigned long)(info->bus_errors - at->bus_errors),", "(unsigned long)errev_since_install(),")]),
+        "(unsigned long)(info->bus_errors - at->bus_errors),",
+        "(unsigned long)({ uint32_t errev_since_install(void); errev_since_install(); }),"),
+        # the page is in a file of its own since 6026b6a6, so the count is let out of the worker's
+        ("static uint32_t errev_since_install(void)\n", "uint32_t errev_since_install(void);\nuint32_t errev_since_install(void)\n")]),
     "X7_w_100ms": ("firmware/main/gi_intercept.h", [(
         "#define GI_ERR_EVENT_W_US 200", "#define GI_ERR_EVENT_W_US 100000")]),
     "X8_w_1ms": ("firmware/main/gi_intercept.h", [(
@@ -354,7 +357,10 @@ ARM_TESTER_MUT = {
     # 8.1 row 6 (2026-12-30, user, Q191): the bus released before the reply to OFF
     "X68_released_before_the_reply": (_GI, [(
         "        s_release_bus = true;\n    }\n    return ESP_OK;\n}\n",
-        "        worker_teardown();\n        s_we_enabled_bus = false;\n    }\n    return ESP_OK;\n}\n")]),
+        "        { void x68_teardown(void); x68_teardown(); }\n        s_we_enabled_bus = false;\n    }\n    return ESP_OK;\n}\n"),
+        # the request is in the inhibit's own file since 6026b6a6, so the teardown is let out of the worker's
+        ("\nesp_err_t port_to(gm_port_mode_t want, int mode)\n{",
+         "\nvoid x68_teardown(void);\nvoid x68_teardown(void) { worker_teardown(); }\nesp_err_t port_to(gm_port_mode_t want, int mode)\n{")]),
     # ... and not in the same pass: the worker sleeps first
     "X69_released_a_pass_later": (_GI, [(
         "            if (s_release_bus)\n            {\n                s_release_bus = false;\n",
