@@ -86,7 +86,10 @@ typedef struct
      */
     gs_buf_t (*abort_if_awaiting)(void *ctx);
 
-    /* A plain read, for decisions that do not issue a command. */
+    /*
+     * A plain read, for decisions that do not issue a command. EMPTY with no
+     * driver up, so that a frame is still handed over then, and refused.
+     */
     gs_buf_t (*buf_state)(void *ctx);
 
     /*
@@ -501,6 +504,12 @@ typedef struct
      * reread_past_bound(). Cleared by begin_abort().
      */
     bool       abort_past_bound;
+    /*
+     * The loop was begun in an earlier arm (gs_rearm()). abort_max_us leaves it
+     * out: its start is that arm's, and the time between the two arms is not the
+     * loop's (Q201; as max_hold_us does for a carried frame, item 6).
+     */
+    bool     abort_carried;
 
     /*
      * WHICH CLASS'S COMPLETIONS ARE TIMED (spec 11, user 2026-10-12).
@@ -781,6 +790,16 @@ bool gs_verdict_pending(const gs_t *s);
  * applies to a completion not yet seen.
  */
 bool gs_timed_in_flight(const gs_t *s);
+
+/*
+ * AN ANSWER WAITS FOR THE BUFFER (Q201, a draft until the user's yes): one is
+ * queued, and only a look at the buffer can let it go. No event comes when the
+ * controller ends an aborted frame, so the worker must look again soon and not
+ * sleep until the next frame. False while a withdrawn answer is held past the
+ * item 4 bound: each pass then reads the buffer for up to 1 ms (gs_tick() step
+ * 3), and passes that follow at once would keep the core busy.
+ */
+bool gs_answer_waits(const gs_t *s);
 
 /* Is an inhibit frame outstanding? Section 10: no telemetry goes out while one
  * is, which item 7 makes a property of the scheduler rather than a rule. */
