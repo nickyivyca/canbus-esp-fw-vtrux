@@ -1370,6 +1370,212 @@ static void case_enter_arbitration(void)
     CHECK(txbits() == 0 && twai_fake_entries_lost() == 0 && twai_fake_wire_count() == 0);
 }
 
+/* An abort at a frame's entry that frees the buffer with the frame still on the
+ * wire (twai_fake_set_early_free). One frame, awaiting; it enters 10 us from now
+ * and the abort comes `after` us after that. */
+static void early(twai_fake_arb_loss_t loss, int64_t lose_after, int64_t within, int64_t after)
+{
+    twai_message_t m = msg(0x100, 8);
+    up(TWAI_MODE_NORMAL, 5, 5, TXALERTS | TWAI_ALERT_ARB_LOST | TWAI_ALERT_BUS_ERROR | TWAI_ALERT_TX_IDLE, true);
+    twai_fake_set_arb_loss(loss);
+    twai_fake_set_early_free(within);
+    twai_fake_stall_next(1);
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    twai_fake_advance(1000);
+    twai_fake_enter_arbitration(10, lose_after);
+    twai_fake_advance(10 + after);
+    CHECK(txbits() == TWAI_LL_STATUS_TS && read_alerts() == 0);
+    twai_ll_set_cmd_abort_tx(TWAI_LL_GET_HW(0));
+}
+
+static void case_early_free(void)
+{
+    twai_dev_t *hw = TWAI_LL_GET_HW(0);
+    twai_status_info_t s;
+    twai_message_t m = msg(0x101, 8);
+    const uint32_t booked = TWAI_ALERT_TX_SUCCESS | TWAI_ALERT_TX_IDLE;
+
+    g_case = "early free: TBS 1 and TS 1 at once, the driver's count 0 and TX_SUCCESS; TS 0 and on the wire at the frame's end";
+    early(TWAI_FAKE_ARB_LOSS_NONE, 0, 1, 1);
+    CHECK(txbits() == TXBITS && read_alerts() == booked);
+    CHECK(twai_get_status_info(&s) == ESP_OK && s.msgs_to_tx == 0 && twai_fake_tx_pending() == 0);
+    CHECK(twai_fake_early_frees() == 1 && twai_fake_ll_aborts_while_tx() == 1 && twai_fake_ll_removed() == 0);
+    twai_fake_advance(220);
+    CHECK(txbits() == TXBITS && twai_fake_wire_count() == 0);
+    twai_fake_advance(1);
+    CHECK(txbits() == TWAI_LL_STATUS_TBS && twai_fake_wire_count() == 1 && twai_fake_wire(0)->id == 0x100);
+    CHECK(twai_fake_wire(0)->t_done == 1000 + 10 + 222 && twai_fake_sent(0)->t_done == 1000 + 10 + 222);
+    CHECK(read_alerts() == 0 && twai_fake_tx_spoilt() == 0);
+
+    g_case = "early free: a load after the end spoils nothing";
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    twai_fake_advance(222);
+    CHECK(twai_fake_wire_count() == 2 && twai_fake_wire(1)->id == 0x101 && twai_fake_tx_spoilt() == 0);
+
+    g_case = "early free, looked at long after the end: dated from its own end; not received, as it did not ask for it";
+    early(TWAI_FAKE_ARB_LOSS_NONE, 0, 1, 1);
+    twai_fake_advance(5000);
+    CHECK(twai_fake_wire_count() == 1 && twai_fake_wire(0)->t_done == 1000 + 10 + 222);
+    CHECK(twai_fake_self_received() == 0 && twai_fake_rx_pending() == 0);
+
+    g_case = "early free: a load before the end spoils the frame, one bus error; only the loaded frame is sent, from the load";
+    early(TWAI_FAKE_ARB_LOSS_NONE, 0, 1, 0);
+    CHECK(read_alerts() == booked);
+    twai_fake_advance(221);
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    CHECK(twai_fake_tx_spoilt() == 1 && read_alerts() == TWAI_ALERT_BUS_ERROR && txbits() == TWAI_LL_STATUS_TS);
+    twai_fake_advance(221);
+    CHECK(twai_fake_wire_count() == 0);
+    twai_fake_advance(1);
+    CHECK(twai_fake_wire_count() == 1 && twai_fake_wire(0)->id == 0x101 && twai_fake_sent(0)->t_done == -1);
+    CHECK(twai_get_status_info(&s) == ESP_OK && s.bus_error_count == 1);
+
+    g_case = "early free: the driver's own queue is loaded at once and spoils it";
+    awaiting(TWAI_FAKE_ARB_LOSS_NONE);
+    twai_fake_set_early_free(0);
+    twai_fake_enter_arbitration(0, 0);
+    twai_ll_set_cmd_abort_tx(hw);
+    CHECK(twai_fake_early_frees() == 1 && twai_fake_tx_spoilt() == 1 && txbits() == TWAI_LL_STATUS_TS);
+    twai_fake_advance(1000);
+    CHECK(twai_fake_wire_count() == 1 && twai_fake_wire(0)->id == 0x101);
+
+    g_case = "early free: only to the window's last microsecond; after it the abort does nothing and TBS stays 0 to the end";
+    early(TWAI_FAKE_ARB_LOSS_NONE, 0, 3, 3);
+    CHECK(twai_fake_early_frees() == 1);
+    early(TWAI_FAKE_ARB_LOSS_NONE, 0, 3, 4);
+    CHECK(twai_fake_early_frees() == 0 && txbits() == TWAI_LL_STATUS_TS && read_alerts() == 0);
+    twai_fake_advance(218);
+    CHECK(twai_fake_wire_count() == 1 && txbits() == TWAI_LL_STATUS_TBS);
+
+    g_case = "early free: off unless set, and none left over at a reset";
+    early(TWAI_FAKE_ARB_LOSS_NONE, 0, -1, 0);
+    CHECK(twai_fake_early_frees() == 0 && txbits() == TWAI_LL_STATUS_TS);
+    early(TWAI_FAKE_ARB_LOSS_NONE, 0, 1, 0);
+    CHECK(twai_fake_early_frees() == 1);
+    awaiting(TWAI_FAKE_ARB_LOSS_NONE);
+    CHECK(twai_fake_early_frees() == 0 && txbits() == 0);
+    twai_fake_enter_arbitration(0, 0);
+    twai_ll_set_cmd_abort_tx(hw);
+    CHECK(twai_fake_early_frees() == 0 && txbits() == TWAI_LL_STATUS_TS);
+
+    g_case = "early free, a loss (as the Pro's trial 15): booked at once, ARB_LOST and TS 0 at the loss, never on the wire, not tried again";
+    for (int i = 0; i < 4; i++)
+    {
+        early((twai_fake_arb_loss_t)i, 40, 1, 1);
+        CHECK(txbits() == TXBITS && read_alerts() == booked);
+        twai_fake_advance(38);
+        CHECK(txbits() == TXBITS && read_alerts() == 0);
+        twai_fake_advance(1);
+        CHECK(txbits() == TWAI_LL_STATUS_TBS && read_alerts() == TWAI_ALERT_ARB_LOST);
+        twai_fake_advance(1000);
+        CHECK(twai_fake_wire_count() == 0 && twai_fake_entries_lost() == 0 && twai_fake_arb_lost_kept() == 0);
+        CHECK(twai_get_status_info(&s) == ESP_OK && s.arb_lost_count == 1 && s.bus_error_count == 0);
+    }
+
+    g_case = "early free, a loss at the air time's end: ABORTED with 0";
+    early(TWAI_FAKE_ARB_LOSS_ABORTED, 0, 1, 1);
+    twai_fake_advance(220);
+    CHECK(txbits() == TXBITS);
+    twai_fake_advance(1);
+    CHECK(txbits() == TWAI_LL_STATUS_TBS && twai_fake_wire_count() == 0 && read_alerts() == (booked | TWAI_ALERT_ARB_LOST));
+
+    g_case = "early free at the raced abort: with 0 as the window; it wins at the end of its whole air time";
+    up(TWAI_MODE_NORMAL, 5, 5, TXALERTS, true);
+    twai_fake_set_early_free(0);
+    twai_fake_stall_next(1);
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    twai_fake_advance(1000);
+    twai_fake_race_next_abort(30);
+    twai_ll_set_cmd_abort_tx(hw);
+    CHECK(txbits() == TXBITS && twai_fake_early_frees() == 1);
+    twai_fake_advance(221);
+    CHECK(txbits() == TXBITS && twai_fake_wire_count() == 0);
+    twai_fake_advance(1);
+    CHECK(txbits() == TWAI_LL_STATUS_TBS && twai_fake_wire_count() == 1);
+
+    g_case = "early free: a second abort does nothing";
+    early(TWAI_FAKE_ARB_LOSS_NONE, 0, 1, 0);
+    twai_ll_set_cmd_abort_tx(hw);
+    CHECK(twai_fake_ll_aborts() == 2 && twai_fake_ll_aborts_while_tx() == 1 && twai_fake_early_frees() == 1);
+    twai_fake_advance(222);
+    CHECK(twai_fake_wire_count() == 1);
+
+    g_case = "early free: a stop, a reset mode and bus-off cut the frame; TS 0 and never sent";
+    early(TWAI_FAKE_ARB_LOSS_NONE, 0, 1, 0);
+    CHECK(twai_stop() == ESP_OK && twai_fake_tx_cut_by_stop() == 1 && txbits() == TWAI_LL_STATUS_TBS);
+    CHECK(twai_start() == ESP_OK && txbits() == TWAI_LL_STATUS_TBS);
+    twai_fake_advance(1000);
+    CHECK(twai_fake_wire_count() == 0);
+    early(TWAI_FAKE_ARB_LOSS_NONE, 0, 1, 0);
+    twai_ll_enter_reset_mode(hw);
+    CHECK(twai_fake_tx_cut_by_reset() == 1 && txbits() == TWAI_LL_STATUS_TBS);
+    twai_ll_exit_reset_mode(hw);
+    twai_fake_advance(1000);
+    CHECK(twai_fake_wire_count() == 0 && txbits() == TWAI_LL_STATUS_TBS);
+    early(TWAI_FAKE_ARB_LOSS_NONE, 0, 1, 0);
+    twai_fake_bus_off();
+    CHECK(txbits() == TWAI_LL_STATUS_TBS);
+    twai_fake_advance(1000);
+    CHECK(twai_fake_wire_count() == 0);
+
+    g_case = "early free, nobody acknowledges: one attempt, never on the wire, a bus error as an aborted attempt gives";
+    early(TWAI_FAKE_ARB_LOSS_NONE, 0, 1, 0);
+    twai_fake_set_ack_errors(true);
+    twai_fake_set_acked(false);
+    CHECK(read_alerts() == booked);
+    twai_fake_advance(222);
+    CHECK(txbits() == TWAI_LL_STATUS_TBS && twai_fake_wire_count() == 0 && twai_fake_aborted_attempts() == 1);
+    CHECK(read_alerts() == TWAI_ALERT_BUS_ERROR);
+
+    g_case = "early free: a frame sent lowers TEC, counts for a bus-off after it, and is received if it asks for it";
+    up(TWAI_MODE_NO_ACK, 5, 5, TXALERTS, true);
+    twai_fake_set_early_free(1);
+    twai_fake_set_tec_model(true);
+    twai_fake_set_error_counters(5, 0);
+    twai_fake_bus_off_after_sent(2);
+    m.self = 1;
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    twai_ll_set_cmd_abort_tx(hw);
+    CHECK(twai_fake_early_frees() == 1 && twai_fake_self_received() == 0 && twai_fake_tec() == 5);
+    twai_fake_advance(222);
+    CHECK(twai_fake_self_received() == 1 && twai_fake_rx_pending() == 1 && twai_fake_tec() == 4);
+    CHECK(twai_fake_state() == TWAI_STATE_RUNNING);
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    twai_ll_set_cmd_abort_tx(hw);
+    twai_fake_advance(222);
+    CHECK(twai_fake_state() == TWAI_STATE_BUS_OFF && twai_fake_wire_count() == 2);
+
+    g_case = "early free: TIMED only, and never for a frame that is to complete failed";
+    m.self = 0;
+    up(TWAI_MODE_NORMAL, 5, 5, TXALERTS, true);
+    twai_fake_set_early_free(1000);
+    twai_fake_set_tx_timing(TWAI_FAKE_TX_HELD);
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    twai_ll_set_cmd_abort_tx(hw);
+    CHECK(twai_fake_early_frees() == 0 && txbits() == TWAI_LL_STATUS_TS);
+    up(TWAI_MODE_NORMAL, 5, 5, TXALERTS, true);
+    twai_fake_set_early_free(1000);
+    twai_fake_fail(TWAI_FAKE_ANY_ID, 1);
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    twai_ll_set_cmd_abort_tx(hw);
+    twai_fake_advance(222);
+    CHECK(twai_fake_early_frees() == 0 && read_alerts() == TWAI_ALERT_TX_FAILED);
+
+    g_case = "early free: the flush ends the frame that is on the wire, and the driver's held interrupt books nothing";
+    early(TWAI_FAKE_ARB_LOSS_NONE, 0, 1, 0);
+    twai_fake_flush_tx();
+    CHECK(txbits() == TWAI_LL_STATUS_TBS && twai_fake_wire_count() == 1);
+    awaiting(TWAI_FAKE_ARB_LOSS_NONE);
+    twai_fake_set_early_free(1);
+    twai_fake_enter_arbitration(0, 0);
+    twai_fake_set_interrupts_off(true);
+    twai_ll_set_cmd_abort_tx(hw);
+    CHECK(txbits() == TXBITS && read_alerts() == 0 && twai_fake_isr_held() == 1);
+    CHECK(twai_fake_driver_buf_stuck() && twai_fake_tx_pending() == 1);
+    twai_fake_advance(222);
+    CHECK(twai_fake_wire_count() == 1 && twai_fake_tx_spoilt() == 0 && txbits() == TWAI_LL_STATUS_TBS);
+}
+
 static void case_ack_errors_and_flags(void)
 {
     twai_message_t m = msg(0x100, 8);
@@ -1737,6 +1943,7 @@ int main(void)
     case_arb_loss();
     case_abort_race();
     case_enter_arbitration();
+    case_early_free();
     case_ack_errors_and_flags();
     case_switch_s3();
     case_two_cores();
