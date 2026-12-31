@@ -12,6 +12,7 @@ the correct one, or has one fault. The stimulus is made up here: no capture is r
 import os
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.environ.get("ABORT_ARB_DIR") or HERE)
@@ -41,13 +42,16 @@ def slice_(n=1200, first=3, jitter=True):
 
 
 def wire(case, seconds=60.0, abort=True, resend=True, latency=60.0, gap_every=0, skip_every=0, extra_every=0, copies=1,
-         drop_page=False, page_every=0.09):
+         drop_page=False, page_every=0.09, leave_out=0):
     """(frames as the witness has them, the device's counts). Times in us inside."""
     sched, span = AB.batches(slice_(), case)
-    q, ev, base = [], 0, 0.0
+    q, ev, base, n_sent = [], 0, 0.0, 0
     while base < seconds:
         for t, batch in sched:
             for k, (a, d, i, role) in enumerate(batch):
+                n_sent += a == 0x051
+                if leave_out and a == 0x051 and n_sent % leave_out == 0:
+                    continue            # the sender leaves this VCM frame out
                 late = 60.0 if gap_every and len(batch) > 1 and ev % gap_every == 0 and k == len(batch) - 7 else 0.0
                 q.append(((base + t) * 1e6, a, AB.filler(ev, i, role) if d is None else d, late))
             ev += len(batch) > 1
@@ -212,7 +216,39 @@ def sender():
     check("a frame that the adapter refuses is counted", s.fail == 1 and s.sent == n - 1 and len(s.first_errors) == 1, (s.fail, s.sent))
 
 
+def pairing():
+    """answers() on made-up frames: (what, [(ms, counter)], missing, extra, left_out). Counter n: the VCM's frame n, or the
+    answer to n - 1."""
+    base = [(10 * k + d, k + (d > 0)) for k in range(3) for d in (0, 0.4)]          # 0, its answer 1, VCM 1, ...
+    end = [(10 * k + d, k + (d > 0)) for k in range(6, 9) for d in (0, 0.4)]
+    for what, mid, want in (
+            ("every frame answered", [(30, 3), (30.4, 4), (40, 4), (40.4, 5), (50, 5), (50.4, 6)], (0, 0, 0)),
+            ("one answer lost", [(30, 3), (40, 4), (40.4, 5), (50, 5), (50.4, 6)], (1, 0, 0)),
+            ("two answers lost, one after the other", [(30, 3), (40, 4), (50, 5), (50.4, 6)], (2, 0, 0)),
+            ("one VCM frame left out", [(30, 3), (30.4, 4), (50, 5), (50.4, 6)], (0, 0, 1)),
+            ("two VCM frames left out, with an answered one between", [(40, 4), (40.4, 5)], (0, 0, 2)),
+            ("a late answer, 4 ms, is still an answer", [(30, 3), (34, 4), (50, 5), (50.4, 6)], (0, 0, 1)),
+            ("an answer twice", [(30, 3), (30.4, 4), (31, 4), (40, 4), (40.4, 5), (50, 5), (50.4, 6)], (0, 1, 0))):
+        got = AB.answers([(t / 1e3, 0x051, "080080ff7f%02x" % n) for t, n in base + mid + end])
+        check("pairs: %s" % what, (got["missing"], got["extra"], got["left_out"]) == want, got)
+
+
+def reads():
+    class LF(object):
+        @staticmethod
+        def page():
+            time.sleep(0.02)
+            return {"mode": 3, "inhibit_live": True, "sched": {"skipped": 0}}
+    t = time.time()
+    got = AB.timed_page(LF)
+    check("a page read has its start and its end", got["mode"] == 3 and abs(got["read"][0] - t) < 0.015 and 0.015 < got["read"][1] - got["read"][0] < 1.0, got)
+    LF.page = staticmethod(lambda: None)
+    check("no page, no read", AB.timed_page(LF) is None)
+
+
 def judging():
+    pairing()
+    reads()
     for case in ("loses", "wins"):
         v, why, an, dev = verdict(case)
         check("%s: the correct device passes, with 200 aborts and more" % case, v == "PASS" and dev["in_arbitration"] >= 200, (v, why, an, dev))
@@ -223,6 +259,10 @@ def judging():
         check("%s: a second answer fails" % case, verdict(case, extra_every=501, dev_kw={"skipped": 0})[0] == "FAIL")
         check("%s: a skip on the page alone fails" % case, verdict(case, dev_kw={"skipped": 1})[0] == "FAIL")
         check("%s: a missing answer on the wire alone fails" % case, verdict(case, skip_every=501, dev_kw={"skipped": 0})[0] == "FAIL")
+        v, why, an, _dev = verdict(case, leave_out=501)
+        check("%s: VCM frames that the sender left out are VOID, and no lost answers" % case,
+              v == "VOID" and an["answers"]["left_out"] >= 5 and an["answers"]["missing"] == 0 and "left out by the sender" in why, (v, why, an["answers"]))
+        check("%s: ... and with an answer lost too it fails" % case, verdict(case, leave_out=501, skip_every=701)[0] == "FAIL")
         check("%s: a bus-error frame fails" % case, verdict(case, errs=[30.0])[0] == "FAIL")
         check("%s: not live throughout fails" % case, verdict(case, live=False)[0] == "FAIL")
         check("%s: a dropped page fails" % case, verdict(case, dev_kw={"dropped": 1})[0] == "FAIL")
@@ -301,6 +341,10 @@ def the_page():
 
 
 MUTANTS = [
+    ("a page read has one time", "read=[round(t, 4), round(time.time(), 4)]", "read=[round(t, 4), round(t, 4)]"),
+    ("a VCM frame that was left out is a lost answer", "    pairs = len(out) // 2\n", "    out = set()\n    pairs = 0\n"),
+    ("two answers lost in a row are a frame left out", "and runs[i][0] - ends[i - 1] < NEAR_S\n", "\n"),
+    ("a frame left out is not named", '    if a.get("left_out"):\n', "    if False:\n"),
     ("the tail of loses is one frame", 'TAIL = {"loses": 8, "wins": 1}', 'TAIL = {"loses": 1, "wins": 1}'),
     ("the slice goes on in the quiet time", "< CYCLE_S + QUIET_S:", "< CYCLE_S:"),
     ("no filler", "n = int(left / fill_us)", "n = 4"),
