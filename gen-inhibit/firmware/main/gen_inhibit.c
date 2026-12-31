@@ -62,7 +62,7 @@ static const char *TAG = "gen_inhibit";
  * response, and below WiFi so we do not starve the stack we depend on for
  * recovery.
  *
- * 21, was 18 (Q208, user, Q208-DATE). lwIP's TCP/IP task runs at 18. On the
+ * 21, was 18 (Q208, user, 2026-12-31). lwIP's TCP/IP task runs at 18. On the
  * C3's one core the two took turns while a page was read, and a frame waited
  * for our turn. 21 is also above the WPA3 task (19) and the event task (20).
  * On the Pro the network runs on the other core.
