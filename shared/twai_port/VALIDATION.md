@@ -611,6 +611,11 @@ verification"; charge-interposer reviewer, 2026-10-31).
   its first abort ignores TS. On the WiCAN Pro, 11 of the 78 first aborts of
   that loop landed at TS = 1, and each removed the frame (2026-12-29). The
   probe does not run the project's scheduler, its queue or its counts.
+- **The time to a free buffer, seen only at the project's calls**
+  (gen-inhibit implementor, 2026-12-30): a loop of the port's own would change
+  the timing that the test measures. The error is on the safe side for a
+  limit. The stimulus must keep the bus busy after the abort, so that the
+  project's next call comes soon.
 - **Only the first abort for each frame:** on the C3 an abort in the
   arbitration field had no effect in 7 of 8 trials. If each abort waited for
   TS = 1, the loop could not free the buffer, and its second abort is what the

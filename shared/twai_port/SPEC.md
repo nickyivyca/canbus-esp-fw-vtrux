@@ -329,7 +329,11 @@ Requirements are numbered T1 to T23. The numbers are stable.
     does.
   - The port counts the aborts issued at TS = 1 and, apart from them, the
     waits that ran out. It also gives the longest time from the first abort
-    of a frame to a free buffer.
+    of a frame to a free buffer. That time ends at the first call of the
+    project that finds the buffer empty (T8's state read or its
+    abort-if-awaiting), or at the next frame that the driver takes. So the
+    figure can be too long, but never too short. The port adds no loop of its
+    own to look for the free buffer.
 
   The aborts of the restart stop (T12) and of the kept-driver switch (T17)
   do not change. The code is compiled in only when the build switch is set,
