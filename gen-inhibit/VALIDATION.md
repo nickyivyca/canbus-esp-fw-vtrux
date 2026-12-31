@@ -607,6 +607,29 @@ hardware after emulated)"*.
   to 7 of 78 frames. Once the frame has lost, TS reads 0 until the next
   start of frame, and an abort then is the awaiting-arbitration case, which
   worked every time.
+- **Items 3 and 4, no hand-over while a frame is still going out** (user,
+  2026-12-31, Q201). An abort that lands as our page starts can free the
+  buffer with the page still on the wire. The next frame then replaced the
+  rest of the page. On the test build of `885ec416`, 23 `0x051` frames had
+  the start of the right answer and then a page's bits. In 8 of them the
+  torque command was not zero, which breaks goal 2 of section 1
+  (`VERIFICATION.md` 12.4). The reasons for the rule itself are in
+  `shared/twai_port/VALIDATION.md` T8.
+- **Item 4, the bound is 1.5 ms** (user, 2026-12-31, Q201; 1 ms before).
+  "Empty" now also waits for the page's end, and on a quiet bus the worker
+  looks every 1 ms. A page is up to 0.28 ms long, so 1 ms was too short.
+  - Measured on the WiCAN OBD, test build of `a309c337`, 2026-12-31, by
+    twai_port T23's figure: longest 1273 and 1277 us in 687 and 706 aborts.
+    By the wire, from the page's start to the answer's start: 1.33 ms.
+  - With a page read all the time the worker can look later. An answer then
+    still has item 5's deadline, so 12.4 judges the bound with no web traffic.
+- **Item 4, the look after 1 ms** (user, 2026-12-31, Q201): in the first
+  trials with the rule, the worker slept in its receive while the page ended.
+  The answer went out 3 to 10 ms after the VCM's frame, when the next frame
+  woke the worker.
+- **Item 4, the longest abort time** (user, 2026-12-31, Q201): an abort that a
+  re-arm carried over gave a false longest time in the new arm. The longest
+  hold of item 6 leaves out a carried-in frame for the same reason.
 - **Item 5:** measured, 169 of 169 aborted frames that never reached the
   wire were reported as a successful transmission. The deadline is the
   user's, 2026-09-27. A late frame counts as a skip: user, 2026-09-27,
@@ -615,6 +638,15 @@ hardware after emulated)"*.
   2026-12-30, Q198). The driver reports an abort and a completion in the
   same way (item 5). Without the requeue, a page that the abort did remove
   would be lost silently. A page sent twice does no harm.
+  - **"More than once", not "twice"** (user, 2026-12-31, Q202). The repeat can
+    win arbitration during an abort too. In the "wins" run on `a309c337`, with
+    an abort forced onto each page, 664 pages went out twice, 6 three times and
+    1 four times. In six replays of truck traffic on `60d6cfdb`, 2198 pages
+    went out and none was repeated.
+  - **Why the device does not detect it:** the chip sets its "transmission
+    complete" bit for an abort too (ESP-IDF `twai_ll.h`,
+    `twai_ll_set_cmd_abort_tx`). Another way needs a timing rule and a
+    measurement on each chip, and a wrong guess loses a page.
 - **Item 6:** the counts are not in a diag page (section 10, user,
   2026-09-29). The balance identity was added 2026-09-29 (user).
   - `carried_in`: without it, a carried frame's completion landed in the
@@ -665,6 +697,18 @@ hardware after emulated)"*.
   - different: an abort in our frame's arbitration field, where the frame
     then loses, removed it in 16 of 16 and reported a success. On the C3 it
     had no effect in 7 of 8.
+- **Item 9, by board and not by chip** (user, 2026-12-31, Q197). The WiCAN Pro
+  and the ESP32-CAN-X2 have the same chip and react differently in this case.
+  Why is not known.
+  - WiCAN Pro: removed in 16 of 16. In 12.4's test, 784 such aborts needed no
+    second one.
+  - WiCAN OBD: no effect in 7 of 8. In 12.4's test on `885ec416`, 404 aborts
+    needed 186 second ones.
+  - ESP32-CAN-X2: aborts at the start of the arbitration field had no effect
+    in 38 of 38, and late ones removed the frame in 5 of 5 (T19's runs, as
+    read by the charge-interposer reviewer, 2026-12-30).
+  - The emulator runs both reactions for each board, because the loop must
+    work with either.
 - **Item 10:** both halves replay recorded truck traffic (user,
   2026-10-02). *Why the existing harnesses did not do it:* the replay
   harness compiled only the core, so replayed traffic never reached the
@@ -1559,6 +1603,17 @@ was read as a logger on the truck dropping frames).
   other nodes then send an error frame. The wait is in gen-inhibit's worker:
   the interposer reviewer answered on 2026-12-08 that the interposer does
   not need it in shared code.
+- **A teardown also removes a frame that still waits (rows 5, 6 and 7)** (user,
+  2026-12-31, Q209). The wait of F5 ended at the first look that found no
+  frame on the wire, so also with a diag page that waited for arbitration. The
+  driver's stop came up to 1 ms later. If the bus became free in that time, the
+  page started, and the stop cut it: one error frame.
+  - **Measured** on the WiCAN OBD, `a309c337`, 2026-12-31: 18 of 300 disarms
+    with an error frame, with a page waiting and the bus made free at the stop
+    (`VERIFICATION.md` 12.4). The cut frame's ID cannot be read. That it is the
+    page is the reading of the code.
+  - **Row 9 (another caller tears the bus down) has no such wait:** the bus is
+    already going down.
 - **Row 6, the reply comes before the release** (user, 2026-12-30, Q191):
   the text had the release first. In the code, the reply goes out about 1 ms
   before the worker releases the bus. The user kept the code and changed the

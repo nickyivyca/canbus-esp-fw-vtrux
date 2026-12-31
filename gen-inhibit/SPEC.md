@@ -582,21 +582,34 @@ holds is a section 12 test on a full-replay bus.
 3. **At most one frame handed to the driver at a time.** The driver's own
    software queue therefore never holds a telemetry frame ahead of an
    inhibit. The scheduler hands over the next frame only when the previous
-   one has completed or been aborted.
+   one has completed or been aborted. It also hands over no frame while the
+   buffer reads "transmitting" (twai_port T8), because the last frame is then
+   still on the wire (*added 2026-12-31, user, Q201*).
 4. **Preemption by abort, and recheck.** When an inhibit frame is due and
    the driver holds a telemetry frame, the scheduler aborts it with the
    controller's abort-transmission command, **then rechecks the buffer**
-   until it is free. While the controller is not transmitting (TS = 0), it
-   re-issues the abort; while it is transmitting (TS = 1), it waits. The
-   loop is bounded at **1 ms**. The aborted telemetry
+   until it is empty (twai_port T8). While the controller is not transmitting
+   (TS = 0), it re-issues the abort; while it is transmitting (TS = 1), it
+   waits. The loop is bounded at **1.5 ms** (*it was 1 ms until 2026-12-31,
+   user, Q201*). The aborted telemetry
    frame is requeued at the head of the telemetry class. A frame that is
    really on the wire cannot be aborted (the controller finishes it), and the
    inhibit waits for it. **The guarantee: telemetry never delays an inhibit
    frame by more than one telemetry frame already on the wire** (~276 us at
    DLC 8, 500 kbit/s, worst-case stuffing).
 
+   **On a quiet bus, the worker looks again by itself** (*added 2026-12-31,
+   user, Q201*). Nothing wakes the worker when that telemetry frame ends. So
+   while an answer is queued, the worker looks again after 1 ms at most, and
+   not after its 200 ms receive timeout. The answer then waits for the
+   telemetry frame plus at most about 1.1 ms. This does not apply while a
+   withdrawn answer is held past the bound (item 5).
+
    **If the bound is reached,** the inhibit frame stays queued at the head of
    its class and the scheduler keeps trying until the deadline in item 5.
+
+   **The longest abort time** on the status page leaves out an abort that
+   began in an earlier arm (*added 2026-12-31, user, Q201*).
 5. **Completion accounting survives the abort.** The driver reports an
    aborted frame as a **successful transmission**: TX_SUCCESS with TX_IDLE,
    and msgs_to_tx falling to 0. So the scheduler's own
@@ -631,7 +644,7 @@ holds is a section 12 test on a full-replay bus.
    wire. A skip means only that a live inhibit missed a cycle.
 
    **A withdrawn frame held past the bound** (added 2026-11-26, user). If an
-   inhibit frame is withdrawn and the 1 ms limit is reached while it is
+   inhibit frame is withdrawn and item 4's bound is reached while it is
    still in the controller, the scheduler must abort it again on every
    later pass until the buffer is free. Telemetry waits behind it.
    On each such pass, the scheduler must re-read the controller about every
@@ -645,10 +658,13 @@ holds is a section 12 test on a full-replay bus.
    completion (5.1 item 4) stays as the default slot; it is an optimisation
    that makes aborts rare, not the guarantee.
 
-   **A telemetry frame can go out twice** (*added 2026-12-30, user, Q198*).
+   **A telemetry frame can go out more than once** (*added 2026-12-30, user,
+   Q198; changed 2026-12-31, user, Q202: it said "twice"*).
    If its abort lands just as the frame wins arbitration, the frame
    completes on the wire. The device cannot tell this from an abort
-   (item 5), so it requeues the frame and sends it again. This is accepted.
+   (item 5), so it requeues the frame and sends it again. The same can happen
+   to the repeat. So the frame can go out once more for each time that it
+   wins arbitration during an abort. This is accepted.
    The frame is counted in `aborted` and `requeued`. An inhibit frame is
    never requeued, so it cannot go out twice in this way.
 
@@ -760,12 +776,17 @@ holds is a section 12 test on a full-replay bus.
    A model that knows only the documented no-op would pass cases the
    hardware fails.
 
-   The emulator models each chip apart (*2026-12-29, user, Q166*), because
-   the WiCAN Pro's S3 differs in one outcome (*measured 2026-12-29; added
-   2026-12-30, user, Q193*). If the abort lands in our frame's arbitration
-   field, and the frame then loses, the S3 removes the frame and reports a
-   success. The C3 mostly has "no effect" there. The S3's other outcomes are
-   the C3's.
+   **Each board's reaction, in one case** (*Q166, 2026-12-29, and Q193,
+   2026-12-30; by board and not by chip: 2026-12-31, user, Q197*). The case:
+   the abort lands in our frame's arbitration field, and the frame then
+   loses.
+   - WiCAN Pro: the frame is removed and reported as a success.
+   - WiCAN OBD: mostly no effect. The frame keeps contending, and the item 4
+     loop aborts it again.
+   - ESP32-CAN-X2: both reactions occur.
+
+   The other outcomes are the same on the three boards. The emulator must run
+   both reactions for each board.
 10. **One case catalogue, two runners.** Each scheduler case is defined once
     -- stimulus and pass criteria -- and run first in emulation (the mock-HAL
     build and the E4 load model), then on the bench against hardware, with
@@ -1611,9 +1632,9 @@ switching itself off.
 | 2 | IDLE | mode request, not OFF; install fails | -- | reply with the refusal reason | IDLE |
 | 3 | IDLE | mode request OFF | -- | reply OK | IDLE |
 | 4 | IDLE | the OTA handler posts an update request | -- | confirm the worker is outside the driver; the handler then tears down | UPDATING |
-| 5 | ARMED(m) | mode request, another non-OFF mode | withdraw pending answers (stand-downs, 5.2 item 5); reinstall the driver only if the new mode needs other driver settings (OBSERVE listen-only, the filter), first waiting up to 1 ms for a frame already on the wire to complete (*added 2026-12-08, user, F5*) | re-arm the scheduler, set the core's mode; reply OK. If the reinstall fails, reply with the reason and go to IDLE, because the old driver is already gone | ARMED(m2) |
-| 6 | ARMED(m) | mode request OFF | withdraw pending answers | reply OK; then, in the same pass, wait up to 1 ms for a frame already on the wire to complete, and release the bus whether or not it did (*added 2026-12-08, user, F5; the reply comes first: 2026-12-30, user, Q191*) | IDLE |
-| 7 | ARMED(m) | the core switches itself off (receive errors, section 7) | withdraw pending answers; release the bus | report why | IDLE |
+| 5 | ARMED(m) | mode request, another non-OFF mode | withdraw pending answers (stand-downs, 5.2 item 5); reinstall the driver only if the new mode needs other driver settings (OBSERVE listen-only, the filter), first removing a frame that still waits for arbitration, and waiting up to 1 ms until the transmit buffer is empty (twai_port T8) (*added 2026-12-08, user, F5; the frame that still waits: 2026-12-31, user, Q209*) | re-arm the scheduler, set the core's mode; reply OK. If the reinstall fails, reply with the reason and go to IDLE, because the old driver is already gone | ARMED(m2) |
+| 6 | ARMED(m) | mode request OFF | withdraw pending answers | reply OK; then, in the same pass, remove a frame that still waits for arbitration, and wait up to 1 ms until the transmit buffer is empty (twai_port T8); then release the bus, empty or not (*added 2026-12-08, user, F5; the reply comes first: 2026-12-30, user, Q191; the frame that still waits: 2026-12-31, user, Q209*) | IDLE |
+| 7 | ARMED(m) | the core switches itself off (receive errors, section 7) | withdraw pending answers; remove a frame that still waits for arbitration, and wait up to 1 ms until the transmit buffer is empty; then release the bus, empty or not (*the wait: 2026-12-31, user, Q209*) | report why | IDLE |
 | 8 | ARMED(m) | the OTA handler posts an update request | -- | refused; the handler replies 403 (9.3) with nothing touched | ARMED(m) |
 | 9 | ARMED(m) | **backstop**: another caller tears the bus down | withdraw pending answers; mode OFF | report the forced quiesce (JSON reason and log line), count a violation; confirm the worker is outside the driver before the caller goes on | IDLE |
 | 10 | UPDATING | the upload succeeds | -- | restart; the rollback gate (9.1) takes over | (restart) |
@@ -2508,7 +2529,7 @@ board's own chip.
 | **A key-on resets the once-heard rules** (added 2026-12-08, user, Q39): armed and not live, `0x471` and `0x054` heard and then silent, a key-off -> key-on with nothing latched, the contactors close with `0x471` still silent: the device goes live, and trips 3 and 5 do not fire until `0x471` or `0x054` has been heard again and gone quiet | host | 7 trips 3, 5; 7.1 |
 | **A low SoC holds the gate** (added 2026-12-08, user, F7): the contactors close with counting `0x411` readings below 21.00 %: the device never goes live, `arm_block` reads 16, and the low-SoC release latches at the 5th reading; a reading at 21.00 % or more lets it go live | host | 6.2; 7 condition 2 |
 | **The BMS wake guard** (added 2026-12-08, user, Q41): wrong low readings that go on past the contactor close, within 1.5 s of the BMS wake, count toward nothing and do not let the device go live; the first reading 1.5 s or more after the wake counts | host | 6.2 |
-| **A disarm waits for the frame on the wire** (added 2026-12-08, user, F5): rows 5 and 6 taken while an answer is on the wire: the frame completes before the controller stops; on the bench, repeated disarms from a live INHIBIT on the replay put no error frame on the witness | host (shim) + bench | 8.1 rows 5, 6 |
+| **A disarm waits for the frame on the wire** (added 2026-12-08, user, F5): rows 5 and 6 taken while an answer is on the wire: the frame completes before the controller stops; on the bench, repeated disarms from a live INHIBIT on the replay put no error frame on the witness. The same while a diag page waits for arbitration and the bus becomes free as the stop begins: on the host the page is removed or completes, and is never cut; on the bench, on each board, repeated disarms at that moment put no error frame on the witness. The can-fail is `man` of `a309c337` (*the waiting page: 2026-12-31, user, Q209*) | host (shim) + bench | 8.1 rows 5, 6, 7 |
 | **No error frame at an arm** (added 2026-12-30, user, Q192): 500 arms from OFF, under replayed truck traffic, put 0 error frames on the bus after an arm, per an independent witness | bench | 3, 8.1 row 1; twai_port T4 |
 | **The bus settings are fixed** (added 2026-12-08, user, Q39): stored `can_datarate` and `can_mode` other than 500K and normal: the device installs at 500 kbit/s in normal mode (listen-only in OBSERVE); a stored `wifi_mode` other than AP: the hotspot still comes up | host + bench | 3.2, 3.3, 8 |
 | **The restart guard is linked** (added 2026-12-08, user, Q39): the image links the wrapper that every software restart passes through | build check | 3 |
@@ -2531,8 +2552,9 @@ board's own chip.
 | RX queue depth >= 64 whenever the driver is installed (E1 reads the depth the driver was installed with; E3 or a source check pins it) | host mock-HAL | 5.1 item 1 |
 | **abort behaviour of the C3 TWAI**, measured before the scheduler is built on it: abort removes a frame awaiting arbitration; abort during transmission is a no-op and the frame completes; what the driver reports afterwards (alerts, `msgs_to_tx`, internal count); time to free the buffer. The emulator's abort model is checked against these numbers | bench | 5.2 item 9 |
 | **transmit scheduler case catalogue** (5.2 item 10), every case run in emulation (mock-HAL + E4) and then on the bench against hardware with identical pass criteria | host mock-HAL + E4, then bench | 5.2 |
-| **abort-and-recheck loop** (5.2 item 4): frees the buffer within 1 ms under contention, including when the first abort has no effect; the emulator's abort model reproduces item 9's TS = 1 outcomes for each board's chip (*each chip: 2026-12-30, user, Q193*). | bench + host mock-HAL | 5.2 items 4, 9 |
-| **an abort in the arbitration field, on the hardware** (*added 2026-12-30, user, Q199*): the product's scheduler runs in INHIBIT, in a test build where the first abort of each telemetry page lands in that page's arbitration field (twai_port T23). Two cases, each with at least 200 such aborts: the page then loses arbitration, and the page then wins. Required in both, judged by the witness: every VCM `0x051` gets exactly one answer, before the VCM's next one, and no answer is skipped. If the page loses, the buffer is free within 1 ms of the first abort, and the page goes out once, after the answer. If the page wins, it goes out once or twice (5.2 item 6). The can-fail is the same build with the abort command removed: it must fail. The WiCAN Pro first; the WiCAN OBD when it is next off the truck. The run records how many pages needed a second abort. A second abort is not a failure on either board | bench, both boards | 5.2 items 4, 5, 6, 9 |
+| **abort-and-recheck loop** (5.2 item 4): the buffer is empty (twai_port T8) within 1.5 ms of the first abort under contention, with no web traffic, including when the first abort has no effect; the emulator's abort model reproduces item 9's TS = 1 outcomes, with both reactions for each board (*each chip: 2026-12-30, user, Q193; 1.5 ms and both reactions: 2026-12-31, user, Q201, Q197*). | bench + host mock-HAL | 5.2 items 4, 9 |
+| **an abort in the arbitration field, on the hardware** (*added 2026-12-30, user, Q199*): the product's scheduler runs in INHIBIT, in a test build where the first abort of each telemetry page lands in that page's arbitration field (twai_port T23). Two cases, each with at least 200 such aborts: the page then loses arbitration, and the page then wins. Required in both, judged by the witness: every VCM `0x051` gets exactly one answer, before the VCM's next one, and no answer is skipped. In a run with no web traffic, the buffer is empty within 1.5 ms of the first abort, by twai_port T23's own figure (*2026-12-31, user, Q201*). Web traffic can hold up the worker on the WiCAN OBD's one core, so with web traffic this time is only recorded. If the page loses, it goes out once, after the answer. If the page wins, it goes out at most once more for each abort that it won (5.2 item 6; *2026-12-31, user, Q202*). The can-fail is the same build with the abort command removed: it must fail. The WiCAN Pro first; the WiCAN OBD when it is next off the truck. The run records how many pages needed a second abort. A second abort is not a failure on either board | bench, both boards | 5.2 items 4, 5, 6, 9 |
+| **every `0x051` of the device is the expected answer, byte for byte** (*added 2026-12-31, user, Q201*): each device `0x051` on the witness has all the bytes of the answer to the VCM's last `0x051`. Judged in both cases of the row above. Also judged in 25 arms on the same test build, with nothing on the bus between a page and the VCM's next `0x051`. The can-fail is the test build of `885ec416`, which put such frames on the bus | bench, both boards | 1 goals 1 and 2, 4, 5.2 item 3; twai_port T8 |
 | **skipped inhibit frames** (5.2 item 5, section 7 trip 7): a frame not on the wire by the VCM's next `0x051` is withdrawn and never sent late; skips are counted on the status page and in a diag page; 3 within 1 s trip 7 and 2 do not (strictly less than 1 s); a frame that went out late, or may have (still in the buffer at the deadline), counts as a skip; TX_FAILED or a driver refusal trips at once; when the device sees a completion with frames in the queue, it decides after it removes them, and the frame is a skip if the VCM's next `0x051` is one of them *(changed 2026-11-23, user)*; the bench witness confirms no frame went out late undetected. Bench method (user, 2026-10-04): the stimulus sends VCM N and N+1 back to back, then ~2 ms of filler below `0x051`, so our answer to N loses arbitration and is withdrawn. With no filler it goes out late and must count as a late skip. Three events within 1 s must trip 7 (reason 15); two, or a third at ~1.1 s, must not. The witness classifies each event by wire order, and the device's counts are judged against it on totals: device late >= witness late, and device withdrawn <= witness never on the wire. A frame still in the controller at the deadline is booked late (trip 7), so the device may book as late a frame the witness saw never reach the wire. *(Changed 2026-10-12, user.)* These strict checks verify the implementation tightly; they are not a claim that the truck needs that exact threshold | host (golden) + E1, then bench | 5.2 item 5, 7 trip 7, 10, 11 |
 | **no stale answers on going live** (added 2026-10-10, user): the first inhibit frame after going live answers the VCM's newest `0x051`, never one it has already passed. Run under full-bus replay on every entry into INHIBIT: from OFF, OBSERVE, RESPOND and PASSIVE, and from an auto-arm boot. The witness shows no device `0x051` with a counter the VCM had already passed | host (a case with frames waiting at go-live) + bench | 3 (mode change), 7 condition 9 |
 | **the private TWAI abort is confined**: `twai_ll_set_cmd_abort_tx` appears at exactly one site in the shipping source, `twai_port`'s abort-if-awaiting (twai_port T8), where the status read and the abort run in one critical section, and gen-inhibit reaches it only through the scheduler's device HAL. On the WiCAN Pro, `twai_port`'s ESP32-S3 file has two more sites, both of the kept-driver switch (twai_port T17). They are allowed only while no gen-inhibit source sets `kept_driver_switch`; the check names each site by its function and looks for that setting (added 2026-12-29, user, Q179). `twai_transmit` appears only in `twai_port`'s send (user, 2026-09-27; port step 1b, 2026-10-31) | E3 (source rows) | 5.2 items 1, 4, 9 |
