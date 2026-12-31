@@ -995,6 +995,12 @@ bool gm_inh_records_errors(const gi_state_t *st)
     return gi_mode_decides(st->mode);
 }
 
+/* Spec 5.1 item 3 and 9.3: no update and no other flash write while armed. */
+bool gm_inh_refuses(const gi_state_t *st, gm_act_t act)
+{
+    return act != GM_ACT_RESTART && st->mode != GI_OFF;
+}
+
 /* Trip 7 is the one trip about an answer: the module it was from latches. */
 void gm_inh_sent(gi_state_t *st, const gm_sent_t *r, int64_t now,
                  gi_events_t *ev)
@@ -1297,10 +1303,7 @@ bool gi_on_rx_error(gi_state_t *st, int64_t now, gi_events_t *ev)
     if (st->rx_errors >= st->cfg.max_rx_errors)
     {
         gi_ev_add(ev, now, GI_EV_RX_ERROR_DISARM, (int32_t)st->rx_errors, 0, 0);
-        for (int i = 0; i < GM_N; i++)
-        {
-            GM_LIST[i].bus_lost(st, GI_SELF_OFF_RX_ERRORS);
-        }
+        gm_bus_lost(st, GM_N, GI_SELF_OFF_RX_ERRORS);
         st->rx_errors = 0;
         return true;
     }

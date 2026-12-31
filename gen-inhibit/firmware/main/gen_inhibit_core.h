@@ -72,8 +72,9 @@
  *   gi_signals.[ch]     layer 3, the truck's signals
  *   gi_intercept.[ch]   layer 2, the 0x051 intercept
  *   gi_inhibit.[ch]     layer 4, the inhibit module
+ *   gm_image.h          the image's modules: the one list, and the call order
  *   gm_module.h         what a module is to the shared part (spec 3.4)
- *   gm_list.h           the image's modules: the one list, and the call order
+ *   gm_list.h           the core's table of the image's modules
  *   gen_inhibit_core.c  the public functions below, which call the modules of the
  *                       list; the inhibit's adapter, its diag pages, the config
  *                       and the names
@@ -243,7 +244,7 @@ typedef struct gi_state
 
     gi_signals_t sig;           /* layer 3 */
     gi_inhibit_t inh;           /* layer 4 */
-    GM_OPTIONAL_STATE           /* the other modules of the image (gm_list.h) */
+    GM_MODULES(GM_STATE_OF)     /* the other modules of the image (gm_list.h) */
 
     /*
      * --- the boot's flash writes (spec 7 condition 10, 5.1 item 3; user
@@ -300,16 +301,31 @@ typedef struct gi_state
  *
  * gi_bus_wanted()    spec 8.1: something needs the bus. It is released only when
  *                    every module is off (engine monitor M8.4);
- * gi_module_armed()  a module beside the inhibit needs it;
- * gi_answering()     our answers to 0x051 are going out, or would be: when this
- *                    ends, the pending answer is withdrawn (5.2 item 5).
+ * gm_others_wish()   the mode that the modules beside `self` want the vehicle's
+ *                    port in, all together. `self` is a place in the list;
+ * gi_answering()     our answers to 0x051 are going out, or would be: when a
+ *                    module's end, its pending answer is withdrawn (5.2 item 5);
+ * gm_refused()       a module does not allow it now.
  */
-static inline bool gi_module_armed(const gi_state_t *st)
+static inline gm_port_mode_t gm_others_wish(const gi_state_t *st, int self)
+{
+    gm_port_mode_t most = GM_PORT_OFF;
+    for (int i = 0; i < GM_N; i++)
+    {
+        if (i != self)
+        {
+            const gm_port_mode_t m = GM_LIST[i].port_mode(st, GM_PORT_VEHICLE);
+            most = (m > most) ? m : most;
+        }
+    }
+    return most;
+}
+
+static inline bool gm_refused(const gi_state_t *st, gm_act_t act)
 {
     for (int i = 0; i < GM_N; i++)
     {
-        if (GM_LIST[i].port_mode != gm_inh_port_mode
-            && GM_LIST[i].port_mode(st, GM_PORT_VEHICLE) != GM_PORT_OFF)
+        if (GM_LIST[i].refuses(st, act))
         {
             return true;
         }
@@ -329,14 +345,17 @@ static inline bool gi_bus_wanted(const gi_state_t *st)
     return false;
 }
 
-/* The device lost the bus: the modules beside the inhibit go to Off. */
-static inline void gi_module_bus_lost(gi_state_t *st)
+/*
+ * The device lost the bus: every module goes off, but for the one at `self`, for
+ * a caller that sees to that one itself. GM_N for `self` is none.
+ */
+static inline void gm_bus_lost(gi_state_t *st, int self, gi_self_off_t why)
 {
     for (int i = 0; i < GM_N; i++)
     {
-        if (GM_LIST[i].bus_lost != gm_inh_bus_lost)
+        if (i != self)
         {
-            GM_LIST[i].bus_lost(st, GI_SELF_OFF_NONE);
+            GM_LIST[i].bus_lost(st, why);
         }
     }
 }

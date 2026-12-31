@@ -235,7 +235,7 @@ Not from upstream:
   /engine_monitor_arm?mode=dry_run|until_passed`, `POST
   /engine_monitor_disarm` and the object `engine_monitor` in `GET
   /gen_inhibit`. The module's own sources are `main/gi_engmon*.c`, and no
-  other image compiles them. `main/gm_list.h` is the image's list of modules
+  other image compiles them. `main/gm_image.h` is the image's list of modules
   (`../SPEC.md` 3.4), and `main/gm_module.h` says what a module is. `-DEM_CAP_ZERO_RPM=2300` moves the zero point of
   its torque cap (M6.3). A WiCAN OBD build with the switch stops.
 - `vtrux_checks.json`: the project's data for the shared build checks, the

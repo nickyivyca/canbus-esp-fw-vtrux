@@ -30,11 +30,14 @@ gm_port_mode_t gm_inh_port_mode(const gi_state_t *st, uint8_t port);
 bool gm_inh_answering(const gi_state_t *st);
 bool gm_inh_sending(const gi_state_t *st, int64_t now);
 bool gm_inh_records_errors(const gi_state_t *st);
+bool gm_inh_refuses(const gi_state_t *st, gm_act_t act);
 void gm_inh_diag_page(const gi_state_t *st, const gi_bus_t *bus, int64_t now,
                       uint8_t n, gi_frame_t *f);
 
+#define GM_INHIBIT_STATE            /* gi_state_t has a place for it: `inh` */
+
 /* The inhibit's entry in gm_list.h. Only time can end nothing of it: no tick(). */
-#define GM_INHIBIT_MODULE                                                      \
+#define GM_INHIBIT_MODULE                                                    \
     {                                                                          \
         .init = gm_inh_init,                                                   \
         .take = gm_inh_take,                                                  \
@@ -46,6 +49,7 @@ void gm_inh_diag_page(const gi_state_t *st, const gi_bus_t *bus, int64_t now,
         .answering = gm_inh_answering,                                         \
         .sending = gm_inh_sending,                                             \
         .records_errors = gm_inh_records_errors,                               \
+        .refuses = gm_inh_refuses,                                             \
         .diag_pages = GM_INH_DIAG_PAGES,                                       \
         .diag_page = gm_inh_diag_page,                                         \
     }

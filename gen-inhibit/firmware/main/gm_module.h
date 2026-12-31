@@ -4,7 +4,7 @@
  * A module only decides. It takes received frames and the time, and gives back
  * the frames to send. The shared part owns the CAN port, the sending, the web
  * server and the flash. It calls every module through the struct below and
- * names none of them: gm_list.h has the image's one list.
+ * names none of them: gm_image.h has the image's one list.
  *
  * PLATFORM-FREE, like the rest of the core (gen_inhibit_core.h).
  *
@@ -62,6 +62,21 @@ typedef enum
     GM_PORT_NORMAL,
 } gm_port_mode_t;
 
+/*
+ * What a module can refuse. The client's text for a refusal is the image's, not
+ * the module's: the web server's code takes its texts once, at boot
+ * (gi_wican.c; GM_ALSO_DISARM in gm_image.h is a module's part of them).
+ *
+ * GM_ACT_RESTART has no user yet: today a restart is never refused. The place
+ * for it is web_ota_register_restart_gate().
+ */
+typedef enum
+{
+    GM_ACT_FLASH_WRITE = 0,             /* spec 5.1 item 3 */
+    GM_ACT_UPDATE,                      /* a firmware update, spec 9.3 */
+    GM_ACT_RESTART,
+} gm_act_t;
+
 /* What became of a frame that the module gave to send. */
 typedef enum
 {
@@ -117,6 +132,17 @@ typedef struct
     bool (*answering)(const gi_state_t *st);
     bool (*sending)(const gi_state_t *st, int64_t now);
     bool (*records_errors)(const gi_state_t *st);
+
+    /* The module does not allow this now. */
+    bool (*refuses)(const gi_state_t *st, gm_act_t act);
+
+    /*
+     * Its object on the status page, name and all, from the page's copy of the
+     * state: what snprintf() returns. The inhibit has none: its fields are the
+     * page's own, from before there were modules.
+     */
+    int (*status_json)(const gi_state_t *st, int64_t now, char *buf,
+                       size_t buflen);
 
     /* Its diag pages: how many, and page `n` of them (10). */
     uint8_t diag_pages;

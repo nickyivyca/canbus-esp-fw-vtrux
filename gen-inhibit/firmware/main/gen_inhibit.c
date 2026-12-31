@@ -15,6 +15,8 @@
 #include "gen_inhibit.h"
 #include "gen_inhibit_core.h"
 #include "gi_sched.h"
+#include "gm_host.h"
+#include "gi_engmon_dev.h"   /* its GM_APPLY entry; no code in this header */
 /*
  * PORT 0 IS vtrux/twai_port's, behind vtrux/can_port (spec 3.3, port step 1b,
  * user 2026-10-31). Every TWAI driver call this file used to make goes through
@@ -123,7 +125,7 @@ _Static_assert(GEN_INHIBIT_PROBE_ID == GI_PROBE_ID, "id drift");
 
 /* Receive timeout: 200 ms rather than a full second only so a disarm is
  * acted on promptly; a timeout costs nothing but a loop iteration. */
-#define GEN_INHIBIT_RX_TIMEOUT_MS   200
+#define GEN_INHIBIT_RX_TIMEOUT_MS   GM_TICK_MS     /* gm_image.h */
 
 /*
  * SPEC 5.1 ITEM 1: the software RX queue holds at least 64 frames whenever the
@@ -305,29 +307,35 @@ typedef enum
 } req_state_t;
 
 /*
- * WHAT THE SLOT HOLDS: a mode change, the OTA handler asking for the bus (8.1
- * rows 4 and 8), force-inhibit on (`mode` 1) or off (0), forceinh build only
- * (6.5), or the hold on (`mode` 1) or off (0), every build (6.7). Each wants a
- * reply within the same 1 s; the server runs one at a time.
+ * WHAT THE SLOT HOLDS: the OTA handler asking for the bus (8.1 rows 4 and 8),
+ * or a request for one of the image's modules (spec 3.4): `module` is its place
+ * in the list, and `what`, `value` and `arg` are its own. Each wants a reply
+ * within the same 1 s; the server runs one at a time.
+ */
+#define REQ_OTA_BEGIN GM_N      /* in `module`: for the shared part itself */
+
+/*
+ * THE INHIBIT'S REQUESTS (`what`): a mode change (`value` the mode, `arg` the
+ * probe's offset), force-inhibit on (`value` 1) or off (0), forceinh build only
+ * (6.5), or the hold on (1) or off (0), every build (6.7).
  */
 typedef enum
 {
-    REQ_KIND_MODE = 0,
-    REQ_KIND_OTA_BEGIN,
-    REQ_KIND_FORCE,
-    REQ_KIND_HOLD,
-    REQ_KIND_ENGMON,    /* the engine monitor module: `mode` is its em_mode_t */
-} req_kind_t;
+    REQ_INH_MODE = 0,
+    REQ_INH_FORCE,
+    REQ_INH_HOLD,
+} req_inhibit_t;
 
 static portMUX_TYPE s_req_lock = portMUX_INITIALIZER_UNLOCKED;
 static struct
 {
     req_state_t        state;
-    req_kind_t         kind;
+    uint8_t            module;
+    uint8_t            what;
     TaskHandle_t       poster;      /* who posted it: row 4 hands the bus to it */
     uint32_t           ticket;
-    gen_inhibit_mode_t mode;
-    uint32_t           offset_us;
+    uint32_t           value;
+    uint32_t           arg;
     int64_t            deadline_us; /* the poster's call + 1 s */
     esp_err_t          result;
 } s_req;
@@ -362,8 +370,8 @@ static void req_poll_delay(void)
     vTaskDelay(t > 0 ? t : 1);
 }
 
-static esp_err_t post_request(req_kind_t kind, gen_inhibit_mode_t mode,
-                              uint32_t offset_us, uint32_t *ticket);
+static esp_err_t post_request(int module, uint8_t what, uint32_t value,
+                              uint32_t arg, uint32_t *ticket);
 
 esp_err_t gen_inhibit_post_mode(gen_inhibit_mode_t mode, uint32_t offset_us,
                                 uint32_t *ticket)
@@ -386,11 +394,11 @@ esp_err_t gen_inhibit_post_mode(gen_inhibit_mode_t mode, uint32_t offset_us,
     {
         return ESP_ERR_INVALID_STATE;
     }
-    return post_request(REQ_KIND_MODE, mode, offset_us, ticket);
+    return post_request(GM_INHIBIT, REQ_INH_MODE, mode, offset_us, ticket);
 }
 
-static esp_err_t post_request(req_kind_t kind, gen_inhibit_mode_t mode,
-                              uint32_t offset_us, uint32_t *ticket)
+static esp_err_t post_request(int module, uint8_t what, uint32_t value,
+                              uint32_t arg, uint32_t *ticket)
 {
     const int64_t deadline_us = esp_timer_get_time() + GEN_INHIBIT_MODE_WAIT_US;
     for (;;)
@@ -405,10 +413,11 @@ static esp_err_t post_request(req_kind_t kind, gen_inhibit_mode_t mode,
         else if (s_req.state == REQ_IDLE)
         {
             s_req.ticket      = ++s_req_tickets;
-            s_req.kind        = kind;
+            s_req.module      = (uint8_t)module;
+            s_req.what        = what;
             s_req.poster      = xTaskGetCurrentTaskHandle();
-            s_req.mode        = mode;
-            s_req.offset_us   = offset_us;
+            s_req.value       = value;
+            s_req.arg         = arg;
             s_req.deadline_us = deadline_us;
             s_req.result      = ESP_FAIL;
             s_req.state     = REQ_POSTED;
@@ -988,7 +997,7 @@ static uint32_t s_seen_probe_lost;
 static uint32_t s_seen_skip_withdrawn;
 static uint32_t s_seen_skip_late;
 static uint32_t s_seen_standdown;
-static bool     s_was_live;
+static uint8_t  s_was_live;     /* a bit for each module of the list */
 static gi_frame_t s_last_inhibit;
 static bool     s_have_last_inhibit;
 static gi_frame_t s_last_probe;
@@ -1005,6 +1014,7 @@ static bool dev_submit(void *ctx, const gi_frame_t *f)
     twai_message_t tx = { 0 };
     (void)ctx;
     tx.identifier = f->id;
+    tx.extd = f->ext;
     tx.data_length_code = f->dlc;
     memcpy(tx.data, f->data, 8);
     /*
@@ -1163,16 +1173,26 @@ static const gs_hal_t DEV_HAL = {
  * dense re-read past the 1 ms bound 200 ms after it (the tester's W5 and W6,
  * 2026-11-27).
  *
- * Returns true once, on the falling edge, and the caller withdraws. The
- * worker's two callers read the clock only then, so a pass with no edge costs
- * no clock read.
+ * BY MODULE (spec 3.4): each module's edge withdraws that module's answers and
+ * no other's. `now` below 0: the clock is read here, and only on an edge, so a
+ * pass with none costs no clock read.
  */
-static bool live_fell(void)
+_Static_assert(GM_N <= 8, "s_was_live has a bit for each module");
+
+static void withdraw_fallen(int64_t now)
 {
-    const bool live_now = gi_answering(&s_core);
-    const bool fell = s_was_live && !live_now;
-    s_was_live = live_now;
-    return fell;
+    for (int i = 0; i < GM_N; i++)
+    {
+        const uint8_t bit = (uint8_t)(1u << i);
+        const bool live_now = GM_LIST[i].answering(&s_core);
+        const bool fell = (s_was_live & bit) != 0 && !live_now;
+        s_was_live = (uint8_t)(live_now ? (s_was_live | bit) : (s_was_live & ~bit));
+        if (fell)
+        {
+            gs_withdraw_owner(&s_sched, (uint8_t)i,
+                              now < 0 ? esp_timer_get_time() : now);
+        }
+    }
 }
 
 /*
@@ -1267,7 +1287,7 @@ static void sched_advance(int64_t now, gi_events_t *ev)
      * reported, so diag pages keep their cadence after a release or a trip.
      *
      * Read HERE, on the next pass, and not straight after gs_withdraw_inhibits()
-     * (on live_fell(), at the bottom of this function and after
+     * (withdraw_fallen(), at the bottom of this function and after
      * the worker's dispatch_emits()): when a refusal trips, dispatch_emits()
      * reports the frame as queued AFTER this function returns, and that sets the
      * wait again. Reporting on the next pass ends it after that, and it still
@@ -1352,10 +1372,7 @@ static void sched_advance(int64_t now, gi_events_t *ev)
     }
 
     /* D7: a trip from a refusal or a failed transmit, reported above. */
-    if (live_fell())
-    {
-        gs_withdraw_inhibits(&s_sched, now);
-    }
+    withdraw_fallen(now);
 }
 
 static void dispatch_emits(const gi_emit_t *em, gi_events_t *ev)
@@ -1514,6 +1531,11 @@ bool gen_inhibit_owns_bus(void)
     return gi_bus_wanted(&s_core) || s_wstate != GI_WORKER_IDLE || s_we_enabled_bus;
 }
 
+bool gen_inhibit_refuses_write(void)
+{
+    return gen_inhibit_owns_bus() || gm_refused(&s_core, GM_ACT_FLASH_WRITE);
+}
+
 /*
  * Is the controller on the bus? The port's reading of the driver's state, not
  * the stock layer's bus_state: that records ON_BUS when it brings the port up
@@ -1606,6 +1628,256 @@ static void withdraw_pending(void)
 }
 
 /*
+ * Bring the bus up ourselves. can_init() only records the bitrate -- it is
+ * can_enable() that installs the TWAI driver, calls twai_start() and drops
+ * the transceiver's STBY line. In the stock firmware that happens when a
+ * client opens the SLCAN socket, so on an idle WiCAN the driver is *not*
+ * installed and twai_receive() returns ESP_ERR_INVALID_STATE immediately.
+ *
+ * Arming without this wedged the device: the worker spun on that error at
+ * priority 18, starving httpd (5) and can_tx_task (5). The AP stayed up
+ * and TCP still accepted, because lwIP also runs at 18 and round-robins
+ * with us -- so the device looked alive and answered nothing. Recovery
+ * needed a power cycle, on a board with no serial console.
+ *
+ * THE ONE PLACE THAT BRINGS THE PORT UP, or into another mode, for any module
+ * (spec 3.4). `want` is not GM_PORT_OFF. `mode` is for the log: the inhibit's
+ * mode, or -1 for another module's arm. ESP_OK, or ESP_ERR_INVALID_STATE.
+ */
+static esp_err_t port_to(gm_port_mode_t want, int mode)
+{
+    /*
+     * SPEC 7, "A BUS-OFF ENDS THE DEVICE'S PART UNTIL A RE-ARM OR A
+     * REBOOT" (user, 2026-10-14): the re-arm half. A controller that is
+     * installed but not running -- bus-off, recovering or stopped -- is
+     * taken down here, and the block below installs it again, so every arm
+     * puts the controller back on the bus.
+     *
+     * Before 2026-10-14 an arm into INHIBIT, RESPOND or PASSIVE skipped
+     * the install whenever can_is_enabled() was true, which it stays
+     * through a bus-off, so the arm replied 200 with the controller still
+     * off the bus and the gate waiting for 0x051 indefinitely. Only a move
+     * into or out of OBSERVE, or mode 0 first, reinstalled it.
+     *
+     * The check is HERE and not in can_is_enabled(), whose callers read it
+     * as "the stock layer brought port 0 up"; and folding it in would not
+     * reinstall anyway, because the enable returns at once while bus_state is
+     * ON_BUS. The teardown is the ordinary can_disable(), which quiesces
+     * the worker first. In BUS_OFF its twai_stop() is refused
+     * (INVALID_STATE) and ignored, and twai_driver_uninstall() is allowed.
+     *
+     * Not recovery: nothing here calls twai_initiate_recovery(), and nothing
+     * happens without an arm. A bus-off still ends the device's part until
+     * someone arms it or it reboots.
+     */
+    if (can_is_enabled() && !controller_running())
+    {
+        ESP_LOGW(TAG, "arming mode %d: controller not running, "
+                      "reinstalling the driver (spec 7)", mode);
+        worker_teardown();
+    }
+
+    /*
+     * Spec 3 and 13 item 1: OBSERVE must perturb nothing, and that is a
+     * property of the CONTROLLER, not of the application. In
+     * TWAI_MODE_NORMAL the peripheral ACKs every frame it receives and can
+     * emit error frames, so an "application-silent" OBSERVE is still an
+     * active node on a live VCM-to-GENE bus. Force TWAI_MODE_LISTEN_ONLY
+     * instead of relying on can_mode being configured to silent.
+     *
+     * can_set_silent() only takes effect while OFF_BUS, so a controller
+     * already up in the wrong mode has to be torn down first. can_disable()
+     * quiesces this worker itself, so that is safe from here.
+     *
+     * The diag frames of section 10 cannot go out in OBSERVE --
+     * twai_transmit fails in listen-only -- which is the documented cost
+     * of a genuinely passive tap.
+     *
+     * Leaving OBSERVE restores NORMAL mode (spec 3, 3.2; user,
+     * 2026-12-08, Q39). Until then it restored the stored can_mode, so a
+     * stored "silent" made every other mode a listen-only device; the
+     * bus settings are fixed now, so any listen-only driver is torn down
+     * for a mode other than OBSERVE.
+     */
+    const bool want_listen_only = (want == GM_PORT_LISTEN_ONLY);
+
+    if (want_listen_only && can_is_enabled() && !can_is_silent())
+    {
+        ESP_LOGW(TAG, "OBSERVE: re-opening bus listen-only");
+        worker_teardown();
+    }
+    else if (!want_listen_only && can_is_silent() && can_is_enabled())
+    {
+        /* Leaving OBSERVE for a mode that must transmit. */
+        ESP_LOGW(TAG, "leaving listen-only for mode %d", mode);
+        worker_teardown();
+    }
+
+    /*
+     * SPEC 5.1 ITEM 2: the controller keeps accept-all while we own the bus,
+     * and this is where that is made true.
+     *
+     * The install forces accept-all when gen_inhibit_owns_bus() (port 0's
+     * install hook), and since 2026-12-29 that is true at every install
+     * below. It is not enough: an already-up driver is not reinstalled by
+     * the block below at all, so a narrowed filter would simply survive
+     * arming. (Until 2026-12-29 the hook did nothing on a first arm
+     * either, because the bus was ours only after the install. Found by
+     * review 2026-09-26.)
+     *
+     * Clearing it at the source covers both. The acceptance filter is a
+     * property of the install, so a live driver has to come down for the
+     * change to reach the hardware -- and can_set_filter()/can_set_mask()
+     * refuse while ON_BUS, which is why the teardown comes first. Neither
+     * writes flash; they touch can_cfg in RAM only, so this is not a spec
+     * 5.1 item 3 concern.
+     *
+     * Latent today -- slcan.c holds the only callers and its dispatch is
+     * not linked in this build -- so this is about the guarantee not
+     * resting on that, which is exactly what item 2 asks for.
+     */
+    if (can_filter_narrowed())
+    {
+        ESP_LOGW(TAG, "clearing narrowed acceptance filter before arming "
+                      "mode %d (spec 5.1 item 2)", mode);
+        if (can_is_enabled())
+        {
+            worker_teardown();
+        }
+        can_set_filter(0);
+        can_set_mask(0xFFFFFFFF);
+    }
+
+    if (!can_is_enabled())
+    {
+        /*
+         * Spec 3.2: every install is at the fixed settings, set again here
+         * with the driver down, so nothing stored since boot, and no stock
+         * setter, decides the timing or the mode of this install.
+         */
+        gi_fixed_bus_settings(want_listen_only);
+        /*
+         * SPEC 3.3, AN INSTALL FAILURE REFUSES (user, 2026-10-31): the
+         * reporting form of the stock enable, not can_enable(), which
+         * restarts on a failure (can_port C3). Any failed step -- the pins,
+         * the install, the start or the alerts -- refuses the arm or the
+         * mode change with the reason (8.1 rows 2 and 5) and leaves the bus
+         * down until the next enable. Until 1b the install and the start
+         * restarted the device through can.c's ESP_ERROR_CHECK, and only
+         * the alerts refused.
+         *
+         * ESP_ERR_INVALID_STATE whatever the port returned, as the alerts
+         * refusal was: the handler words every other code as the bus not
+         * coming up, but reads INVALID_ARG, which the install can return,
+         * as a bad offset.
+         *
+         * OURS FROM BEFORE THE CALL, not from after it: the call itself
+         * lets the stock tasks through (can_stock.c's can_unblock(), whose
+         * timer wakes them 10 ms later), and on two cores they run beside
+         * this one. The mode and the worker's state say "owned" only
+         * further down. A bring-up that failed left no driver, so then the
+         * bus is not ours.
+         */
+        s_we_enabled_bus = true;
+        const esp_err_t up = can_port_stock_enable();
+        if (up != ESP_OK)
+        {
+            s_we_enabled_bus = false;
+            ESP_LOGE(TAG, "cannot arm: port 0 would not come up, step %d: "
+                          "%s (spec 3.3)",
+                     (int)twai_port_last_step(), esp_err_to_name(up));
+            return ESP_ERR_INVALID_STATE;
+        }
+    }
+    /*
+     * Belt and braces, and it must hold whatever happened above: if the
+     * filter is still narrowed the bus is not ours to use, because every
+     * gate and trip in section 7 reads IDs the filter may have dropped and
+     * a dropped ID fails silently -- a device that never goes live, or one
+     * that trips stale.
+     */
+    if (can_filter_narrowed())
+    {
+        ESP_LOGE(TAG, "cannot arm: acceptance filter still narrowed");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!can_is_enabled())
+    {
+        ESP_LOGE(TAG, "cannot arm: CAN bus would not come up");
+        return ESP_ERR_INVALID_STATE;
+    }
+    /*
+     * And the controller itself, which can_is_enabled() does not report:
+     * an arm that could not bring it back onto the bus replies with an
+     * error, never 200 (spec 7, user, 2026-10-14).
+     */
+    if (!controller_running())
+    {
+        ESP_LOGE(TAG, "cannot arm: controller not running after install");
+        return ESP_ERR_INVALID_STATE;
+    }
+    /* Spec 7 trip 7 (review C1) needs the TX alerts on: the port enables them
+     * at every install (twai_port T4, T5), or the install fails (3.3). */
+    /*
+     * Refuse to arm OBSERVE unless the flag that selects g_config_silent
+     * is actually set. Note what this does and does not prove: the TWAI
+     * API exposes no read-back of the controller's mode, so this confirms
+     * the input to twai_driver_install() rather than interrogating the
+     * peripheral. What makes it sound is that the driver is (re)installed
+     * above, in this function, immediately after the flag is written --
+     * so the flag and the installed config cannot disagree. A stale
+     * already-up driver, which is exactly the case item 1 is about, is
+     * torn down rather than trusted.
+     */
+    if (want_listen_only && !can_is_silent())
+    {
+        ESP_LOGE(TAG, "cannot arm OBSERVE: not in listen-only");
+        return ESP_ERR_INVALID_STATE;
+    }
+    return ESP_OK;
+}
+
+/* The sender and what the worker knows of its frames, from new, for a new arm. */
+static void new_sender(gs_class_t timed)
+{
+    rxq_reset();
+    /*
+     * Back to not-drained for the new arm: this arm has taken no frames, and
+     * last arm's reading says nothing about this one. See s_rx_waiting.
+     */
+    s_rx_waiting = 1;
+    /*
+     * A fresh scheduler for every mode change. Its counters are per-arm like every
+     * other figure on the status page, and a stale `held` flag from a previous arm
+     * would stop the first frame of this one going out.
+     *
+     * D8: gs_rearm(), NOT gs_init(). The counters and the queues are per-arm; what
+     * the CONTROLLER is holding is not, and a diag page may still be awaiting
+     * arbitration in it. A scheduler that forgot that would hand over the next frame
+     * and twai_transmit would queue it behind the old one in the driver's FIFO --
+     * the priority inversion item 3 exists to prevent, with the old frame's
+     * departure credited to the new one.
+     */
+    gs_rearm(&s_sched, &DEV_HAL, timed);
+    s_seen_inh_sent = 0;
+    s_seen_inh_refused = 0;
+    s_seen_probe_handed = 0;
+    s_seen_probe_lost = 0;
+    s_seen_skip_withdrawn = 0;
+    s_seen_skip_late = 0;
+    /*
+     * PAST ANY STAND-DOWN THE RE-ARM ITSELF BOOKED (spec 5.2 item 6, "A re-arm
+     * while a withdrawal is still running"). That answer belonged to the old
+     * arm, and gi_set_mode() below ends the core's wait for it anyway, so
+     * reporting it would only end a wait the new arm has not started.
+     */
+    s_seen_standdown = gs_stats(&s_sched)->standdown;
+    s_was_live = 0;
+    s_have_last_inhibit = false;
+    s_have_last_probe = false;
+}
+
+/*
  * APPLY A MODE CHANGE. THE WORKER'S OWN CODE (spec 3, "The worker makes every
  * mode change"): reached only from take_request() at the update point (spec
  * 8.1), or from gen_inhibit_set_mode() when the worker itself calls it. The
@@ -1642,254 +1914,25 @@ static esp_err_t apply_mode(gen_inhibit_mode_t mode, uint32_t offset_us)
         withdraw_pending();
     }
 
-    /*
-     * Bring the bus up ourselves. can_init() only records the bitrate -- it is
-     * can_enable() that installs the TWAI driver, calls twai_start() and drops
-     * the transceiver's STBY line. In the stock firmware that happens when a
-     * client opens the SLCAN socket, so on an idle WiCAN the driver is *not*
-     * installed and twai_receive() returns ESP_ERR_INVALID_STATE immediately.
-     *
-     * Arming without this wedged the device: the worker spun on that error at
-     * priority 18, starving httpd (5) and can_tx_task (5). The AP stayed up
-     * and TCP still accepted, because lwIP also runs at 18 and round-robins
-     * with us -- so the device looked alive and answered nothing. Recovery
-     * needed a power cycle, on a board with no serial console.
-     */
     if (mode != GEN_INHIBIT_OFF)
     {
-        /*
-         * SPEC 7, "A BUS-OFF ENDS THE DEVICE'S PART UNTIL A RE-ARM OR A
-         * REBOOT" (user, 2026-10-14): the re-arm half. A controller that is
-         * installed but not running -- bus-off, recovering or stopped -- is
-         * taken down here, and the block below installs it again, so every arm
-         * puts the controller back on the bus.
-         *
-         * Before 2026-10-14 an arm into INHIBIT, RESPOND or PASSIVE skipped
-         * the install whenever can_is_enabled() was true, which it stays
-         * through a bus-off, so the arm replied 200 with the controller still
-         * off the bus and the gate waiting for 0x051 indefinitely. Only a move
-         * into or out of OBSERVE, or mode 0 first, reinstalled it.
-         *
-         * The check is HERE and not in can_is_enabled(), whose callers read it
-         * as "the stock layer brought port 0 up"; and folding it in would not
-         * reinstall anyway, because the enable returns at once while bus_state is
-         * ON_BUS. The teardown is the ordinary can_disable(), which quiesces
-         * the worker first. In BUS_OFF its twai_stop() is refused
-         * (INVALID_STATE) and ignored, and twai_driver_uninstall() is allowed.
-         *
-         * Not recovery: nothing here calls twai_initiate_recovery(), and nothing
-         * happens without an arm. A bus-off still ends the device's part until
-         * someone arms it or it reboots.
-         */
-        if (can_is_enabled() && !controller_running())
+        const esp_err_t up = port_to(mode == GEN_INHIBIT_OBSERVE ? GM_PORT_LISTEN_ONLY
+                                                                 : GM_PORT_NORMAL,
+                                     (int)mode);
+        if (up != ESP_OK)
         {
-            ESP_LOGW(TAG, "arming mode %d: controller not running, "
-                          "reinstalling the driver (spec 7)", (int)mode);
-            worker_teardown();
-        }
-
-        /*
-         * Spec 3 and 13 item 1: OBSERVE must perturb nothing, and that is a
-         * property of the CONTROLLER, not of the application. In
-         * TWAI_MODE_NORMAL the peripheral ACKs every frame it receives and can
-         * emit error frames, so an "application-silent" OBSERVE is still an
-         * active node on a live VCM-to-GENE bus. Force TWAI_MODE_LISTEN_ONLY
-         * instead of relying on can_mode being configured to silent.
-         *
-         * can_set_silent() only takes effect while OFF_BUS, so a controller
-         * already up in the wrong mode has to be torn down first. can_disable()
-         * quiesces this worker itself, so that is safe from here.
-         *
-         * The diag frames of section 10 cannot go out in OBSERVE --
-         * twai_transmit fails in listen-only -- which is the documented cost
-         * of a genuinely passive tap.
-         *
-         * Leaving OBSERVE restores NORMAL mode (spec 3, 3.2; user,
-         * 2026-12-08, Q39). Until then it restored the stored can_mode, so a
-         * stored "silent" made every other mode a listen-only device; the
-         * bus settings are fixed now, so any listen-only driver is torn down
-         * for a mode other than OBSERVE.
-         */
-        const bool want_listen_only = (mode == GEN_INHIBIT_OBSERVE);
-
-        if (want_listen_only && can_is_enabled() && !can_is_silent())
-        {
-            ESP_LOGW(TAG, "OBSERVE: re-opening bus listen-only");
-            worker_teardown();
-        }
-        else if (!want_listen_only && can_is_silent() && can_is_enabled())
-        {
-            /* Leaving OBSERVE for a mode that must transmit. */
-            ESP_LOGW(TAG, "leaving listen-only for mode %d", (int)mode);
-            worker_teardown();
-        }
-
-        /*
-         * SPEC 5.1 ITEM 2: the controller keeps accept-all while we own the bus,
-         * and this is where that is made true.
-         *
-         * The install forces accept-all when gen_inhibit_owns_bus() (port 0's
-         * install hook), and since 2026-12-29 that is true at every install
-         * below. It is not enough: an already-up driver is not reinstalled by
-         * the block below at all, so a narrowed filter would simply survive
-         * arming. (Until 2026-12-29 the hook did nothing on a first arm
-         * either, because the bus was ours only after the install. Found by
-         * review 2026-09-26.)
-         *
-         * Clearing it at the source covers both. The acceptance filter is a
-         * property of the install, so a live driver has to come down for the
-         * change to reach the hardware -- and can_set_filter()/can_set_mask()
-         * refuse while ON_BUS, which is why the teardown comes first. Neither
-         * writes flash; they touch can_cfg in RAM only, so this is not a spec
-         * 5.1 item 3 concern.
-         *
-         * Latent today -- slcan.c holds the only callers and its dispatch is
-         * not linked in this build -- so this is about the guarantee not
-         * resting on that, which is exactly what item 2 asks for.
-         */
-        if (can_filter_narrowed())
-        {
-            ESP_LOGW(TAG, "clearing narrowed acceptance filter before arming "
-                          "mode %d (spec 5.1 item 2)", (int)mode);
-            if (can_is_enabled())
-            {
-                worker_teardown();
-            }
-            can_set_filter(0);
-            can_set_mask(0xFFFFFFFF);
-        }
-
-        if (!can_is_enabled())
-        {
-            /*
-             * Spec 3.2: every install is at the fixed settings, set again here
-             * with the driver down, so nothing stored since boot, and no stock
-             * setter, decides the timing or the mode of this install.
-             */
-            gi_fixed_bus_settings(want_listen_only);
-            /*
-             * SPEC 3.3, AN INSTALL FAILURE REFUSES (user, 2026-10-31): the
-             * reporting form of the stock enable, not can_enable(), which
-             * restarts on a failure (can_port C3). Any failed step -- the pins,
-             * the install, the start or the alerts -- refuses the arm or the
-             * mode change with the reason (8.1 rows 2 and 5) and leaves the bus
-             * down until the next enable. Until 1b the install and the start
-             * restarted the device through can.c's ESP_ERROR_CHECK, and only
-             * the alerts refused.
-             *
-             * ESP_ERR_INVALID_STATE whatever the port returned, as the alerts
-             * refusal was: the handler words every other code as the bus not
-             * coming up, but reads INVALID_ARG, which the install can return,
-             * as a bad offset.
-             *
-             * OURS FROM BEFORE THE CALL, not from after it: the call itself
-             * lets the stock tasks through (can_stock.c's can_unblock(), whose
-             * timer wakes them 10 ms later), and on two cores they run beside
-             * this one. The mode and the worker's state say "owned" only
-             * further down. A bring-up that failed left no driver, so then the
-             * bus is not ours.
-             */
-            s_we_enabled_bus = true;
-            const esp_err_t up = can_port_stock_enable();
-            if (up != ESP_OK)
-            {
-                s_we_enabled_bus = false;
-                ESP_LOGE(TAG, "cannot arm: port 0 would not come up, step %d: "
-                              "%s (spec 3.3)",
-                         (int)twai_port_last_step(), esp_err_to_name(up));
-                return ESP_ERR_INVALID_STATE;
-            }
-        }
-        /*
-         * Belt and braces, and it must hold whatever happened above: if the
-         * filter is still narrowed the bus is not ours to use, because every
-         * gate and trip in section 7 reads IDs the filter may have dropped and
-         * a dropped ID fails silently -- a device that never goes live, or one
-         * that trips stale.
-         */
-        if (can_filter_narrowed())
-        {
-            ESP_LOGE(TAG, "cannot arm: acceptance filter still narrowed");
-            return ESP_ERR_INVALID_STATE;
-        }
-        if (!can_is_enabled())
-        {
-            ESP_LOGE(TAG, "cannot arm: CAN bus would not come up");
-            return ESP_ERR_INVALID_STATE;
-        }
-        /*
-         * And the controller itself, which can_is_enabled() does not report:
-         * an arm that could not bring it back onto the bus replies with an
-         * error, never 200 (spec 7, user, 2026-10-14).
-         */
-        if (!controller_running())
-        {
-            ESP_LOGE(TAG, "cannot arm: controller not running after install");
-            return ESP_ERR_INVALID_STATE;
-        }
-        /* Spec 7 trip 7 (review C1) needs the TX alerts on: the port enables them
-         * at every install (twai_port T4, T5), or the install fails (3.3). */
-        /*
-         * Refuse to arm OBSERVE unless the flag that selects g_config_silent
-         * is actually set. Note what this does and does not prove: the TWAI
-         * API exposes no read-back of the controller's mode, so this confirms
-         * the input to twai_driver_install() rather than interrogating the
-         * peripheral. What makes it sound is that the driver is (re)installed
-         * above, in this function, immediately after the flag is written --
-         * so the flag and the installed config cannot disagree. A stale
-         * already-up driver, which is exactly the case item 1 is about, is
-         * torn down rather than trusted.
-         */
-        if (want_listen_only && !can_is_silent())
-        {
-            ESP_LOGE(TAG, "cannot arm OBSERVE: not in listen-only");
-            return ESP_ERR_INVALID_STATE;
+            return up;
         }
     }
 
-    gi_events_t ev = { 0 };
-    rxq_reset();
-    /*
-     * Back to not-drained for the new arm: this arm has taken no frames, and
-     * last arm's reading says nothing about this one. See s_rx_waiting.
-     */
-    s_rx_waiting = 1;
-    /*
-     * A fresh scheduler for every mode change. Its counters are per-arm like every
-     * other figure on the status page, and a stale `held` flag from a previous arm
-     * would stop the first frame of this one going out.
-     *
-     * D8: gs_rearm(), NOT gs_init(). The counters and the queues are per-arm; what
-     * the CONTROLLER is holding is not, and a diag page may still be awaiting
-     * arbitration in it. A scheduler that forgot that would hand over the next frame
-     * and twai_transmit would queue it behind the old one in the driver's FIFO --
-     * the priority inversion item 3 exists to prevent, with the old frame's
-     * departure credited to the new one.
-     */
     /*
      * RESPOND times its probe; every other mode times its inhibit frame (spec
      * 11, user 2026-10-12). Passed per arm because the mode is what decides
      * it -- see gs_t's timed_class for why this is not a setter.
      */
-    gs_rearm(&s_sched, &DEV_HAL,
-             (mode == GEN_INHIBIT_RESPOND) ? GS_CLASS_PROBE
-                                           : GS_CLASS_INHIBIT);
-    s_seen_inh_sent = 0;
-    s_seen_inh_refused = 0;
-    s_seen_probe_handed = 0;
-    s_seen_probe_lost = 0;
-    s_seen_skip_withdrawn = 0;
-    s_seen_skip_late = 0;
-    /*
-     * PAST ANY STAND-DOWN THE RE-ARM ITSELF BOOKED (spec 5.2 item 6, "A re-arm
-     * while a withdrawal is still running"). That answer belonged to the old
-     * arm, and gi_set_mode() below ends the core's wait for it anyway, so
-     * reporting it would only end a wait the new arm has not started.
-     */
-    s_seen_standdown = gs_stats(&s_sched)->standdown;
-    s_was_live = false;
-    s_have_last_inhibit = false;
-    s_have_last_probe = false;
+    new_sender((mode == GEN_INHIBIT_RESPOND) ? GS_CLASS_PROBE
+                                             : GS_CLASS_INHIBIT);
+    gi_events_t ev = { 0 };
     gi_set_mode(&s_core, (gi_mode_t)mode, offset_us, esp_timer_get_time(), &ev);
     report_events(&ev);
 
@@ -1905,6 +1948,20 @@ static esp_err_t apply_mode(gen_inhibit_mode_t mode, uint32_t offset_us)
     return ESP_OK;
 }
 
+/*
+ * Where a request left us: ARMED while any module wants the bus. In IDLE the
+ * driver is not ours: one that a request brought up is given back by the OFF
+ * branch.
+ */
+static void settle_bus(void)
+{
+    s_wstate = gi_bus_wanted(&s_core) ? GI_WORKER_ARMED : GI_WORKER_IDLE;
+    if (s_wstate == GI_WORKER_IDLE && s_we_enabled_bus)
+    {
+        s_release_bus = true;
+    }
+}
+
 /* A mode request, by state (spec 8.1 rows 1-3, 5, 6 and 12). */
 static esp_err_t apply_mode_request(gen_inhibit_mode_t mode, uint32_t offset_us)
 {
@@ -1912,32 +1969,29 @@ static esp_err_t apply_mode_request(gen_inhibit_mode_t mode, uint32_t offset_us)
     {
         return ESP_ERR_NOT_ALLOWED;                     /* row 12 */
     }
-    if (mode == GEN_INHIBIT_OBSERVE && gi_module_armed(&s_core))
+    /* What the other modules want of the port: OFF in an image without any. */
+    const gm_port_mode_t others = gm_others_wish(&s_core, GM_INHIBIT);
+    if (mode == GEN_INHIBIT_OBSERVE && others == GM_PORT_NORMAL)
     {
         return ESP_ERR_NOT_SUPPORTED;                   /* engine monitor M8.4 */
     }
-    if ((s_wstate == GI_WORKER_IDLE || (gi_module_armed(&s_core) && s_core.mode == GI_OFF))
+    if ((s_wstate == GI_WORKER_IDLE || (others != GM_PORT_OFF && s_core.mode == GI_OFF))
         && mode == GEN_INHIBIT_OFF)
     {
         return ESP_OK;                                  /* row 3 */
     }
     const esp_err_t r = apply_mode(mode, offset_us);   /* rows 1, 2, 5, 6 */
     /* A reinstall that failed took the bus from an armed module too. */
-    if (gi_module_armed(&s_core) && !can_is_enabled())
+    if (others != GM_PORT_OFF && !can_is_enabled())
     {
-        gi_module_bus_lost(&s_core);
+        gm_bus_lost(&s_core, GM_INHIBIT, GI_SELF_OFF_NONE);
     }
     /*
-     * Where that left us. A refused arm from IDLE (row 2), and a refused re-arm
-     * after its teardown (row 5, gen_inhibit_quiesce()'s worker branch), leave
-     * the core OFF. That is IDLE, where the driver is not ours: one the refused
-     * arm brought up is given back by the OFF branch.
+     * A refused arm from IDLE (row 2), and a refused re-arm after its teardown
+     * (row 5, gen_inhibit_quiesce()'s worker branch), leave the core OFF. That
+     * is IDLE.
      */
-    s_wstate = gi_bus_wanted(&s_core) ? GI_WORKER_ARMED : GI_WORKER_IDLE;
-    if (s_wstate == GI_WORKER_IDLE && s_we_enabled_bus)
-    {
-        s_release_bus = true;
-    }
+    settle_bus();
     return r;
 }
 
@@ -1948,7 +2002,7 @@ static esp_err_t apply_mode_request(gen_inhibit_mode_t mode, uint32_t offset_us)
  */
 static esp_err_t apply_ota_begin(TaskHandle_t poster)
 {
-    if (s_wstate != GI_WORKER_IDLE)
+    if (s_wstate != GI_WORKER_IDLE || gm_refused(&s_core, GM_ACT_UPDATE))
     {
         return ESP_ERR_INVALID_STATE;   /* row 8: armed, refused, nothing touched */
     }
@@ -1972,6 +2026,27 @@ static esp_err_t apply_hold(bool on)
     return ESP_OK;
 }
 
+/* A request for the inhibit, by what it asks. */
+static esp_err_t inh_apply(uint8_t what, uint32_t value, uint32_t arg)
+{
+#if GI_FORCE_INHIBIT
+    if (what == REQ_INH_FORCE)
+    {
+        return gi_set_force_inhibit(&s_core, value);
+    }
+#endif
+    if (what == REQ_INH_HOLD)
+    {
+        return apply_hold(value != 0);
+    }
+    return apply_mode_request((gen_inhibit_mode_t)value, arg);
+}
+
+/* The worker's table of the image's modules (gm_image.h): who applies what. */
+#define GM_INHIBIT_APPLY inh_apply
+#define GM_APPLY_ENTRY(name) GM_##name##_APPLY,
+static const gm_apply_t GM_APPLY[] = { GM_MODULES(GM_APPLY_ENTRY) };
+
 /*
  * The worker's half of the slot: take a posted request and apply it. Called
  * from the update point only, where the worker is outside the driver and
@@ -1979,10 +2054,11 @@ static esp_err_t apply_hold(bool on)
  */
 static void take_request(void)
 {
-    req_kind_t kind = REQ_KIND_MODE;
+    int module = REQ_OTA_BEGIN;
+    uint8_t what = 0;
     TaskHandle_t poster = NULL;
-    gen_inhibit_mode_t mode = GEN_INHIBIT_OFF;
-    uint32_t offset_us = 0;
+    uint32_t value = 0;
+    uint32_t arg = 0;
     bool took = false;
 
     taskENTER_CRITICAL(&s_req_lock);
@@ -1990,10 +2066,11 @@ static void take_request(void)
     if (s_req.state == REQ_POSTED && esp_timer_get_time() < s_req.deadline_us)
     {
         s_req.state = REQ_TAKEN;
-        kind = s_req.kind;
+        module = s_req.module;
+        what = s_req.what;
         poster = s_req.poster;
-        mode = s_req.mode;
-        offset_us = s_req.offset_us;
+        value = s_req.value;
+        arg = s_req.arg;
         took = true;
     }
     taskEXIT_CRITICAL(&s_req_lock);
@@ -2002,11 +2079,8 @@ static void take_request(void)
         return;
     }
 
-    const esp_err_t r = (GI_FORCE_INHIBIT && kind == REQ_KIND_FORCE) ? gi_set_force_inhibit(&s_core, mode)
-                      : (GI_ENGINE_MONITOR && kind == REQ_KIND_ENGMON) ? gen_inhibit_apply_engmon((int)mode)
-                      : (kind == REQ_KIND_HOLD) ? apply_hold(mode != GEN_INHIBIT_OFF)
-                      : (kind == REQ_KIND_OTA_BEGIN) ? apply_ota_begin(poster)
-                      : apply_mode_request(mode, offset_us);
+    const esp_err_t r = (module == REQ_OTA_BEGIN) ? apply_ota_begin(poster)
+                      : GM_APPLY[GM_N > 1 ? module : 0](what, value, arg);
 
     taskENTER_CRITICAL(&s_req_lock);
     s_req.result = r;
@@ -2041,9 +2115,7 @@ static void serve_teardown(void)
         withdraw_pending();
         ESP_LOGW(TAG, "forced quiesce: another task is tearing the bus down "
                       "(spec 8.1 row 9)");
-        s_core.self_off = GI_SELF_OFF_QUIESCE;
-        s_core.mode = GI_OFF;
-        gi_module_bus_lost(&s_core);
+        gm_bus_lost(&s_core, GM_N, GI_SELF_OFF_QUIESCE);
         s_we_enabled_bus = false;   /* the caller owns the teardown now, not us */
         s_release_bus = false;
         s_violations += n;
@@ -2185,7 +2257,7 @@ esp_err_t gen_inhibit_ota_begin(void)
         return ESP_ERR_INVALID_STATE;
     }
     uint32_t ticket = 0;
-    const esp_err_t perr = post_request(REQ_KIND_OTA_BEGIN, GEN_INHIBIT_OFF, 0,
+    const esp_err_t perr = post_request(REQ_OTA_BEGIN, 0, 0, 0,
                                         &ticket);
     if (perr != ESP_OK)
     {
@@ -2482,7 +2554,7 @@ static void gen_inhibit_task(void *arg)
 
         /* Not gi_bus_wanted(): in this form the Pro's images without the module
          * keep their code hash. */
-        if (s_core.mode == GI_OFF && !gi_module_armed(&s_core))
+        if (!gi_bus_wanted(&s_core))
         {
             gi_notify_off(&s_core);
             /*
@@ -2531,12 +2603,9 @@ static void gen_inhibit_task(void *arg)
             dispatch_emits(&em, &ev);
             /*
              * A trip gi_tick() latched is withdrawn on this pass, not after the
-             * receive below (spec 5.2 item 5; live_fell()).
+             * receive below (spec 5.2 item 5; withdraw_fallen()).
              */
-            if (live_fell())
-            {
-                gs_withdraw_inhibits(&s_sched, esp_timer_get_time());
-            }
+            withdraw_fallen(-1);
             report_events(&ev);
         }
 
@@ -2676,18 +2745,15 @@ static void gen_inhibit_task(void *arg)
              * `timed` only spares the clock read where nothing is.
              */
             const gi_mode_t decide_mode = s_core.mode;
-            gi_on_frame(&s_core, rx.identifier, rx.data_length_code, rx.data,
-                        t_rx, &em, &ev);
+            gm_on_rx(&s_core, GM_PORT_VEHICLE, rx.extd, rx.identifier,
+                     rx.data_length_code, rx.data, t_rx, &em, &ev);
             const bool timed = (rx.identifier == GI_VCM_ID)
                                && gi_mode_decides(decide_mode);
             const int64_t t_decided = timed ? esp_timer_get_time() : t_rx;
             dispatch_emits(&em, &ev);
             gi_on_decided(&s_core, rx.identifier, decide_mode, t_rx, t_decided);
             /* The same for a release or a trip gi_on_frame() latched. */
-            if (live_fell())
-            {
-                gs_withdraw_inhibits(&s_sched, esp_timer_get_time());
-            }
+            withdraw_fallen(-1);
             report_events(&ev);
         }
     }
@@ -3314,12 +3380,15 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
                      "\"worker\":\"%s\",\"bus_violations\":%lu,",
                      worker_state_name(s_page.wstate),
                      (unsigned long)s_page.violations), buflen);
-#if GI_ENGINE_MONITOR
-    /* Engine monitor spec M8.2, from the same copy. */
-    n = gi_clamp(n + em_json(&st->em, gi_abort_name((gi_abort_t)st->em.ic_reason),
-                             t_now, buf + n, (size_t)(buflen - n)), buflen);
-    n = gi_clamp(n + snprintf(buf + n, buflen - n, ","), buflen);
-#endif
+    for (int i = 0; i < GM_N; i++)      /* the modules' own objects (spec 3.4) */
+    {
+        if (GM_LIST[i].status_json != NULL)
+        {
+            n = gi_clamp(n + GM_LIST[i].status_json(st, t_now, buf + n,
+                                                    (size_t)(buflen - n)), buflen);
+            n = gi_clamp(n + snprintf(buf + n, buflen - n, ","), buflen);
+        }
+    }
 
     n = gi_clamp(n + hist_json(&st->ic.rx_gap, "rx_gap", buf + n, buflen - n),
                  buflen);
@@ -3505,18 +3574,9 @@ void gen_inhibit_init(void)
     }
 }
 
-/* ---------------------------------------------------------------- hold -- */
+/* ------------------------------------- the shared part, for the modules -- */
 
-/*
- * SPEC 6.7, THE HOLD (user, 2026-12-16, Q99 to Q104), every build.
- *
- * Posted to the worker through the mode change's one slot, kind
- * REQ_KIND_HOLD, `mode` 1 for on and 0 for off, and awaited the same way, as
- * force-inhibit is below: the worker applies it at its update point, between
- * frames (spec 3), so it has the slot's 1 s and its results. Only POST
- * /gen_inhibit_hold calls it: nothing sets the hold automatically.
- */
-esp_err_t gen_inhibit_set_hold(bool on)
+esp_err_t gm_request(int module, uint8_t what, uint32_t value, uint32_t arg)
 {
     /* The worker would wait for itself; nothing in it calls this. */
     if (s_worker != NULL && xTaskGetCurrentTaskHandle() == s_worker)
@@ -3524,14 +3584,75 @@ esp_err_t gen_inhibit_set_hold(bool on)
         return ESP_ERR_INVALID_STATE;
     }
     uint32_t ticket = 0;
-    const esp_err_t perr = post_request(REQ_KIND_HOLD,
-                                        on ? (gen_inhibit_mode_t)1 : GEN_INHIBIT_OFF,
-                                        0, &ticket);
+    const esp_err_t perr = post_request(module, what, value, arg, &ticket);
     if (perr != ESP_OK)
     {
         return perr;
     }
     return gen_inhibit_await_mode(ticket);
+}
+
+#if GM_SEVERAL
+/*
+ * gm_host.h's services in the worker. The inhibit's own requests use the same
+ * code above, so only an image with another module has these.
+ */
+gi_state_t *gm_state(void)
+{
+    return &s_core;
+}
+
+bool gm_updating(void)
+{
+    return s_wstate == GI_WORKER_UPDATING;
+}
+
+bool gm_port_running(void)
+{
+    return controller_running();
+}
+
+esp_err_t gm_port_up(void)
+{
+    return port_to(GM_PORT_NORMAL, -1);
+}
+
+/* What apply_mode() does before and after the bus work, for the sender. */
+void gm_port_new_sender(void)
+{
+    gi_events_t ev = { 0 };
+    sched_advance(esp_timer_get_time(), &ev);
+    report_events(&ev);
+    if (s_wstate == GI_WORKER_ARMED)
+    {
+        withdraw_pending();
+    }
+    new_sender(GS_CLASS_INHIBIT);
+}
+
+void gm_port_settle(void)
+{
+    if (s_wstate == GI_WORKER_ARMED && !gi_bus_wanted(&s_core))
+    {
+        withdraw_pending();             /* spec 8.1 row 6 */
+    }
+    settle_bus();
+}
+#endif
+
+/* ---------------------------------------------------------------- hold -- */
+
+/*
+ * SPEC 6.7, THE HOLD (user, 2026-12-16, Q99 to Q104), every build.
+ *
+ * Posted to the worker through the mode change's one slot, REQ_INH_HOLD, and
+ * awaited the same way, as force-inhibit is below: the worker applies it at its update point, between
+ * frames (spec 3), so it has the slot's 1 s and its results. Only POST
+ * /gen_inhibit_hold calls it: nothing sets the hold automatically.
+ */
+esp_err_t gen_inhibit_set_hold(bool on)
+{
+    return gm_request(GM_INHIBIT, REQ_INH_HOLD, on ? 1 : 0, 0);
 }
 
 #if GI_INSTRUMENT_BENCH
@@ -3542,189 +3663,19 @@ void gen_inhibit_bench_state(int *mode, bool *updating)
 }
 #endif
 
-#if GI_ENGINE_MONITOR
-/* --------------------------------------------- the engine monitor module -- */
-
-/*
- * At the end of the file for force-inhibit's reason, below: the __LINE__ of
- * the two ESP_ERROR_CHECKs above stays, and with it the code hash of every
- * image without the module.
- */
-
-/*
- * Bring the bus up for the module alone, with the inhibit OFF (engine monitor
- * spec M8.4; spec 8.1): what apply_mode() does for an arm from IDLE into a
- * normal mode. A driver that is up with its controller off the bus is the
- * module's own, after a bus-off, and is installed again.
- */
-static esp_err_t engmon_bus_up(void)
-{
-    if (can_is_enabled())
-    {
-        worker_teardown();
-    }
-    if (can_filter_narrowed())
-    {
-        can_set_filter(0);              /* spec 5.1 item 2 */
-        can_set_mask(0xFFFFFFFF);
-    }
-    gi_fixed_bus_settings(false);       /* spec 3.2 */
-    s_we_enabled_bus = true;            /* before the call: see apply_mode() */
-    const esp_err_t up = can_port_stock_enable();
-    if (up != ESP_OK)
-    {
-        s_we_enabled_bus = false;
-        ESP_LOGE(TAG, "engine monitor: port 0 would not come up, step %d: %s",
-                 (int)twai_port_last_step(), esp_err_to_name(up));
-        return GEN_INHIBIT_ERR_EM_BUS;
-    }
-    return (controller_running() && !can_filter_narrowed())
-           ? ESP_OK : GEN_INHIBIT_ERR_EM_BUS;
-}
-
-/*
- * Arm the module. With the inhibit OFF this brings the bus up. With the inhibit
- * armed the bus is up already; if its controller is off the bus, that is for
- * an arm of the inhibit to end (spec 7), so the module's is refused.
- *
- * The boot's flash writes must be done (spec 5.1 item 3; reviewer, 2026-12-30):
- * a write in a run stalls the worker, and answers are late or lost. The inhibit
- * waits for them in its gate (condition 10). The module is armed by hand only,
- * so its arm is refused and nothing waits.
- */
-static esp_err_t engmon_arm(em_mode_t mode)
-{
-    if (s_core.mode == GI_OBSERVE)
-    {
-        return GEN_INHIBIT_ERR_EM_OBSERVE;
-    }
-    if (s_core.boot_writes_pending)
-    {
-        return GEN_INHIBIT_ERR_EM_BOOT_WRITES;
-    }
-    const bool new_bus = !controller_running();
-    if (new_bus)
-    {
-        if (s_core.mode != GI_OFF)
-        {
-            return GEN_INHIBIT_ERR_EM_CONTROLLER;
-        }
-        const esp_err_t up = engmon_bus_up();
-        if (up != ESP_OK)
-        {
-            gi_module_bus_lost(&s_core);
-            return up;
-        }
-    }
-    if (gi_engmon_arm(&s_core, mode, new_bus, esp_timer_get_time()) != EM_ARMED)
-    {
-        return GEN_INHIBIT_ERR_EM_PASSED;
-    }
-    if (new_bus)
-    {
-        /*
-         * The scheduler and its watermarks from new, which is apply_mode()'s
-         * work, for the mode that the inhibit has: OFF. The bus is not
-         * released, because the worker's OFF branch, which does that, does not
-         * run while the module is armed.
-         */
-        return apply_mode(GEN_INHIBIT_OFF, s_core.offset_us);
-    }
-    return ESP_OK;
-}
-
-/*
- * A request for the module, in the worker at its update point: `mode` is an
- * em_mode_t, EM_OFF for a disarm.
- */
-esp_err_t gen_inhibit_apply_engmon(int mode)
-{
-    if (s_wstate == GI_WORKER_UPDATING)
-    {
-        return ESP_ERR_NOT_ALLOWED;                     /* spec 8.1 row 12 */
-    }
-    esp_err_t r = ESP_OK;
-    if (mode == EM_OFF)
-    {
-        em_disarm(&s_core.em);
-    }
-    else
-    {
-        r = engmon_arm((em_mode_t)mode);
-    }
-
-    /* The pending answer of a run that this ended is withdrawn below, or by the
-     * worker later in this pass (live_fell()). */
-    if (gi_bus_wanted(&s_core))
-    {
-        s_wstate = GI_WORKER_ARMED;
-        return r;
-    }
-    if (s_wstate == GI_WORKER_ARMED)
-    {
-        withdraw_pending();                             /* row 6 */
-        s_wstate = GI_WORKER_IDLE;
-    }
-    if (s_we_enabled_bus)
-    {
-        s_release_bus = true;                           /* the OFF branch, next */
-    }
-    return r;
-}
-
-esp_err_t gen_inhibit_set_engmon(int mode)
-{
-    if (mode != EM_OFF && mode != EM_DRY_RUN && mode != EM_UNTIL_PASSED)
-    {
-        return ESP_ERR_INVALID_ARG;
-    }
-    /* The worker would wait for itself; nothing in it calls this. */
-    if (s_worker != NULL && xTaskGetCurrentTaskHandle() == s_worker)
-    {
-        return ESP_ERR_INVALID_STATE;
-    }
-    uint32_t ticket = 0;
-    const esp_err_t perr = post_request(REQ_KIND_ENGMON, (gen_inhibit_mode_t)mode,
-                                        0, &ticket);
-    if (perr != ESP_OK)
-    {
-        return perr;
-    }
-    return gen_inhibit_await_mode(ticket);
-}
-#endif
-
 #if GI_FORCE_INHIBIT
 /* ------------------------------------------------------- force-inhibit -- */
 
 /*
  * SPEC 6.5, FORCE-INHIBIT (user, 2026-12-13, Q87 to Q91), forceinh build only.
  *
- * Posted to the worker through the mode change's one slot, kind
- * REQ_KIND_FORCE, `mode` 1 for on and 0 for off, and awaited the same way:
+ * Posted to the worker through the mode change's one slot, REQ_INH_FORCE, and
+ * awaited the same way:
  * the worker applies it at its update point, between frames (spec 3). So it
  * has the slot's 1 s and its results.
- *
- * Here, at the end of the file, because nothing above it calls it: every line
- * of this file above gen_inhibit_port_register()'s two ESP_ERROR_CHECKs is
- * where it was, and with them the __LINE__ each puts in the image (spec 6.5,
- * the prod code hash; gen_inhibit_core.h, gi_set_force_inhibit()).
  */
 esp_err_t gen_inhibit_set_force(bool on)
 {
-    /* The worker would wait for itself; nothing in it calls this. */
-    if (s_worker != NULL && xTaskGetCurrentTaskHandle() == s_worker)
-    {
-        return ESP_ERR_INVALID_STATE;
-    }
-    uint32_t ticket = 0;
-    const esp_err_t perr = post_request(REQ_KIND_FORCE,
-                                        on ? (gen_inhibit_mode_t)1 : GEN_INHIBIT_OFF,
-                                        0, &ticket);
-    if (perr != ESP_OK)
-    {
-        return perr;
-    }
-    return gen_inhibit_await_mode(ticket);
+    return gm_request(GM_INHIBIT, REQ_INH_FORCE, on ? 1 : 0, 0);
 }
 #endif
