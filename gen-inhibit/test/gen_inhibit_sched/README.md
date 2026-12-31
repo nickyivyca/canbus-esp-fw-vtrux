@@ -382,7 +382,7 @@ both boards.
 Six mutants belong to this. One ends the loop while a command that was issued
 has no result yet. Five change the model.
 
-### 2026-12-31: the bound is 1.5 ms (Q201, a draft until the user's yes)
+### 2026-12-31: the bound is 1.5 ms (Q201, user, Q201-DATE)
 
 Item 4's bound was 1 ms. The sections above that say "the 1 ms bound" or
 "1 ms limit" describe that bound. The re-read on a pass past the bound keeps

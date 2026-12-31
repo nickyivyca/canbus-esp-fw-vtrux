@@ -798,7 +798,7 @@ bool gs_verdict_pending(const gs_t *s);
 bool gs_timed_in_flight(const gs_t *s);
 
 /*
- * AN ANSWER WAITS FOR THE BUFFER (Q201, a draft until the user's yes): one is
+ * AN ANSWER WAITS FOR THE BUFFER (Q201, user, Q201-DATE): one is
  * queued, and only a look at the buffer can let it go. No event comes when the
  * controller ends an aborted frame, so the worker must look again soon and not
  * sleep until the next frame. False while a withdrawn answer is held past the
