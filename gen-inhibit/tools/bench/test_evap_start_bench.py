@@ -82,7 +82,7 @@ def checks():
     check("no request: VOID", run(ask=None)[0] == "VOID")
     check("the engine turns before the request: VOID", run(turn=2.5)[0] == "VOID")
     check("the engine turns too soon: VOID", run(turn=2.95)[0] == "VOID")
-    check("10 requests are enough, 9 are not", run(turn=2.985)[2]["asking"] == 10 and run(turn=2.985)[0] == "PASS" and run(turn=2.975)[0] == "VOID", run(turn=2.985))
+    check("50 requests are enough, 49 are not", run(turn=3.385)[2]["asking"] == 50 and run(turn=3.385)[0] == "PASS" and run(turn=3.375)[0] == "VOID", run(turn=3.385))
     check("an engine that never turns is judged to the end", run(turn=None)[0] == "PASS", run(turn=None))
     check("a witness that lost a frame: VOID", run(drop=1)[0] == "VOID")
     check("... but not one after the engine turned", run(drop_last=True)[0] == "PASS", run(drop_last=True))
@@ -115,7 +115,7 @@ MUTANTS = [
     ("missing answers do not fail", "    if lost:\n", "    if False:\n"),
     ("answers are wanted after the engine turns", "end = turn if turn is not None else len(src) - 1", "end = len(src) - 1"),
     ("too few requests pass", "if len(asking) < MIN_ASKING:", "if False:"),
-    ("9 requests are enough", "MIN_ASKING = 300, 10", "MIN_ASKING = 300, 9"),
+    ("49 requests are enough", "MIN_ASKING = 300, 50", "MIN_ASKING = 300, 49"),
     ("a witness that lost frames passes", 'return "VOID", voids + ["the witness has no', 'return "PASS", voids + ["the witness has no'),
     ("the whole replay must be there", "if len(at) <= end:", "if len(at) < len(src):"),
     ("the 12 V's place is not judged", "abs(out1 - want_out1) > OUT1_TOL_S", "False"),

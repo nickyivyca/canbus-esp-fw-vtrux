@@ -6,7 +6,10 @@ the VCM asks for the engine, and is every VCM 0x051 answered while the VCM crank
     python3.13 -B evap_start_bench.py --case rekey --out <folder>
     python3.13 -B evap_start_bench.py --judge <summary.json>          (saved runs; no bench)
 
-THE REPLAYS are reverse-it's runs/evap_<date>_40s.log and evap_<date>_rekey.log, made by evap_replay_prep.py from three truck captures.
+THE REPLAYS are reverse-it's runs/evap_<name>_40s.log and evap_<name>_rekey.log, made by evap_replay_prep.py from truck captures: two whole
+starts, 20261206 and 20261207, and `short`, the first of them with idle time taken out, so that its first request comes 2.71 s after the
+first frame. That is as early as on 2026-10-28, the shortest known. That day's own capture lost most of its frames, and a device rightly stands
+down on it (2026-12-31).
   cold    the auto-arm image. The 12 V comes on through the bench supply 1.49 s before the replay's first frame, and at it. The first is
           the truck's case at its shortest: in 30 wakes of the archive the contactors closed 1.49 s after the wake or later, and in
           these captures they are closed from the start. It must pass. The second is harder than the truck: RECORDED, with its margin.
@@ -23,8 +26,8 @@ device's. The bytes alone cannot tell: an idle VCM's next frame has the bytes of
   - from live until the replayed engine turns (GENE_RotSpd 300 rpm or more, 0x054), each VCM 0x051 has its answer before the VCM's
     next one, and the device sends no other 0x051. The engine turns only in the replay. After it trip 4 is expected, and the answers
     end: RECORDED.
-VOID: a frame of the replay is not on the witness before the engine turns; no request in the replay; under 10 requesting frames before
-the engine turns (the capture of 2026-10-28 lost frames, and has 12); for `cold`, an output that came on more than 0.15 s from its place. A FAIL outranks a VOID.
+VOID: a frame of the replay is not on the witness before the engine turns; no request in the replay; under 50 requesting frames before
+the engine turns (these have 80 and more); for `cold`, an output that came on more than 0.15 s from its place. A FAIL outranks a VOID.
 Exit 0 PASS, 1 FAIL, 2 VOID or refused, 3 the supply refused. Tested by test_evap_start_bench.py (no bench)."""
 import argparse
 import json
@@ -37,9 +40,9 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import provenance_classifier as PC  # noqa: E402
-DATES = ("20261028", "20261206", "20261207")
+DATES = ("short", "20261206", "20261207")
 LEAD_S, OUT1_LATE_S, OUT1_TOL_S = 1.49, 0.49, 0.15
-TURNING_RPM, MIN_ASKING = 300, 10
+TURNING_RPM, MIN_ASKING = 300, 50
 SECONDS = {"cold": 15, "rekey": 50}
 
 
