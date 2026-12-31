@@ -62,6 +62,19 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
     trips 2, 6, 7 and 8.
   - `gi_inhibit.c`/`.h`: the inhibit module: the arm gate, trips 1, 3, 4 and
     5, section 6, the hold, force and the key rules.
+- The shared part and the modules (`gen-inhibit/SPEC.md` 3.4; user,
+  2026-12-31, Q205), also in `firmware/main/`:
+  - `gm_module.h`: what a module is to the shared part, and the order of the
+    calls. `gm_image.h` and `gm_list.h`: the image's one list of modules.
+  - `gen_inhibit.c`: the worker: the CAN port, the requests, the sending and
+    updates. `gi_page.c`: the status page. `gm_host.h`: what a module's request
+    may use of them; `gm_worker.h`: what these files share.
+  - One adapter for each module: `gi_inhibit_module.c`/`.h` and
+    `gi_engmon_module.c`/`.h`; and the device side of its requests,
+    `gi_inhibit_dev.c` and `gi_engmon_dev.c`/`.h`.
+- The inhibit on the ESP32-CAN-X2, `gen-inhibit/firmware_x2/`: a bench image,
+  never for the truck, with an ESP-IDF build root of its own. Its
+  `vtrux_checks.json` is the tester's.
 - The engine monitor module, `gen-inhibit/firmware/main/gi_engmon.c`/`.h`, its
   status page `gi_engmon_page.c` and its requests `gi_engmon_web.c`/`.h`
   (`gen-inhibit/engine-monitor/SPEC.md`), for WiCAN Pro images with the module
