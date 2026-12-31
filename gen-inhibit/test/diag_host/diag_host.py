@@ -41,12 +41,13 @@ WRAP_C = os.path.join(HERE, "misfit_wrap.c")
 WRAP_LD = "-Wl,--wrap=diag_pack_message"
 # The core's files, and the sets of them that are a whole core. A step of spec 3.4 (2026-12-31) adds files
 # only; every set but the newest is a core from before a step.
-CORE_C = ("gen_inhibit_core.c", "gi_signals.c", "gi_intercept.c", "gi_inhibit.c")
+CORE_C = ("gen_inhibit_core.c", "gi_signals.c", "gi_intercept.c", "gi_inhibit.c", "gi_inhibit_module.c")
 CORE_H = ("gen_inhibit_core.h", "gi_types.h", "gi_signals.h", "gi_intercept.h", "gi_inhibit.h",
           "gm_module.h", "gm_list.h", "gi_inhibit_module.h", "gm_image.h")
 SHAPES = (("gen_inhibit_core.c", "gen_inhibit_core.h"),     # before the split, cc27655b
-          CORE_C + CORE_H[:5],                              # before the module list, def2ffac
-          CORE_C + CORE_H[:8],                              # before the image's list, cb7bbfaa
+          CORE_C[:4] + CORE_H[:5],                          # before the module list, def2ffac
+          CORE_C[:4] + CORE_H[:8],                          # before the image's list, cb7bbfaa
+          CORE_C[:4] + CORE_H,                              # before the inhibit's hooks had a file, 6026b6a6
           CORE_C + CORE_H)
 
 

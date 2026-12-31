@@ -63,7 +63,7 @@ REPO = os.path.normpath(os.path.join(HERE, "..", ".."))   # the project folder, 
 MAIN = "firmware/main"                                     # the WiCAN sources, relative to it
 sys.path.insert(0, os.path.join(REPO, "test", "diag_host"))
 import diag_host  # noqa: E402  the core's sources, as build.sh takes them
-BUILT = [MAIN + "/gen_inhibit.c"] + [MAIN + "/" + f for f in diag_host.CORE_C] + [
+BUILT = [MAIN + "/" + f for f in ("gen_inhibit.c", "gi_page.c", "gi_inhibit_dev.c")] + [MAIN + "/" + f for f in diag_host.CORE_C] + [
          MAIN + "/gi_sched.c",
          MAIN + "/gi_diag_table.c", "test/diag_host/misfit_wrap.c",   # stage (b) batch 2
          "test/gen_inhibit_shim/shim_harness.c", "test/gen_inhibit_shim/fake_can.c",

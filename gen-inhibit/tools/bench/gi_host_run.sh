@@ -236,11 +236,14 @@ tar --mode=u+w -C "$FW" -czf - \
     tools/bench/canre_pin.py \
     tools/bench/gi_paths.py \
     firmware/main/gen_inhibit.c \
+    firmware/main/gi_page.c \
+    firmware/main/gi_inhibit_dev.c \
     test/gen_inhibit_shim \
     firmware/main/gen_inhibit_core.c \
     firmware/main/gi_signals.c \
     firmware/main/gi_intercept.c \
     firmware/main/gi_inhibit.c \
+    firmware/main/gi_inhibit_module.c \
     firmware/main/gi_sched.c \
     firmware/main/gi_diag_table.c \
     test/gen_inhibit_sched \

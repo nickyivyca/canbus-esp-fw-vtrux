@@ -283,13 +283,11 @@ PAGE_TESTER_MUT = {
     "X46_reader_copies": (_GI, [(
         "    (void)ctx;\n    worker_wake();\n", "    (void)ctx;\n    (void)state_copy_serve(s_page_copy);\n")]),
     # the worker makes none while OFF (pg_modes off)
-    "X47_no_copy_in_off": (_GI, [(
-        "        if (s_page_copy != NULL)\n        {\n            (void)state_copy_serve(",
-        "        if (s_page_copy != NULL && s_core.mode != GI_OFF)\n        {\n            (void)state_copy_serve(")]),
+    "X47_no_copy_in_off": (_GI, [("    if (s_page_copy != NULL)\n    {\n        (void)state_copy_serve(",
+         "    if (s_page_copy != NULL && s_core.mode != GI_OFF)\n    {\n        (void)state_copy_serve(")]),
     # the worker waits for the page to take its copy (pg_no_wait)
-    "X48_worker_waits": (_GI, [(
-        "            (void)state_copy_serve(s_page_copy);\n",
-        "            if (state_copy_serve(s_page_copy)) vTaskDelay(pdMS_TO_TICKS(2));\n")]),
+    "X48_worker_waits": (_GI, [("        (void)state_copy_serve(s_page_copy);\n",
+         "        if (state_copy_serve(s_page_copy)) vTaskDelay(pdMS_TO_TICKS(2));\n")]),
     # the page gives up too early, and too late (pg_held)
     "X49_page_waits_half": (_GI, [("#define GI_PAGE_WAIT_MS 1000\n", "#define GI_PAGE_WAIT_MS 500\n")]),
     "X50_page_waits_double": (_GI, [("#define GI_PAGE_WAIT_MS 1000\n", "#define GI_PAGE_WAIT_MS 2000\n")]),
