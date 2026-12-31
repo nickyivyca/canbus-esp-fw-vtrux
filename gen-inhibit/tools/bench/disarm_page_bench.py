@@ -5,17 +5,18 @@ stop's own wait, and a stop that does not see it cuts it: an error frame. Gen-in
 
 THE STIMULUS (the PCAN sends, the Kvaser is the witness) is abort_arb_bench's "wins" with every other frame of the slice in the held batch. An
 event is 20 ms: a VCM 0x051, 10 ms full of frames that beat a page, the next VCM 0x051, one filler, and then a FREE BUS. A page of the board that
-waits starts there, just after that filler. In about 3 of 4 events one waits (measured on the WiCAN OBD, 2026-12-31).
+waits can start there, just after that filler. One waits nearly always: the board takes it back for each answer and offers it again.
 The request goes out PHASE_S into an event, over a connection that is open already. So the stop comes where the bus becomes free within the next
 millisecond more often than by chance. The moment is measured on man of a309c337: 300 disarms with the request at any moment from 0 to 10 ms gave
-5 errors, all of them for a request between 3.4 and 4.6 ms, in about 70 disarms there.
+5 errors, all of them for a request between 3.4 and 4.6 ms, in about 70 disarms there. At that moment: 18 errors in 300 disarms.
 
 JUDGED:
   - 0 bus-error frames at any disarm: a frame of the board that is cut always gives one. FAIL on the first. 0 elsewhere too
   - an arm counts if the stop fell between the two VCM frames of its event: the first has an answer, the second and the next WANT_AFTER have none
-  - VOID with fewer than --want arms that count; if a page waited in fewer than WAITED of the events with the inhibit on; if frames of the
-    stimulus were not sent; or if the witness is not on its hardware clock
-RECORDED: per arm the request's moment in the event, and the stop, between the last answer and the next VCM frame. Both by the bus itself: each
+  - VOID with fewer than --want arms that count; if a page waited at fewer than WAITED of the answers, by the board's own page just before the
+    request (the pages that it took back for an answer, over its answers); if frames of the stimulus were not sent; or if the witness is not on its
+    hardware clock
+RECORDED: how often a page went out before the answer at that place (4 % of the events on a309c337); per arm the request's moment in the event, and the stop, between the last answer and the next VCM frame. Both by the bus itself: each
 event's fillers carry its number. The witness's clock against the PC's is off by up to 25 ms in a run of 17 minutes, so no frame is held against
 the PC's time beyond its own event.
 The can-fail is an image without the fix: man of a309c337.
@@ -206,7 +207,8 @@ def analyse(frames, errs, arms):
                         on, waited = on + 1, waited + bool(x[2])
         rows.append(r)
     near = {e for r in rows for e in r["errors"]}
-    return {"arms": rows, "elsewhere": [round(e, 6) for e in errs if round(e, 6) not in near], "events_on": on, "events_waited": waited}
+    took, gave = (sum(c.get(k) or 0 for c in arms if c.get("live")) for k in ("taken_back", "answers"))
+    return {"taken_back": took, "answers": gave, "arms": rows, "elsewhere": [round(e, 6) for e in errs if round(e, 6) not in near], "events_on": on, "events_waited": waited}
 
 
 def judge(an, want, sender=None, void=None):
@@ -214,7 +216,7 @@ def judge(an, want, sender=None, void=None):
     rows = an["arms"]
     hit, n = [r["k"] for r in rows if r["errors"]], sum(r["counts"] for r in rows)
     fails, voids = [], []
-    share = an["events_waited"] / an["events_on"] if an["events_on"] else 0.0
+    share = an["taken_back"] / an["answers"] if an["answers"] else 0.0
     if hit:
         fails.append("%d of %d disarms with an error frame: arms %s" % (len(hit), len(rows), hit[:20]))
     if an["elsewhere"]:
@@ -224,11 +226,11 @@ def judge(an, want, sender=None, void=None):
     if n < want:
         voids.append("the stop fell between the two VCM frames of its event in %d arms, %d are needed" % (n, want))
     if share < WAITED:
-        voids.append("a page waited in %.0f %% of the events, %.0f %% are needed" % (100 * share, 100 * WAITED))
+        voids.append("a page waited at %.0f %% of the answers, %.0f %% are needed" % (100 * share, 100 * WAITED))
     if (sender or {}).get("fail"):
         voids.append("%d frames of the stimulus were not sent" % sender["fail"])
     return ("FAIL", fails + voids) if fails else ("VOID", voids) if voids else (
-        "PASS", ["%d disarms, %d of them with the stop between the two VCM frames of its event, a page waited in %.0f %% of the events, 0 error frames" % (
+        "PASS", ["%d disarms, %d of them with the stop between the two VCM frames of its event, a page waited at %.0f %% of the answers, 0 error frames" % (
             len(rows), n, 100 * share)])
 
 
@@ -241,9 +243,9 @@ def finish(rec, frames, errs):
             print("  arm %d: %d error frame(s); the request %s ms into the event, the stop between %s ms after it" % (r["k"], len(r["errors"]), r.get("phase_ms"), r.get("stop_ms")))
     stops = sorted(sum(r["stop_ms"]) / 2 for r in an["arms"] if r.get("stop_ms"))
     if stops:
-        print("  the stop, ms after the request: 5 %% %.1f, 50 %% %.1f, 95 %% %.1f; %d of %d arms count; a page waited in %d of %d events" % (
+        print("  the stop, ms after the request: 5 %% %.1f, 50 %% %.1f, 95 %% %.1f; %d of %d arms count; a page was taken back for %d of %d answers, and went out before the answer in %d of %d events" % (
             stops[int(0.05 * (len(stops) - 1))], stops[len(stops) // 2], stops[int(0.95 * (len(stops) - 1))], sum(r["counts"] for r in an["arms"]), len(an["arms"]),
-            an["events_waited"], an["events_on"]))
+            an["taken_back"], an["answers"], an["events_waited"], an["events_on"]))
     print("VERDICT %s: %s" % (v, "; ".join(why)))
     return {"PASS": 0, "FAIL": 1}.get(v, 2)
 
@@ -289,6 +291,8 @@ def run(a):
                 if not c["live"]:
                     time.sleep(0.1)
             time.sleep(rnd.uniform(*HOLD_S))
+            q = LF.page() or {}
+            c["taken_back"], c["answers"] = AB.class_sum(q, "aborted"), q.get("tx_ok")
             try:
                 req = Request("/gen_inhibit_set?mode=0", LF.HOST)
             except OSError as e:

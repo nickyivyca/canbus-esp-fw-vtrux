@@ -84,7 +84,7 @@ def drive(arms, seed=1, phase=None):
             n, at = s.next_event(0.002)
             post = at + (D.PHASE_S if phase is None else phase) + rnd.uniform(-D.JITTER_S, D.JITTER_S)
             on(at + 0.25)
-            out.append({"k": k, "armed_at": t0 + 0.05, "posted": post, "event": n, "event_at": s.log[n], "live": True})
+            out.append({"k": k, "armed_at": t0 + 0.05, "posted": post, "event": n, "event_at": s.log[n], "live": True, "taken_back": 40, "answers": 41})
     finally:
         D.time.time = real
     return bus.got, out, s
@@ -231,7 +231,12 @@ def the_judge():
     check("an arm that never went live does not count", D.analyse(good, [], [dict(c, live=c["k"] != q) for c in arms])["arms"][q]["counts"] is False)
     np, ne = wire(got, arms, fault=False, page_waits=False)
     v, why = D.judge(D.analyse(np, ne, arms), 30)
-    check("no page that waits is VOID", v == "VOID" and "a page waited in 0 %" in "; ".join(why), (v, why))
+    check("a run in which pages never go out before the answer still passes, by the board's own count", v == "PASS", (v, why))
+    none = [dict(c, taken_back=1) for c in arms]
+    v, why = D.judge(D.analyse(good, ge, none), 30)
+    check("no page that waits is VOID", v == "VOID" and "a page waited at 2 %" in "; ".join(why), (v, why))
+    v, why = D.judge(D.analyse(good, ge, [{k: x for k, x in c.items() if k not in ("taken_back", "answers")} for c in arms]), 30)
+    check("no count from the board is VOID", v == "VOID", (v, why))
     late, le = wire(got, arms, fault=False, stop_ms=(30, 40))
     check("a stop after the event does not count", sum(r["counts"] for r in D.analyse(late, le, arms)["arms"]) == 0)
     early, ee = wire(got, arms, fault=False, stop_ms=(-30, -20))
@@ -250,7 +255,7 @@ MUTANTS = (
     ("one elsewhere does not fail", '    if an["elsewhere"]:\n', "    if False:\n"),
     ("a stop at any time counts", 'r["live"] and abs(p[last][0] - ev[0]) < 1e-9', 'r["live"]'),
     ("an arm that is not live counts", 'r["live"] and abs(p[last][0]', 'abs(p[last][0]'),
-    ("every event has a page that waited", "page = k + 1 < len(frames) and frames[k + 1][1] in AB.PAGES", "page = True"),
+    ("the board's count is not read", 'share = an["taken_back"] / an["answers"] if an["answers"] else 0.0', "share = 1.0"),
     ("no page need wait", "    if share < WAITED:\n", "    if False:\n"),
     ("too few arms pass", "    if n < want:\n", "    if False:\n"),
     ("the witness's word is not heard", "    if void:\n", "    if False:\n"),
