@@ -178,7 +178,7 @@ def events_seen(frames):
         first = next((frames[x][0] for x in reversed(at[:m - 1]) if second - frames[x][0] > 0.0055), None)
         # the VCM's own first frame, not the board's answer to it: go back over a pair
         prev = next((frames[x][0] for x in reversed(at[:m - 1]) if first is not None and frames[x][0] < first and first - frames[x][0] < NEAR_S), None)
-        page = k + 1 < len(frames) and frames[k + 1][1] in AB.PAGES and frames[k + 1][0] - f[0] < 0.0012
+        page = k + 1 < len(frames) and frames[k + 1][1] in AB.PAGES
         if first is not None:
             out.setdefault(r[1], []).append((prev if prev is not None else first, second, page))
     return out

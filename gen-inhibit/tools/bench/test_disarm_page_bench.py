@@ -227,7 +227,8 @@ def the_judge():
     check("a witness without its clock is VOID", D.judge(an, 30, void="no clock")[0] == "VOID")
     check("a stimulus frame that was not sent is VOID", D.judge(an, 30, {"fail": 1})[0] == "VOID")
     check("too few arms that count are VOID", D.judge(an, 121)[0] == "VOID")
-    check("an arm that never went live does not count", D.analyse(good, [], [dict(arms[0], live=False)] + arms[1:])["arms"][0]["counts"] is False)
+    q = next(r["k"] for r in an["arms"] if r["counts"])
+    check("an arm that never went live does not count", D.analyse(good, [], [dict(c, live=c["k"] != q) for c in arms])["arms"][q]["counts"] is False)
     np, ne = wire(got, arms, fault=False, page_waits=False)
     v, why = D.judge(D.analyse(np, ne, arms), 30)
     check("no page that waits is VOID", v == "VOID" and "a page waited in 0 %" in "; ".join(why), (v, why))
@@ -249,7 +250,7 @@ MUTANTS = (
     ("one elsewhere does not fail", '    if an["elsewhere"]:\n', "    if False:\n"),
     ("a stop at any time counts", 'r["live"] and abs(p[last][0] - ev[0]) < 1e-9', 'r["live"]'),
     ("an arm that is not live counts", 'r["live"] and abs(p[last][0]', 'abs(p[last][0]'),
-    ("any page is one that waited", "and frames[k + 1][0] - f[0] < 0.0012", ""),
+    ("every event has a page that waited", "page = k + 1 < len(frames) and frames[k + 1][1] in AB.PAGES", "page = True"),
     ("no page need wait", "    if share < WAITED:\n", "    if False:\n"),
     ("too few arms pass", "    if n < want:\n", "    if False:\n"),
     ("the witness's word is not heard", "    if void:\n", "    if False:\n"),
