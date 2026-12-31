@@ -24,6 +24,7 @@ No whole firmware image is built here. Gen-inhibit tester, 2026-12-29.
 """
 import hashlib
 import importlib.util
+import json
 import os
 import shutil
 import struct
@@ -113,6 +114,7 @@ ZEROS = (
     ("one file with another value", "wican-fw_pro_man_em_z23", dict(Z23, **{"gi_engmon_diag.c": ["2100"]}), False),
     ("two values on one compile", "wican-fw_pro_man_em_z23", dict(Z23, **{"gi_engmon.c": ["2100", "2300"]}), False),
     ("a mark that the spec does not have", "wican-fw_pro_man_em_z25", {"gi_engmon.c": ["2500"]}, False),
+    ("two marks", "wican-fw_pro_man_em_z23_z23", Z23, False),
     ("the mark away from the module's", "wican-fw_pro_man_em_uni_z23", Z23, False),
     ("the mark on an image without the module", "wican-fw_pro_man_z23", {}, False),
     ("an image without the module", "wican-fw_obd_man", {}, True),
@@ -146,7 +148,7 @@ def check(label, ok, detail=""):
         FAILS.append(label)
 
 
-def judge(BO, path, deps, rc=0):
+def judge(BO, path, deps, rc=0, names=(ROW, IN_ROW)):
     """The row that check_no_engine_monitor() writes for the image, with `deps` as the paths that
     the build's record names. Everything but ninja really runs."""
     def run(argv, **kw):
@@ -156,7 +158,7 @@ def judge(BO, path, deps, rc=0):
         return subprocess.run(argv, **kw)
     BO.rows.clear()
     BO.check_no_engine_monitor(path, run)
-    got = [r for r in BO.rows if r[0] in (ROW, IN_ROW)]
+    got = [r for r in BO.rows if r[0] in names]
     BO.rows.clear()
     return got
 
@@ -223,6 +225,17 @@ def real_module(BO):
         got = judge(BO, em + ".bin", DEPS + [module])
         check("%s: with the module and named for it: %s" % (what, "passes" if chip == 9 else "fails"),
               [r[:2] for r in got] == [(IN_ROW, chip == 9)], got)
+        # the zero point, by the build folder's compile_commands.json
+        cc = os.path.join(SCRATCH, "compile_commands.json")
+        for value, want in (("2300", True), ("2100", False), (None, None)):
+            if value:
+                with open(cc, "w", encoding="utf-8") as fh:
+                    json.dump([{"file": module, "command": "cc -DEM_CAP_ZERO_RPM=%s -c x" % value}], fh)
+            image(em + ".bin", chip, em + ".elf", b"wican-fw_x_man_em_z23")
+            got = judge(BO, em + ".bin", DEPS + [module], names=(BO.ZERO_ROW,))
+            check("%s: named z23, compiled with %s: %s" % (what, value, want), [(r[1], r[3]) for r in got] == [(want, want is None)], got)
+            if value:
+                os.remove(cc)
         got = judge(BO, unused, DEPS + [module])
         check("%s: compiled in and called by nothing fails" % what, [r[:2] for r in got] == [(ROW, False)], got)
         got = judge(BO, clean, DEPS, rc=1)
@@ -386,7 +399,8 @@ MUTANTS = [
     # the zero point (engine-monitor SPEC M6.3)
     ("the zero point: the name is not compared", "    bad = {f: v for f, v in sorted(defines.items()) if v != want}\n", "    bad = {}\n"),
     ("the zero point: one file is enough", "for f, v in sorted(defines.items()) if v != want}", "for f, v in sorted(defines.items())[:1] if v != want}"),
-    ("the zero point: any mark passes", "if any(t not in ZERO_NAMES for t in marks) or len(marks) > 1 or", "if False or"),
+    ("the zero point: any mark passes", "if any(t not in ZERO_NAMES for t in marks) or", "if"),
+    ("the zero point: two marks pass", " or len(marks) > 1 or", " or"),
     ("the zero point: the mark anywhere", ' or marks and tokens[tokens.index(marks[0]) - 1] != MODULES["ENGMON"]["token"]:', ":"),
     ("the zero point: no record passes", '        return ZERO_ROW, None, "cannot read', '        return ZERO_ROW, True, "cannot read'),
     ("the zero point: a mark without the module passes", "        return ZERO_ROW, not marks,", "        return ZERO_ROW, True,"),

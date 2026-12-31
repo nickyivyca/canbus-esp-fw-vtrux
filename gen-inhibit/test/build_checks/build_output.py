@@ -1498,7 +1498,7 @@ def engmon_row(nm_text, compiled, img=b"", project=None, board=None):
 # The engine monitor's cap has two zero points (engine-monitor SPEC M6.3): 2100 rpm, and 2300 rpm in an image whose
 # name says _z23 after _em. The define is read from the build's own record of its compiles, for every file of the module.
 ZERO_ROW = "engine monitor's zero point of the cap is the one its name says"
-ZERO_DEFINE, ZERO_DEFAULT, ZERO_NAMES = "EM_CAP_ZERO_RPM", "2100", {"z23": "2300"}
+ZERO_DEFINE, ZERO_DEFAULT, ZERO_NAMES = "EM_CAP_ZERO_RPM", "2100", ("z23",)      # a name is z and the hundreds
 
 
 def zero_defines(commands):
@@ -1524,7 +1524,7 @@ def zero_row(project, defines):
         return ZERO_ROW, None, "cannot read the compiles of the module"
     if any(t not in ZERO_NAMES for t in marks) or len(marks) > 1 or marks and tokens[tokens.index(marks[0]) - 1] != MODULES["ENGMON"]["token"]:
         return ZERO_ROW, False, "project_name %r: %s names no zero point of M6.3" % (project, " ".join(marks))
-    want = [ZERO_NAMES[marks[0]] if marks else ZERO_DEFAULT]
+    want = [marks[0][1:] + "00" if marks else ZERO_DEFAULT]
     bad = {f: v for f, v in sorted(defines.items()) if v != want}
     return ZERO_ROW, not bad, "project_name %r says %s rpm; compiled with %s" % (
         project, want[0], "another in %s" % bad if bad else "it, in %d files" % len(defines))
