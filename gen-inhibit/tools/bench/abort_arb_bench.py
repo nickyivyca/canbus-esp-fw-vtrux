@@ -34,7 +34,9 @@ THE WITNESS (the Kvaser) judges, by ORDER, not by time (its stamps are coarse at
   - wins: a page goes out once or twice (5.2 item 6), never three times.
 FROM THE DEVICE'S PAGE, as differences over the case: no skipped answer; INHIBIT live throughout; the
 aborts issued in the arbitration field; in "loses", the longest time from a first abort to a free
-buffer, at most 1 ms (T23: the figure can be too long, never too short). The test build's wait counts
+buffer, at most 1 ms (T23: the figure can be too long, never too short). It is a maximum since the
+boot. If it was over 1 ms before the case and did not rise in it, it says nothing of the case: VOID,
+and the board needs a boot first. So "loses" goes first after a boot. The test build's wait counts
 in the scheduler's own 1 ms bound, so abort_bound_hit may rise by the number of waits that ran out,
 and not by more. RECORDED, not judged: how many abort commands came after a first one; that is no
 failure on either board. The build is not for reply times or receive losses: interrupts are off
@@ -76,9 +78,9 @@ TWICE_S = 0.030             # the same page, the same bytes, within this: sent a
 LIVE_S = 15.0
 BIT_US = 2.0
 ROLE_FILL, ROLE_TAIL = 0x46, 0x54
-# twai_port T23's figures on the device's page, by the names that the implementor gives them. Until an
-# image has them the run is not judged.
-T23 = {"in_arbitration": None, "ran_out": None, "longest_free_us": None}
+# twai_port T23's figures on the device's page, object "twai_port" (the implementor's names, 2026-12-30).
+# Only an image built with the switch has them; a run without them is not judged. All count from the boot.
+T23 = {"in_arbitration": "aborts_in_arbitration", "ran_out": "waits_ran_out", "longest_free_us": "free_max_us"}
 
 
 # ------------------------------------------------------------------ the stimulus
@@ -302,6 +304,7 @@ def delta(before, after):
            for k in ("skipped", "in_arbitration", "ran_out", "aborted", "requeued", "dropped", "aborts", "abort_cmds",
                      "abort_bound_hit")}
     out["longest_free_us"] = after.get("longest_free_us")
+    out["longest_free_us_before"] = before.get("longest_free_us")
     both = out["aborts"] is not None and out["abort_cmds"] is not None
     out["commands_after_a_first"] = out["abort_cmds"] - out["aborts"] if both else None
     return out
@@ -347,7 +350,9 @@ def judge(case, an, dev, live, sender_fail):
             if sure < WANT:
                 voids.append("%d aborts are sure to be of this case (want %d): %d in the arbitration field, %d pages won, %d went out "
                              "twice, %d after the answer" % (sure, WANT, n, c["won"], an["twice"], c["after"]))
-            if case == "loses" and dev["longest_free_us"] > FREE_US:
+            if case == "loses" and dev["longest_free_us"] > FREE_US and dev["longest_free_us"] == dev["longest_free_us_before"]:
+                voids.append("the longest time to a free buffer, %d us, is from before the case: boot the board first" % dev["longest_free_us"])
+            elif case == "loses" and dev["longest_free_us"] > FREE_US:
                 fails.append("the buffer was free %d us after a first abort (want at most %d)" % (dev["longest_free_us"], FREE_US))
     if fails:
         return "FAIL", fails + voids
