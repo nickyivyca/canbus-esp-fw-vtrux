@@ -184,17 +184,20 @@ sections refer here.
 
 ## 3. Modes and ownership of the bus
 
-`gen_inhibit` runs its own task at priority 18 -- above `wican-fw`'s CAN tasks
-at 5, below the WiFi driver at 23 -- doing a blocking `twai_receive()` woken
-directly by the driver ISR. It does **not** use the stock `can_rx_task` path,
+`gen_inhibit` runs its own task at priority 21 -- above `wican-fw`'s CAN tasks
+at 5 and lwIP's TCP/IP task at 18, below the WiFi driver at 23 -- doing a
+blocking `twai_receive()` woken directly by the driver ISR (*21 on both boards:
+2026-12-31, user, Q208; it was 18*). It does **not** use the stock `can_rx_task` path,
 whose non-blocking drain plus `vTaskDelay(1 ms)` would inject up to 1 ms of
 latency: most of the guard band the inhibitor has to fit inside. `can_rx_task`
 stands down while `gen_inhibit_owns_bus()` says so (the shared stock code's
 `owns_bus()`, section 3.3) rather than racing for frames.
-On the WiCAN OBD it shares priority 18 with lwIP's TCP/IP task
-(`LWIP_TCPIP_TASK_PRIO`) on the single core, so the two take turns when both
-are ready. That is left as is; the cost is that HTTP can stall while the
-worker is busy. On the WiCAN Pro the worker runs on the CAN core, and the
+On the WiCAN OBD the worker and the network share the single core. The worker
+has a higher priority than lwIP's TCP/IP task (`LWIP_TCPIP_TASK_PRIO`, 18), so
+the worker runs first when both are ready. `esp_timer` (22) and the WiFi driver
+still run before the worker. The cost is that HTTP can stall while the worker
+is busy (*changed 2026-12-31, user, Q208; the two took turns before*). On the
+WiCAN Pro the worker runs on the CAN core, and the
 network runs on the other core (`shared/boards` B12). So network work takes
 none of the worker's CPU time there. A flash write still stops both cores
 (5.1 item 3) (*the Pro added 2026-12-29, user, Q165*).
@@ -1318,7 +1321,7 @@ power loss at truck sleep reboots it.
 **Self-disarm on receive errors.** A run of 20 consecutive hard (non-timeout)
 receive errors means
 the driver has gone out from under the worker. The device sets mode OFF
-rather than keep retrying at priority 18. This is a disarm, not a trip: in OFF
+rather than keep retrying at priority 21. This is a disarm, not a trip: in OFF
 the worker no longer receives, so no key-on can clear it; recovery is a re-arm
 or a reboot. Because OFF also stops the diag heartbeat, it must be **reported
 in the JSON with its reason** so it is never confused with a disarm someone
