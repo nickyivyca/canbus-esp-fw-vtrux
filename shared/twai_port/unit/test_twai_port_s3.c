@@ -1051,6 +1051,26 @@ static void case_t21_bus_off_when_wait_ends(void)
 #endif
 }
 
+/* The same, with the bus lost in the wait: step 2's first read says running. */
+static void case_t21_bus_off_in_a_wait_that_runs_out(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    send_ids(0x20, 1);
+    clear_log();
+    const twai_status_info_t seq[] = {
+        st(TWAI_STATE_RUNNING, 1),
+        st(TWAI_STATE_RUNNING, 1),
+        st(TWAI_STATE_RUNNING, 1),
+        st(TWAI_STATE_BUS_OFF, 1),
+    };
+    stub_status(4, seq);
+    stub_twai_dev.status = ST_TS;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_ERR_INVALID_STATE);
+    const twai_port_switch_report_t r = last();
+    CHECK(r.abort_timed_out && r.refused_bus_off && !r.reinstalled);
+    CHECK(s_count.switch_fallbacks == 0 && s_count.bring_ups == 1);
+}
+
 /* The same with recovery auto: T21 does not apply, and the wait that runs
  * out falls back as T14 says. */
 static void case_t21_auto_still_falls_back(void)
@@ -1979,6 +1999,7 @@ int main(void)
         { "switch_refused_bus_off", case_switch_refused_bus_off },
         { "t21_before_wait_auto", case_t21_before_wait_auto },
         { "t21_bus_off_when_wait_ends", case_t21_bus_off_when_wait_ends },
+        { "t21_bus_off_in_a_wait_that_runs_out", case_t21_bus_off_in_a_wait_that_runs_out },
         { "t21_auto_still_falls_back", case_t21_auto_still_falls_back },
         { "t21_bus_off_buffer_emptied", case_t21_bus_off_buffer_emptied },
         { "t21_bus_off_nothing_held", case_t21_bus_off_nothing_held },
