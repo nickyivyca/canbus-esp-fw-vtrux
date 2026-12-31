@@ -736,6 +736,47 @@ static void case_em_link(void)
     case_end();
 }
 
+/* Spec 5.1 item 3: the two writes of the boot, the image's mark and the radio's
+ * calibration, are done before the module can transmit. */
+static void ec_boot_writes_refuse(const char *what)
+{
+    CHECK(ec_arm(EM_DRY_RUN) == GEN_INHIBIT_ERR_EM_BOOT_WRITES
+          && ec_arm(EM_UNTIL_PASSED) == GEN_INHIBIT_ERR_EM_BOOT_WRITES, "%s: armed", what);
+    CHECK(json_has("\"mode\":\"off\",\"off_reason\":\"boot\"") && json_has("\"worker\":\"idle\"")
+          && !can_is_enabled() && !gen_inhibit_owns_bus(),
+          "%s: the refusal left something: %s", what, stats());
+    CHECK(ec_arm(EM_OFF) == ESP_OK, "%s: a disarm was refused", what);
+}
+
+static void case_em_boot_writes(void)
+{
+    case_begin("engmon 20: no arm before the boot's flash writes are done (5.1 item 3)");
+    ft_set_image_state(ESP_OTA_IMG_PENDING_VERIFY);
+    setup();
+    ft_run(200000);
+    ec_boot_writes_refuse("the image is pending verify");
+
+    /* The bus is up already for the inhibit: that changes nothing. */
+    CHECK(ec_mode(GEN_INHIBIT_PASSIVE, 500) == ESP_OK, "PASSIVE was refused");
+    CHECK(ec_arm(EM_UNTIL_PASSED) == GEN_INHIBIT_ERR_EM_BOOT_WRITES, "armed beside PASSIVE");
+    CHECK(json_has("\"mode\":4,") && json_has("\"mode\":\"off\",\"off_reason\":\"boot\""),
+          "the refusal changed something: %s", stats());
+    CHECK(ec_mode(GEN_INHIBIT_OFF, 500) == ESP_OK, "OFF was refused");
+
+    ft_set_image_state(ESP_OTA_IMG_VALID);
+    ft_run(300000);
+    ec_running(EM_UNTIL_PASSED);
+    ec_teardown();
+
+    setup_before_radio();
+    ft_run(200000);
+    ec_boot_writes_refuse("the radio has not started");
+    gen_inhibit_radio_started();
+    ec_running(EM_UNTIL_PASSED);
+    ec_teardown();
+    case_end();
+}
+
 /* The page's object at its widest, against what GI_STATUS_PAGE_CAP adds. */
 static void case_em_page_fits(void)
 {
@@ -789,6 +830,7 @@ int main(void)
     case_em_one_answer();
     case_em_trips_apart();
     case_em_pending_answer();
+    case_em_boot_writes();
     printf("\n%s\n", g_fail ? "FAILURES" : "all engine monitor cases pass");
     return g_fail ? 1 : 0;
 }
