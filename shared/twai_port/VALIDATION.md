@@ -271,8 +271,15 @@ verification"; charge-interposer reviewer, 2026-10-31).
   - **The driver's own queue has no such look:** ESP-IDF loads its next queued
     frame without reading TS (`twai.c:201, 235`). So the rule helps a project
     that hands over one frame at a time. T17 clears the queue before its abort.
-- **Status:** validated for the C3 and, with T19, the S3; unsupported
-  elsewhere by design.
+  - **On the ESP32-S3:** the WiCAN Pro without the rule gave 668 and 655 error
+    frames, and 5 and 1 mixed frames, in two runs of 200 s. A trial with only
+    this rule added (`3e1ba86c`, 2026-12-30, one run) gave none of either
+    (reverse-it `projects/vtrux/notes/artifacts/gen-inhibit/runs/trial_empty_after_ts_3e1ba86c_20261230/`).
+    On the ESP32-CAN-X2, T19 showed the state TBS = 1 with TS = 1 (T17 below).
+    Neither the mixed frame nor the rule was measured on that board.
+- **Status:** validated for the C3. On the S3, T19 measured the abort. For
+  "empty", the S3's basis is the trial on the WiCAN Pro. The ESP32-CAN-X2 is
+  basis pending. Unsupported on other chips by design.
 
 ### T9. Rules
 - **Basis:** the contract: every wait inside the port is bounded within
