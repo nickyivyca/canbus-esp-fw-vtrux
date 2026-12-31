@@ -2880,6 +2880,9 @@ typedef struct
     uint32_t          rxq_max;
     uint32_t          rxq_ge[RXQ_NEDGES];
 #endif
+#if TWAI_PORT_ABORT_IN_ARBITRATION
+    twai_port_abort_arb_t arb;          /* twai_port T23, the abortarb builds only */
+#endif
     gi_state_t        core;             /* LAST; without its ring err_at[] */
 } page_copy_t;
 
@@ -2926,6 +2929,9 @@ static void page_fill(void *ctx, void *dst, size_t size)
     p->rxq_samples = s_rxq_samples;
     p->rxq_max     = s_rxq_max;
     memcpy(p->rxq_ge, s_rxq_ge, sizeof(p->rxq_ge));
+#endif
+#if TWAI_PORT_ABORT_IN_ARBITRATION
+    twai_port_abort_arb_counts(&p->arb);
 #endif
     /* The two that other tasks write, each a counter by itself. */
     taskENTER_CRITICAL(&s_abort_lock);
@@ -3351,6 +3357,21 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
                               buflen - n), buflen);
 #else
     n = gi_clamp(n + rxq_json(0, 0, 0, NULL, buf + n, buflen - n), buflen);
+#endif
+#if TWAI_PORT_ABORT_IN_ARBITRATION
+    /*
+     * SPEC 12.4's test build for an abort in the arbitration field (user,
+     * 2026-12-30, Q199): twai_port T23's three figures, by T23's own names,
+     * from the worker's copy. All are since the boot; free_max_us is a
+     * maximum, so it cannot be differenced over a run. This page alone has
+     * them, and only in the abortarb and pro_abortarb images.
+     */
+    n = gi_clamp(n + snprintf(buf + n, buflen - n,
+                     ",\"twai_port\":{\"aborts_in_arbitration\":%lu,"
+                     "\"waits_ran_out\":%lu,\"free_max_us\":%lu}",
+                     (unsigned long)s_page.arb.aborts_in_arbitration,
+                     (unsigned long)s_page.arb.waits_ran_out,
+                     (unsigned long)s_page.arb.free_max_us), buflen);
 #endif
     n = gi_clamp(n + snprintf(buf + n, buflen - n, "}\n"), buflen);
 
