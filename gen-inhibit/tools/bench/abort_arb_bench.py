@@ -78,6 +78,7 @@ QUIET_S = 0.003             # after VCM(k+1): nothing else of the slice is sent 
 TAIL = {"loses": 8, "wins": 1}
 WANT = 200
 FREE_US = 1000              # 5.2 item 4
+NEAR_S = 0.005              # an answer is nearer than this to its VCM frame, and the VCM's own frames are not
 TWICE_S = 0.030             # the same page, the same bytes, within this: sent again
 LIVE_S = 15.0
 BIT_US = 2.0
@@ -206,8 +207,12 @@ def role_of(f):
 
 
 def answers(frames):
-    """Each VCM 0x051 and its one answer: {"vcm", "missing", "extra", "first": [...]}. Runs of one
-    payload must have length 2; the first and the last run may be cut by the window."""
+    """Each VCM 0x051 and its one answer: {"vcm", "missing", "extra", "left_out", "first": [...]}. Runs of one
+    payload must have length 2; the first and the last run may be cut by the window.
+    A VCM frame that the sender left out is no lost answer (2026-12-31): then the answer to the frame before it stands
+    alone, within NEAR_S of that frame, and the next VCM frame, a cycle later, stands alone too. Such a pair counts once
+    in left_out. A device that lost both answers shows the same only when two VCM frames came within NEAR_S of each other,
+    after a stall of the sender; its own count of skipped answers then tells them apart, and it is judged too."""
     v = [(t, h) for t, a, h in frames if a == VCM]
     runs = []
     for t, h in v:
@@ -215,9 +220,16 @@ def answers(frames):
             runs[-1][2] += 1
         else:
             runs.append([t, h, 1])
-    runs = runs[1:-1]
+    ends = [t for (t, h), (_t, k) in zip(v, v[1:] + [(0, None)]) if h != k]         # each run's last frame
+    out = set()                                                                     # the runs of the pairs
+    for i in range(1, len(runs) - 1):
+        if (i not in out and runs[i][2] == runs[i + 1][2] == 1 and runs[i][0] - ends[i - 1] < NEAR_S
+                and runs[i + 1][0] - runs[i][0] >= NEAR_S):
+            out |= {i, i + 1}
+    pairs = len(out) // 2
+    runs = [r for i, r in enumerate(runs) if i not in out and 0 < i < len(runs) - 1]
     bad = [r for r in runs if r[2] != 2]
-    return {"vcm": len(runs), "missing": sum(1 for r in bad if r[2] < 2), "extra": sum(1 for r in bad if r[2] > 2),
+    return {"vcm": len(runs), "missing": sum(1 for r in bad if r[2] < 2), "extra": sum(1 for r in bad if r[2] > 2), "left_out": pairs,
             "first": [[round(t, 4), h, n] for t, h, n in bad[:5]]}
 
 
@@ -346,6 +358,8 @@ def judge(case, an, dev, live, sender_fail):
         fails.append("a page went out %d times" % an["most_copies"])
     if sender_fail:
         voids.append("%d frames of the stimulus were not sent" % sender_fail)
+    if a.get("left_out"):
+        voids.append("%d VCM frames were left out by the sender" % a["left_out"])
     if a["vcm"] < WANT:
         voids.append("only %d VCM frames on the witness" % a["vcm"])
     if dev is None:
@@ -425,6 +439,14 @@ def witness():
     return Witness(KB.kvaser_bus(channel=0, bitrate=500000))
 
 
+def timed_page(LF):
+    """device() of one page read, with the read's own time, start and end, by the PC's clock: the tool's reads are web
+    traffic too, and a late look of the device can then be held against them (2026-12-31)."""
+    t = time.time()
+    d = device(LF.page())
+    return dict(d, read=[round(t, 4), round(time.time(), 4)]) if d is not None else None
+
+
 def one_case(case, stim, seconds, path):
     import kvaser_bus as KB
     import lowid_flood_skip_bench as LF
@@ -450,10 +472,10 @@ def one_case(case, stim, seconds, path):
             time.sleep(0.2)
         time.sleep(1.0)
         t0 = time.time()
-        rec["pages"].append(device(LF.page()))
+        rec["pages"].append(timed_page(LF))
         while time.time() < t0 + seconds:
             time.sleep(1.0)
-            rec["pages"].append(device(LF.page()))
+            rec["pages"].append(timed_page(LF))
         t1 = time.time()
     finally:
         try:
