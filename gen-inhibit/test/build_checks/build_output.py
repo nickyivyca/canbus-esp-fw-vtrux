@@ -1542,12 +1542,12 @@ def included(name, read):
 
 def decides_row(read, decides=None):
     """(row, ok, detail): spec 3.4, on each file of `decides` that the tree has. Pure (test_engmon_row.py)."""
-    bad, n, gone = [], 0, []
+    bad, n, absent = [], 0, []
     decides = decides or dict(DECIDES, **{"": DECIDES_SHARED})
     for mod, files in sorted(decides.items()):
         for f in files:
             if read(f) is None:
-                gone.append(f)
+                absent.append(f)
                 continue
             n += 1
             for h, by in sorted(included(f, read).items()):
@@ -1555,8 +1555,8 @@ def decides_row(read, decides=None):
                     bad.append("%s includes %s%s" % (f, h, " through %s" % by if by != f else ""))
     if bad:
         return DECIDES_ROW, False, "; ".join(bad[:6]) + (" and %d more" % (len(bad) - 6) if len(bad) > 6 else "")
-    if gone:
-        return DECIDES_ROW, None, "no %s in firmware/main" % ", ".join(gone)
+    if absent:
+        return DECIDES_ROW, None, "no %s in firmware/main" % ", ".join(absent)
     return DECIDES_ROW, True, "%d files; they include only the core's files, C headers and the packer" % n
 
 
