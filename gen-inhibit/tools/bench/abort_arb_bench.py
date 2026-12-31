@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Spec 12.4 "an abort in the arbitration field, on the hardware" (added 2026-12-30, user, Q199;
-5.2 items 4, 5, 6 and 9). Gen-inhibit tester, 2026-12-30.
+5.2 items 4, 5, 6 and 9), and the row "every 0x051 of the device is the expected answer, byte for
+byte" (user, 2026-12-31, Q201). Gen-inhibit tester, 2026-12-30.
 
 THE IMAGE: the product's scheduler in INHIBIT, in a test build with twai_port T23's switch: the
 first abort of each telemetry page waits until the page is in its arbitration field. An image
@@ -22,6 +23,8 @@ ID bit, so the page stays in arbitration for a while before it loses.
             passes that see the free buffer come at once (twai_port T23).
     wins    the tail is 1 filler frame, then nothing for about 3 ms. The worker reads "awaiting"
             during that frame; the page then starts alone, and wins.
+    arms    25 short arms, 2 s each, on the stimulus of "wins" with every other frame of the slice
+            in the held batch: nothing is on the bus between a page and the VCM's next 0x051.
 In the free cycle after it the pages go out. No page frame is due in a held cycle in particular:
 about half of the pages come due in one.
 
@@ -31,31 +34,46 @@ THE WITNESS (the Kvaser) judges, by ORDER, not by time (its stamps are coarse at
   - loses: the answer goes before the page, and not after the whole tail. A page that still waits when
     the tail ends goes out first and holds up the answer: BLOCKED, a FAIL. No page goes out twice.
     A page that found a gap in the tail won (counted, no fault);
-  - wins: a page goes out once or twice (5.2 item 6), never three times;
-  - no frame has another frame's data: no page with a 0x051's data or not 8 bytes long, no 0x051 with
-    a payload that is not one of the slice's (added after the first run on the Pro, 2026-12-30). A page
-    with only some of its bytes changed is not found.
+  - a page goes out at most once more for each abort that it won (5.2 item 6; user, 2026-12-31, Q202).
+    So each copy that is followed by another one must have won in a held cycle: right behind the VCM's
+    0x051 and its tail, and right before the answer. One that did not is a copy too many: a FAIL;
+  - every 0x051, over the whole record, is one of the slice's payloads and in its place: the bytes of the
+    0x051 before it, or those that the slice has next. So a device's frame that is not the answer to
+    the VCM's last 0x051 is found, whichever byte is wrong. A step in the counter 5 ms or more after the
+    0x051 before it is the sender's (a VCM frame left out), and no answer;
+  - no page has a 0x051's data, or not 8 bytes. A page with only some of its bytes changed is not found.
 FROM THE DEVICE'S PAGE, as differences over the case: no skipped answer; INHIBIT live throughout; the
-aborts issued in the arbitration field; in "loses", the longest time from a first abort to a free
-buffer, at most 1 ms (T23: the figure can be too long, never too short). It is a maximum since the
-boot. If it was over 1 ms before the case and did not rise in it, it says nothing of the case: VOID,
-and the board needs a boot first. So "loses" goes first after a boot. The test build's wait counts
-in the scheduler's own 1 ms bound, so abort_bound_hit may rise by the number of waits that ran out,
+aborts issued in the arbitration field; the longest time from a first abort to an empty buffer, at most
+1.5 ms (T23: the figure can be too long, never too short; the limit: user, 2026-12-31, Q201). It is
+judged only in a run with no web traffic, so the page is read once at the start of the case and once at
+its end. With --web it is read once a second, and the time is only recorded. Give --web too when another tool
+reads the page during the run: this one cannot see that. The time is a maximum since the
+boot. If it was over the limit before the case and did not rise in it, it says nothing of the case: VOID,
+and the board needs a boot first. The test build's wait counts
+in the scheduler's own bound, so abort_bound_hit may rise by the number of waits that ran out,
 and not by more. RECORDED, not judged: how many abort commands came after a first one; that is no
 failure on either board. The build is not for reply times or receive losses: interrupts are off
 during the wait. answer_after_ms is recorded to show what the stimulus did, and is not judged.
 HOW MANY ABORTS (200 in each case). The witness sees a page that won, not the abort. So the count
 is a lower bound. In "loses": the port's count less the pages that won. In "wins": a page that went out
-twice both won and was aborted, so those count. If the device sends it once only, the bound is the
+again both won and was aborted, so each copy after the first counts. If the device sends it once only, the bound is the
 port's count less the events whose page went out only after the answer; that is a poor bound, because
 a page that comes due in the free cycle looks the same.
 
 THE CAN-FAIL is the same build with the abort command taken out. It must FAIL "loses" (BLOCKED). In
 "wins" it gives the same order as a correct one: the page completes, then the answer goes. Only the
 second copy is missing, so "wins" is then VOID, not FAIL. (On the Pro, 2026-12-30, it failed "wins"
-too: the device counted three skips within 1 s and latched after 10 s.)
+too: the device counted three skips within 1 s and latched after 10 s.) The can-fail of the arms, and of
+the bytes, is the test build of 885ec416, which put such frames on the bus.
 
-    GI_WICAN_SSID=... python3.13 -B abort_arb_bench.py --out <folder> [--cases loses,wins] [--seconds 200]
+ARMS: judged on the bytes of each 0x051 and on the bus-error frames, over each arm's whole record. An arm
+counts when the device answered 50 times or more and T23 counted an abort in it; 25 must count. Lost
+answers and latches are recorded: this stimulus leaves the bus silent, and the row is on the bytes.
+
+REPEATS: the tool's sender pauses for 30 to 90 ms now and then, and VCM frames can be missing after it. A run that is VOID for
+that reason alone is made again, 3 runs at most. Each stays in the record, and the last one is the verdict.
+
+    GI_WICAN_SSID=... python3.13 -B abort_arb_bench.py --out <folder> [--cases loses,wins,arms] [--seconds 200] [--web]
     python3.13 -B abort_arb_bench.py --judge <record.json>      (a saved run; no bench)
 Exit 0 PASS in each case, 1 a FAIL, 2 refused, VOID or not judged. Writes abort_arb_<stamp>.json and a
 witness file for each case. Tested by test_abort_arb_bench.py (no bench).
@@ -75,12 +93,14 @@ FILLER = 0x7EF
 PAGES = (0x7F1, 0x7F2, 0x7F3, 0x7F8, 0x7F9)
 CYCLE_S = 0.010
 QUIET_S = 0.003             # after VCM(k+1): nothing else of the slice is sent for this long
-TAIL = {"loses": 8, "wins": 1}
+TAIL = {"loses": 8, "wins": 1, "arms": 1}
 WANT = 200
-FREE_US = 1000              # 5.2 item 4
+FREE_US = 1500              # 5.2 item 4 (it was 1000 until 2026-12-31, user, Q201)
 NEAR_S = 0.005              # an answer is nearer than this to its VCM frame, and the VCM's own frames are not
 TWICE_S = 0.030             # the same page, the same bytes, within this: sent again
 LIVE_S = 15.0
+ARMS, ARM_S, ARM_LIVE_S, ARM_ANSWERS = 25, 2.0, 1.0, 50
+RUNS = 3                    # of a case, when VCM frames that the sender left out are all that is wrong
 BIT_US = 2.0
 ROLE_FILL, ROLE_TAIL = 0x46, 0x54
 # twai_port T23's figures on the device's page, object "twai_port" (the implementor's names, 2026-12-30).
@@ -134,11 +154,12 @@ def batches(stim, case):
     """[(time, [(id, data or None, index, role)])] of one pass, and its span. A filler has data None:
     the sender puts the event's number in. A held batch is at each even cycle."""
     vcm, others, span = on_grid(stim)
+    quiet = CYCLE_S + 1e-6 if case == "arms" else QUIET_S   # arms: every other frame in the held batch
     out = []
     held = [[] for _ in range(len(vcm) // 2)]
     for t, a, d in others:
         pair = int(t / (2 * CYCLE_S))
-        if t - pair * 2 * CYCLE_S < CYCLE_S + QUIET_S:
+        if t - pair * 2 * CYCLE_S < CYCLE_S + quiet:
             held[pair].append((a, d))
         else:
             out.append((t, [(a, d, 0, 0)]))
@@ -154,6 +175,17 @@ def batches(stim, case):
         batch += [(VCM, second, 0, 0)] + [(FILLER, None, i, ROLE_TAIL) for i in range(TAIL[case])]
         out.append((pair * 2 * CYCLE_S, batch))
     return sorted(out, key=lambda b: b[0]), span
+
+
+def due_after(stim):
+    """{each 0x051 payload of the slice: the payload that comes next}, as hex. The second is also the right answer to the
+    first. ValueError if one payload has two that follow it: then the bytes cannot be judged."""
+    vcm = [d.hex() for d in on_grid(stim)[0]]
+    due = {}
+    for a, b in zip(vcm, vcm[1:] + vcm[:1]):
+        if due.setdefault(a, b) != b:
+            raise ValueError("the slice has two different frames after 0x051 %s" % a)
+    return due
 
 
 class Sender(threading.Thread):
@@ -281,36 +313,74 @@ def events(frames, case):
     return out
 
 
-def twice(frames):
-    """The pages sent again: a list of [t, id, copies], copies 2 or more: the same bytes within TWICE_S."""
+def copies(frames):
+    """Each page's copies, as lists of indexes: the same ID and bytes, each within TWICE_S of the one before."""
     out, seen = [], {}
-    for t, a, h in frames:
+    for i, (t, a, h) in enumerate(frames):
         if a not in PAGES:
             continue
-        s = seen.get((a, h))
-        if s and t - s[0] <= TWICE_S:
-            s[0] = t
-            s[1][2] += 1
-            if s[1][2] == 2:
-                out.append(s[1])
+        g = seen.get((a, h))
+        if g and t - frames[g[-1]][0] <= TWICE_S:
+            g.append(i)
         else:
-            seen[(a, h)] = [t, [round(t, 5), "0x%03X" % a, 1]]
+            seen[(a, h)] = g = [i]
+            out.append(g)
+    return out
+
+
+def twice(frames):
+    """The pages sent again: a list of [t, id, copies], copies 2 or more."""
+    return [[round(frames[g[0]][0], 5), "0x%03X" % frames[g[0]][1], len(g)] for g in copies(frames) if len(g) > 1]
+
+
+def won_here(frames, i, case):
+    """The page at i won in a held cycle, by the order alone: before it the VCM's 0x051 that ends the held batch, with the tail or
+    a part of it between ("loses": not the whole tail); after it the next 0x051, with only the rest of the tail between."""
+    def tail(j):
+        return 0 <= j < len(frames) and (role_of(frames[j]) or ("",))[0] == "tail"
+    j, k = i - 1, i + 1
+    while tail(j):
+        j -= 1
+    while tail(k):
+        k += 1
+    held = any((role_of(f) or ("",))[0] == "fill" for f in frames[max(0, j - 3):max(0, j)])
+    return (j >= 0 and k < len(frames) and frames[j][1] == frames[k][1] == VCM and held
+            and not (case == "loses" and i - 1 - j >= TAIL[case]))
+
+
+def unearned(frames, case, t0, t1):
+    """The copies too many of the pages that first went out in [t0, t1): [t, id, which copy]. A copy that is followed by
+    another one must have won in a held cycle. One frame is in one cycle, so each has a cycle of its own."""
+    return [[round(frames[g[n + 1]][0], 5), "0x%03X" % frames[i][1], n + 2] for g in copies(frames) if t0 <= frames[g[0]][0] < t1
+            for n, i in enumerate(g[:-1]) if not won_here(frames, i, case)]
+
+
+def wrong(frames, due):
+    """Each 0x051 that is not in its place: [t, hex, why]. due: due_after()'s."""
+    out, last, n = [], None, 0
+    for t, a, h in frames:
+        if a != VCM:
+            continue
+        if h not in due:
+            out.append([round(t, 5), h, "not a payload of the slice"])
+            continue
+        if last is not None and h not in (last[1], due[last[1]]) and t - last[0] < NEAR_S:
+            out.append([round(t, 5), h, "after %s" % last[1]])
+            continue
+        n = n + 1 if last is not None and h == last[1] else 1
+        if n > 2:
+            out.append([round(t, 5), h, "the same bytes for the %d. time" % n])
+        last = (t, h)
     return out
 
 
 def mixed(frames):
-    """The frames with another frame's data, [t, id, data]: a page whose data is a 0x051's or not 8 bytes long,
-    and a 0x051 whose payload is nearly never seen (the VCM and the answers repeat 16 of them evenly)."""
-    seen = {}
-    for _t, a, h in frames:
-        if a == VCM:
-            seen[h] = seen.get(h, 0) + 1
-    most = max(seen.values(), default=0)
-    return [[round(t, 5), "0x%03X" % a, h] for t, a, h in frames
-            if (a in PAGES and (h in seen or len(h) != 16)) or (a == VCM and seen[h] * 10 < most)]
+    """The pages with a 0x051's data or not 8 bytes long: [t, id, data]."""
+    seen = {h for _t, a, h in frames if a == VCM}
+    return [[round(t, 5), "0x%03X" % a, h] for t, a, h in frames if a in PAGES and (h in seen or len(h) != 16)]
 
 
-def analyse(case, frames, errs, t0, t1):
+def analyse(case, frames, errs, t0, t1, due):
     fr = [f for f in frames if t0 <= f[0] < t1]
     ev = events(fr, case)
     count = {c: sum(1 for e in ev if e["class"] == c) for c in ("won", "blocked", "after", "none", "broken")}
@@ -319,6 +389,7 @@ def analyse(case, frames, errs, t0, t1):
     return {"case": case, "frames": len(fr), "errors": sum(1 for t in errs if t0 <= t < t1), "answers": answers(fr),
             "events": len(ev), "classes": count, "leaked": sum(e.get("leaked", 0) for e in ev),
             "pages": sum(1 for f in fr if f[1] in PAGES), "twice": len(tw), "most_copies": max([c[2] for c in tw] or [1]),
+            "again": sum(c[2] - 1 for c in tw), "unearned": unearned(frames, case, t0, t1), "wrong": wrong(frames, due),
             "answer_after_ms_when_page_after": [ms[0], ms[len(ms) // 2], ms[-1]] if ms else None,
             "tail_before_answer_most": max([e["tail_before_answer"] for e in ev if e["class"] == "after"] or [0]),
             "mixed": mixed(fr), "first_bad": [e for e in ev if e["class"] in ("blocked", "broken")][:5]}
@@ -338,9 +409,9 @@ def delta(before, after):
     return out
 
 
-def judge(case, an, dev, live, sender_fail):
-    """(verdict, [why]). VOID: the run cannot show it. A FAIL outranks a VOID."""
-    fails, voids = [], []
+def judge(case, an, dev, live, sender_fail, web=False):
+    """(verdict, [why]). VOID: the run cannot show it. A FAIL outranks a VOID. web: there was web traffic."""
+    fails, voids, notes = [], [], []
     a, c = an["answers"], an["classes"]
     if a["missing"] or a["extra"]:
         fails.append("of %d VCM 0x051, %d with no answer before the next, %d with more than one" % (a["vcm"], a["missing"], a["extra"]))
@@ -348,14 +419,15 @@ def judge(case, an, dev, live, sender_fail):
         fails.append("%d answers waited for a page behind the whole tail" % c["blocked"])
     if an["errors"]:
         fails.append("%d bus-error frames" % an["errors"])
+    if an["wrong"]:
+        fails.append("%d 0x051 that are not the expected answer, the first %s: %s" % (len(an["wrong"]), an["wrong"][0][1], an["wrong"][0][2]))
     if an["mixed"]:
         fails.append("%d frames with another frame's data, the first %s %s" % (len(an["mixed"]), an["mixed"][0][1], an["mixed"][0][2]))
     if not live:
         fails.append("the inhibit was not live throughout")
-    if case == "loses" and an["twice"] > c["won"]:
-        fails.append("%d pages went out twice, and only %d won" % (an["twice"], c["won"]))
-    if case == "wins" and an["most_copies"] > 2:
-        fails.append("a page went out %d times" % an["most_copies"])
+    if an["unearned"]:
+        fails.append("%d copies too many of a page, the first of %s, its copy %d: the one before it won in no held cycle" % (
+            len(an["unearned"]), an["unearned"][0][1], an["unearned"][0][2]))
     if sender_fail:
         voids.append("%d frames of the stimulus were not sent" % sender_fail)
     if a.get("left_out"):
@@ -373,22 +445,60 @@ def judge(case, an, dev, live, sender_fail):
             fails.append("%d pages dropped" % dev["dropped"])
         over = (dev["abort_bound_hit"] or 0) - (dev["ran_out"] or 0)
         if over > 0:
-            fails.append("%d aborts passed the 1 ms bound with no wait that ran out" % over)
-        if dev["in_arbitration"] is None or (case == "loses" and dev["longest_free_us"] is None):
+            fails.append("%d aborts passed the bound of 5.2 item 4 with no wait that ran out" % over)
+        if dev["in_arbitration"] is None or dev["longest_free_us"] is None:
             voids.append("no twai_port T23 figures: not the test build")
         else:
             n = dev["in_arbitration"]
-            sure = n - c["won"] if case == "loses" else min(n, c["won"], max(an["twice"], n - c["after"]))
+            sure = n - c["won"] if case == "loses" else min(n, c["won"], max(an["again"], n - c["after"]))
             if sure < WANT:
-                voids.append("%d aborts are sure to be of this case (want %d): %d in the arbitration field, %d pages won, %d went out "
-                             "twice, %d after the answer" % (sure, WANT, n, c["won"], an["twice"], c["after"]))
-            if case == "loses" and dev["longest_free_us"] > FREE_US and dev["longest_free_us"] == dev["longest_free_us_before"]:
-                voids.append("the longest time to a free buffer, %d us, is from before the case: boot the board first" % dev["longest_free_us"])
-            elif case == "loses" and dev["longest_free_us"] > FREE_US:
-                fails.append("the buffer was free %d us after a first abort (want at most %d)" % (dev["longest_free_us"], FREE_US))
+                voids.append("%d aborts are sure to be of this case (want %d): %d in the arbitration field, %d pages won, %d copies "
+                             "went out again, %d pages after the answer" % (sure, WANT, n, c["won"], an["again"], c["after"]))
+            free = dev["longest_free_us"]
+            if web:
+                notes.append("the buffer was empty %d us after a first abort at the latest, with web traffic: recorded" % free)
+            elif free > FREE_US and free == dev["longest_free_us_before"]:
+                voids.append("the longest time to an empty buffer, %d us, is from before the case: boot the board first" % free)
+            elif free > FREE_US:
+                fails.append("the buffer was empty %d us after a first abort (want at most %d)" % (free, FREE_US))
+            else:
+                notes.append("the buffer was empty %d us after a first abort at the latest" % free)
     if fails:
         return "FAIL", fails + voids
-    return ("VOID", voids) if voids else ("PASS", ["%d held cycles, %s" % (an["events"], c)])
+    return ("VOID", voids) if voids else ("PASS", ["%d held cycles, %s" % (an["events"], c)] + notes)
+
+
+def arm(frames, errs, due, before, after):
+    """One short arm's figures, over its whole record. before, after: device() at the start and the end of its live time."""
+    v = [(t, h) for t, a, h in frames if a == VCM]
+    got = [t for (t, h), (_t, k) in zip(v, v[1:]) if h == k]        # each VCM frame's equal before it: an answer
+    live = [f for f in frames if got and got[0] <= f[0] <= got[-1] + NEAR_S]
+    d = delta(before, after) or {}
+    return {"answers": len(got), "missing": answers(live)["missing"], "wrong": wrong(frames, due), "mixed": mixed(frames), "errors": len(errs),
+            "won": sum(1 for i, f in enumerate(frames) if f[1] in PAGES and won_here(frames, i, "arms")),
+            "in_arbitration": d.get("in_arbitration"), "latched": (after or {}).get("abort_latched"), "reason": (after or {}).get("abort_reason")}
+
+
+def judge_arms(rows):
+    """(verdict, [why]) of the short arms: arm()'s, each with its "void" (the witness's word) or None."""
+    fails, voids = [], []
+    for key, what in (("wrong", "0x051 that are not the expected answer"), ("mixed", "pages with another frame's data")):
+        bad = [(n, x) for n, r in enumerate(rows) for x in r[key]]
+        if bad:
+            fails.append("%d %s, the first in arm %d: %s" % (len(bad), what, bad[0][0], " ".join(str(x) for x in bad[0][1][1:])))
+    errors = [n for n, r in enumerate(rows) if r["errors"]]
+    if errors:
+        fails.append("%d bus-error frames, in arms %s" % (sum(r["errors"] for r in rows), errors))
+    good = [r for r in rows if not r["void"] and r["answers"] >= ARM_ANSWERS and (r["in_arbitration"] or 0) > 0]
+    if len(good) < ARMS:
+        voids.append("%d of %d arms count (want %d): %d with no word of the witness, %d with under %d answers, %d with no abort in the "
+                     "arbitration field" % (len(good), len(rows), ARMS, sum(bool(r["void"]) for r in rows),
+                                            sum(r["answers"] < ARM_ANSWERS for r in rows), ARM_ANSWERS, sum(not r["in_arbitration"] for r in rows)))
+    n = [sum(r[k] or 0 for r in rows) for k in ("answers", "in_arbitration", "missing")] + [sum(bool(r["latched"]) for r in rows)]
+    if fails:
+        return "FAIL", fails + voids
+    return ("VOID", voids) if voids else ("PASS", ["%d arms, %d answers, %d aborts in the arbitration field; recorded: %d answers missing, %d "
+                                                   "arms latched" % (len(rows), *n)])
 
 
 # ------------------------------------------------------------------ the device's page
@@ -414,14 +524,14 @@ def device(page):
 
 # ------------------------------------------------------------------ a run
 
-def witness(more=()):
+def witness():
     """The Kvaser, normal mode, read in a child process: the bus is nearly full in a held cycle, about
     2900 frames in 1 s, over what a thread witness may be given (first run, 2026-12-30). It keeps each
-    frame that is judged: 0x051, the filler and the pages, and the IDs of `more`."""
+    frame that is judged: 0x051, the filler and the pages."""
     import kvaser_bus as KB
     import skip_method_bench as SM
     import witness_clock as WC
-    keep = {VCM, FILLER} | set(PAGES) | set(more)
+    keep = {VCM, FILLER} | set(PAGES)
 
     class Witness(SM.Witness):
         def take(self, m):
@@ -447,14 +557,14 @@ def timed_page(LF):
     return dict(d, read=[round(t, 4), round(time.time(), 4)]) if d is not None else None
 
 
-def one_case(case, stim, seconds, path):
+def one_case(case, stim, seconds, path, web=False, live_s=LIVE_S):
     import kvaser_bus as KB
     import lowid_flood_skip_bench as LF
     import proc_witness as PW
     import witness_clock as WC
     import x2_jam_cases as XJ
     sched, span = batches(stim, case)
-    rec = {"case": case, "seconds": seconds, "pages": []}
+    rec = {"case": case, "seconds": seconds, "web": web, "pages": []}
     wit = witness()
     wit.start()
     snd = None
@@ -467,14 +577,17 @@ def one_case(case, stim, seconds, path):
         snd.start()
         time.sleep(2.0)
         LF.dev_post("/gen_inhibit_set?mode=3")
-        end = time.time() + LIVE_S
+        end = time.time() + live_s
         while time.time() < end and not (LF.page() or {}).get("inhibit_live"):
             time.sleep(0.2)
         time.sleep(1.0)
         t0 = time.time()
         rec["pages"].append(timed_page(LF))
-        while time.time() < t0 + seconds:
+        while web and time.time() < t0 + seconds:
             time.sleep(1.0)
+            rec["pages"].append(timed_page(LF))
+        if not web:
+            time.sleep(seconds)
             rec["pages"].append(timed_page(LF))
         t1 = time.time()
     finally:
@@ -508,21 +621,62 @@ def one_case(case, stim, seconds, path):
     return rec, frames, errs
 
 
-def finish(rec, frames, errs):
+def web_traffic(rec):
+    """The run had web traffic: --web, or a page read that is neither at the start of the case nor at its end. A read with no time
+    is from before 2026-12-31, when the page was read once a second."""
+    t0, t1 = rec["window"]
+    return bool(rec.get("web")) or any("read" not in p or t0 + 1.0 < p["read"][0] < t1 - 2.5 for p in [p for p in rec["pages"] if p][1:-1])
+
+
+def finish(rec, frames, errs, due):
     """Judge one case's record, in place."""
     seen = [p for p in rec["pages"] if p]
-    an = analyse(rec["case"], [tuple(f) for f in frames], errs, *rec["window"])
+    an = analyse(rec["case"], [tuple(f) for f in frames], errs, *rec["window"], due)
     dev = delta(seen[0], seen[-1]) if len(seen) > 1 else None
     live = bool(seen) and all(p["inhibit_live"] and not p["abort_latched"] for p in seen)
-    v, why = judge(rec["case"], an, dev, live, (rec.get("sender") or {}).get("fail", 0))
+    v, why = judge(rec["case"], an, dev, live, (rec.get("sender") or {}).get("fail", 0), web_traffic(rec))
     if rec.get("witness_void"):
         v, why = "VOID", ["the witness: " + rec["witness_void"]]
     rec.update(analysis=an, device=dev, live=live, verdict=v, why=why)
     print("%s: %s: %s" % (rec["case"], v, "; ".join(why)))
-    print("  wire: %s" % json.dumps({k: an[k] for k in ("events", "classes", "leaked", "pages", "twice", "most_copies", "errors", "mixed", "answers",
-                                                        "answer_after_ms_when_page_after", "tail_before_answer_most")}))
+    print("  wire: %s" % json.dumps({k: an[k] for k in (
+        "events", "classes", "leaked", "pages", "twice", "most_copies", "unearned", "errors", "wrong", "mixed", "answers",
+        "answer_after_ms_when_page_after", "tail_before_answer_most")}))
     print("  device: %s; live %s; sender %s" % (json.dumps(dev), live, json.dumps(rec.get("sender"))))
     return v
+
+
+def finish_arms(rec, got, due):
+    """Judge the short arms' record, in place. got: [(frames, errs)], an arm each."""
+    rows = []
+    for r, (frames, errs) in zip(rec["arms"], got):
+        seen = [p for p in r["pages"] if p]
+        row = arm([tuple(f) for f in frames], errs, due, seen[0] if len(seen) > 1 else None, seen[-1] if seen else None)
+        rows.append(dict(row, void=r.get("witness_void")))
+    v, why = judge_arms(rows)
+    rec.update(rows=rows, verdict=v, why=why)
+    for n, r in enumerate(rows):
+        print("  arm %2d: %s" % (n, json.dumps(dict(r, wrong=r["wrong"][:3]))))
+    print("arms: %s: %s" % (v, "; ".join(why)))
+    return v
+
+
+def only_left_out(rec):
+    """The run is VOID, and for nothing but the VCM frames that the sender left out."""
+    return rec["verdict"] == "VOID" and len(rec["why"]) == 1 and bool((rec.get("analysis") or {}).get("answers", {}).get("left_out"))
+
+
+def repeated(once):
+    """The runs of one case: once(n) makes and judges run n; again while only_left_out(), RUNS at most."""
+    recs = []
+    while not recs or (len(recs) < RUNS and only_left_out(recs[-1])):
+        recs.append(once(len(recs)))
+    return recs
+
+
+def verdicts_of(cases):
+    """Each run's verdict, without the runs that were made again for the sender's sake."""
+    return [c["verdict"] for i, c in enumerate(cases) if not (only_left_out(c) and any(d["case"] == c["case"] for d in cases[i + 1:]))]
 
 
 def exit_of(verdicts):
@@ -531,14 +685,21 @@ def exit_of(verdicts):
 
 def judge_saved(path):
     import gzip
-    with open(path, encoding="ascii") as fh:
-        rec = json.load(fh)
-    vs = []
-    for c in rec["cases"]:
+    import lowid_flood_skip_bench as LF
+
+    def saved(c):
         with gzip.open(os.path.join(os.path.dirname(os.path.abspath(path)), c["witness_file"]), "rt", encoding="ascii") as fh:
             w = json.load(fh)               # x2_jam_cases.save_witness's
-        vs.append(finish(c, w["frames"], w["errs"]))
-    return exit_of(vs)
+        return w["frames"], w["errs"]
+    with open(path, encoding="ascii") as fh:
+        rec = json.load(fh)
+    due = due_after(LF.build_stimulus())
+    for c in rec["cases"]:
+        if c["case"] == "arms":
+            finish_arms(c, [saved(r) for r in c["arms"]], due)
+        else:
+            finish(c, *saved(c), due)
+    return exit_of(verdicts_of(rec["cases"]))
 
 
 def run(a):
@@ -558,31 +719,48 @@ def run(a):
     stamp = time.strftime("%Y%m%dT%H%M%S")
     path = os.path.join(a.out, "abort_arb_%s.json" % stamp)
     rec = {"when": stamp, "tool": "abort_arb_bench.py", "elf_sha256": (p.get("elf_sha256") or "").lower(), "cases": []}
-    stim, vs = LF.build_stimulus(), []
+    stim = LF.build_stimulus()
+    due = due_after(stim)
     try:
         for case in a.cases:
-            c, frames, errs = one_case(case, stim, a.seconds, os.path.join(a.out, "abort_arb_%s_%s_witness.json.gz" % (stamp, case)))
-            rec["cases"].append(c)
-            vs.append(finish(c, frames, errs))
+            wf = os.path.join(a.out, "abort_arb_%s_%s%%s_witness.json.gz" % (stamp, case))
+            if case == "arms":
+                c, got = {"case": case, "arms": []}, []
+                rec["cases"].append(c)
+                for n in range(ARMS):
+                    r, frames, errs = one_case(case, stim, ARM_S, wf % ("_%02d" % n), live_s=ARM_LIVE_S)
+                    c["arms"].append(r)
+                    got.append((frames, errs))
+                finish_arms(c, got, due)
+                continue
+
+            def once(n, case=case, wf=wf):
+                c, frames, errs = one_case(case, stim, a.seconds, wf % ("_run%d" % (n + 1) if n else ""), web=a.web)
+                rec["cases"].append(c)
+                finish(c, frames, errs, due)
+                return c
+            repeated(once)
     finally:
         with open(path, "x", encoding="ascii", errors="replace") as fh:
             json.dump(rec, fh, indent=1)
         print("wrote", path)
-    return exit_of(vs)
+    return exit_of(verdicts_of(rec["cases"]))
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", default=os.environ.get("GI_RUNS_DIR"))
-    ap.add_argument("--cases", default="loses,wins")
+    ap.add_argument("--cases", default="loses,wins,arms")
     ap.add_argument("--seconds", type=float, default=200.0)
+    ap.add_argument("--web", action="store_true", help="web traffic: the page is read once a second, and the time to an empty buffer is "
+                    "only recorded")
     ap.add_argument("--judge", metavar="RECORD")
     a = ap.parse_args(argv)
     if a.judge:
         return judge_saved(a.judge)
     a.cases = [c for c in a.cases.split(",") if c]
     if not a.cases or any(c not in TAIL for c in a.cases):
-        print("REFUSED: --cases is one or both of %s" % ", ".join(sorted(TAIL)))
+        print("REFUSED: --cases is one or more of %s" % ", ".join(sorted(TAIL)))
         return 2
     if not a.out:
         print("REFUSED: no --out and no GI_RUNS_DIR")

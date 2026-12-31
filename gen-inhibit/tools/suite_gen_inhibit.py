@@ -1253,7 +1253,7 @@ def suite(settings):
             # four cases on the _man image; B20 runs them too, so FC is for a partial run without B20
             chk("FC", "baseline_b_hand.sh", ["FC"], interlock_judged("FC"), ["FC_interlock_bench_run.txt"], 1800),
             # HOLD and HOLDflash (spec 12.4 "hold" and gate condition 11's B5 clause, bench half; added
-            # 2026-12-16, user, Q99 to Q104): spec 6.7's eight cases on the _man image (B20 runs them too,
+            # 2026-12-16, user, Q99 to Q104): spec 6.7's nine cases on the _man image (B20 runs them too,
             # so HOLD is for a partial run without B20), judged as B20 is; and the row's "no flash write
             # on either request", hold_flash.py over USB, judged on its exit
             chk("HOLD", "baseline_b_hand.sh", ["HOLD"], interlock_judged("HOLD"), ["HOLD_interlock_bench_run.txt"],

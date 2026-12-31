@@ -1426,8 +1426,8 @@ def test_hold_stimuli(scratch):
         return [(t / 1e6, J.decode(J.PT, 0x592, h)["IgnitionKeyState"]) for t, i, h in parsed["frames"] if i == 0x592]
     check("hold cases: listed, none needs the forceinh image",
           all(n in B.BY_NAME for n in B.HOLD_CASES) and not set(B.HOLD_CASES) & set(B.FORCEINH_CASES)
-          and len(B.HOLD_CASES) == 8, B.HOLD_CASES)
-    want = {"hold-90": [[3000000, 1]], "hold-off": [[3000000, 1], [8000000, 0]], "hold-keyon": [[3000000, 1]],
+          and len(B.HOLD_CASES) == 9, B.HOLD_CASES)
+    want = {"hold-90": [[3000000, 1]], "hold-climb": [[3000000, 1]], "hold-off": [[3000000, 1], [8000000, 0]], "hold-keyon": [[3000000, 1]],
             "hold-latched": [[6000000, 1]], "hold-m": [[3000000, 1]], "hold-trip1": [[3000000, 1]],
             "hold-gate": [[800000, 1]]}
     for n, w in sorted(want.items()):
@@ -1440,6 +1440,11 @@ def test_hold_stimuli(scratch):
     info, p = B.build("hold-90", gen)
     check("hold-90: B5 10 before 5.0 s, 95 after; only B5 of 0x5A0 changed", (b5s(p, 0, 5.0), b5s(p, 5.0, 99)) == ([10], [95])
           and len(p["frames"]) == len(raw) and all(h == orig[(t, i)] for t, i, h in p["frames"] if i != 0x5A0))
+    info, p = B.build("hold-climb", gen)
+    seq = [int(h[10:12], 16) if isinstance(h, str) else h[5] for t, i, h in p["frames"] if i == 0x5A0]
+    check("hold-climb: B5 climbs 88 to 101 by ones, each read twice or more, 90 after the hold POST", sorted(set(seq)) == list(range(88, 102))
+          and seq == sorted(seq) and all(seq.count(n) >= 2 for n in range(88, 102)) and min(t / 1e6 for t, i, h in p["frames"] if i == 0x5A0
+          and (int(h[10:12], 16) if isinstance(h, str) else h[5]) >= 90) > 3.5, seq)
     info, p = B.build("hold-keyon", gen)
     check("hold-keyon: the key reads 0 exactly in [8.0, 9.0) s", all((k == 0) == (8.0 <= t < 9.0) for t, k in keys(p))
           and any(k == 0 for _, k in keys(p)))

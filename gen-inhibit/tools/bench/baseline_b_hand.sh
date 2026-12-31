@@ -145,7 +145,7 @@ for s in "$@"; do
         > "$D/FC_interlock_bench_run.txt" 2>&1; echo "FC exit $?"
       red "$D/FC_interlock_bench_run.txt" ;;
     HOLD)  # spec 6.7's cases and gate condition 11's B5 clause on the _man image (2026-12-16)
-      $PY -B $A/interlock_bench.py run hold-90 hold-off hold-keyon hold-latched hold-m hold-trip1 hold-gate \
+      $PY -B $A/interlock_bench.py run hold-90 hold-climb hold-off hold-keyon hold-latched hold-m hold-trip1 hold-gate \
         gate-fc-high --power "$PW_APP" > "$D/HOLD_interlock_bench_run.txt" 2>&1; echo "HOLD exit $?"
       red "$D/HOLD_interlock_bench_run.txt" ;;
     HOLDflash)   # spec 6.7 "RAM only": no flash write on either hold request (2026-12-16); its exit

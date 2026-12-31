@@ -176,6 +176,9 @@ CASES = [
     ("hold-90", "hold: on=1, then B5 90 or more does not latch fail_count and the inhibit stays live; "
      "the page and 0x7F8 bit4 follow it", "hold",
      ("slice", "edit", {"fc": [(0.0, 10), (5.0, 95)], "hold": [(3.0, 1)]}), {"expect": "stays_live"}),
+    # The count climbs one start at a time to 101, where the VCM gives up (6.6, 6.7; the gen-inhibit reviewer, 2026-12-31).
+    ("hold-climb", "hold: on=1, then B5 climbs from 88 to 101: no fail_count latch, live at each reading", "hold",
+     ("slice", "edit", {"fc": [(0.0, 88)] + [(3.6 + 0.4 * k, 89 + k) for k in range(13)], "hold": [(3.0, 1)]}), {"expect": "stays_live"}),
     ("hold-off", "hold: on=0, after which the next reading of 90 or more latches", "hold",
      ("slice", "edit", {"fc": [(0.0, 10), (5.0, 95)], "hold": [(3.0, 1), (8.0, 0)]}), {"expect": "off_latches"}),
     ("hold-keyon", "hold: a key-on turns it off, after which the next reading of 90 or more latches", "hold",
@@ -202,7 +205,7 @@ CASES = [
 # The cases that need the forceinh image (spec 6.5's force-inhibit request).
 FORCEINH_CASES = ("failcount-force",)
 # The spec 6.7 cases (the suite's HOLD check runs these on _man).
-HOLD_CASES = ("hold-90", "hold-off", "hold-keyon", "hold-latched", "hold-m", "hold-trip1", "hold-gate",
+HOLD_CASES = ("hold-90", "hold-climb", "hold-off", "hold-keyon", "hold-latched", "hold-m", "hold-trip1", "hold-gate",
               "gate-fc-high")
 FORCE_ON = "force_on"           # a poster action: POST /gen_inhibit_force?on=1 (spec 6.5)
 HOLD_ON = "hold_on"             # a poster action: POST /gen_inhibit_hold?on=1 (spec 6.7)
