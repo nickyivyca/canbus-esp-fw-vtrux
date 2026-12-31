@@ -271,10 +271,10 @@ typedef enum
     EM_UNTIL_PASSED,
 } em_mode_t;
 
-/* Why the module went to Off. */
+/* Why the module last went to Off. An arm keeps it. */
 typedef enum
 {
-    EM_OFF_BOOT = 0,        /* not armed since the start */
+    EM_OFF_BOOT = 0,        /* it has not gone to Off since the start */
     EM_OFF_REQUEST,
     EM_OFF_KEY,             /* a key-off (M3.6) */
     EM_OFF_PASSED,          /* both monitors are complete (M2.2) */

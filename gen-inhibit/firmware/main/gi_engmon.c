@@ -409,6 +409,7 @@ em_arm_t em_arm(em_t *m, em_mode_t mode, int64_t now)
 {
     const em_signals_t sig = m->sig;
     const bool busy = m->busy;
+    const em_off_t off_why = m->off_why;    /* only the next Off changes it (M8.3) */
 
     if (mode != EM_DRY_RUN && mode != EM_UNTIL_PASSED)
     {
@@ -426,6 +427,7 @@ em_arm_t em_arm(em_t *m, em_mode_t mode, int64_t now)
     }
     em_init(m);
     m->sig  = sig;
+    m->off_why = off_why;
     m->busy = busy;
     m->mode = mode;
     return EM_ARMED;

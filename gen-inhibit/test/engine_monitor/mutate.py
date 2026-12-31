@@ -84,6 +84,7 @@ MUTATIONS = [
     ("a dry run refused with both bits", C, "mode == EM_UNTIL_PASSED && em_monitors_complete(&sig)", "em_monitors_complete(&sig)", "modes"),
     ("old bits refuse", C, "        && fresh(&sig.monitors_seen, now, EM_FRESH_US))", "        )", "modes"),
     ("the monitors do not end it", C, "        go_off(m, EM_OFF_PASSED);\n        return false;", "        ;", "modes"),
+    ("an arm forgets the last Off's reason", C, "    m->off_why = off_why;\n", "", "modes"),
     ("Off can be armed", C, "        return EM_REFUSED_MODE;", "        ;", "modes"),
     ("a key-off does nothing", C, "        go_off(m, EM_OFF_KEY);\n        return false;", "        ;", "key"),
     ("the wrong bit of 0x592", C, "data[0] & 0x10", "data[0] & 0x20", "key"),
