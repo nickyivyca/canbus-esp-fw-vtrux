@@ -9,7 +9,8 @@
  * status. For the kept-driver switch (T14, T15): the mode written, the REC
  * written and the exit from reset mode, each recorded. The case may hook the
  * entry to reset mode and the abort command (on_enter_reset, on_abort): the
- * stub's driver model does (stub.h).
+ * stub's driver model does (stub.h). For T23: the status reads are counted,
+ * and the case may change the status at a given one (change_at_read).
  */
 #ifndef MOCK_TWAI_LL_H
 #define MOCK_TWAI_LL_H
@@ -31,6 +32,9 @@ typedef struct {
     bool rec_set_in_reset;      /* the last REC write was in reset mode */
     void (*on_enter_reset)(void);   /* the case's look at that moment, or NULL */
     void (*on_abort)(void);         /* after the abort is recorded, or NULL */
+    int status_reads;
+    int change_at_read;             /* from 1; 0: never */
+    uint32_t change_to;             /* the status from that read on */
 } twai_dev_t;
 extern twai_dev_t stub_twai_dev;
 extern int stub_delays;         /* esp_rom_delay_us() calls so far */
@@ -38,7 +42,15 @@ extern int stub_delays;         /* esp_rom_delay_us() calls so far */
 #define TWAI_LL_STATUS_TBS (0x1 << 2)
 #define TWAI_LL_STATUS_RS  (0x1 << 4)
 #define TWAI_LL_STATUS_TS  (0x1 << 5)
-static inline uint32_t twai_ll_get_status(twai_dev_t *hw) { return hw->status; }
+static inline uint32_t twai_ll_get_status(twai_dev_t *hw)
+{
+    hw->status_reads++;
+    if (hw->change_at_read != 0 && hw->status_reads == hw->change_at_read)
+    {
+        hw->status = hw->change_to;
+    }
+    return hw->status;
+}
 static inline void twai_ll_set_cmd_abort_tx(twai_dev_t *hw)
 {
     hw->abort_cmds++;

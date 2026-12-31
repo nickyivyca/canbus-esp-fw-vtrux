@@ -106,10 +106,13 @@ static IRAM_ATTR twai_port_buf_t buf_from_status(uint32_t st)
     return TWAI_PORT_BUF_AWAITING;
 }
 
+#include "twai_port_ll_arb.h"           /* T23, test only: ARB_, else empty */
+
 /* The read and the abort, with no lock: the caller makes it indivisible. */
 static IRAM_ATTR twai_port_buf_t abort_if_awaiting_raw(twai_dev_t *hw)
 {
-    const twai_port_buf_t seen = buf_from_status(twai_ll_get_status(hw));
+    twai_port_buf_t seen = buf_from_status(twai_ll_get_status(hw));
+    ARB_WAIT(hw, seen);
     if (seen == TWAI_PORT_BUF_AWAITING)
     {
         twai_ll_set_cmd_abort_tx(hw);
@@ -123,7 +126,9 @@ twai_port_buf_t twai_port_buf_state(void)
     {
         return TWAI_PORT_BUF_UNSUPPORTED;
     }
-    return buf_from_status(twai_ll_get_status(TWAI_LL_GET_HW(0)));
+    const twai_port_buf_t seen = buf_from_status(twai_ll_get_status(TWAI_LL_GET_HW(0)));
+    ARB_STATE_READ(seen);
+    return seen;
 }
 
 /*
@@ -236,6 +241,7 @@ void twai_port_ll_build_marks(void)
 #if defined(TWAI_PORT_HOST_SWITCH) && TWAI_PORT_HOST_SWITCH
     __asm__ volatile("" : : "r"(twai_port_host_switch_build) : "memory");
 #endif
+    ARB_MARK();
 }
 
 /*
@@ -263,6 +269,7 @@ IRAM_ATTR esp_err_t twai_port_restart_stop(can_port_restart_report_t *r)
     {
         esp_cpu_stall(other);
     }
+    ARB_OFF();                  /* T23 build: T12's aborts are T8's, no wait */
 
     r->clock_on        = (REG_READ(SYSTEM_PERIP_CLK_EN0_REG) & SYSTEM_TWAI_CLK_EN) != 0;
     r->held_in_reset   = (REG_READ(SYSTEM_PERIP_RST_EN0_REG) & SYSTEM_TWAI_RST) != 0;

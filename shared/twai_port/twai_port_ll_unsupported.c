@@ -10,6 +10,10 @@
 #include "twai_port_ll.h"
 #include "esp_attr.h"
 
+#if defined(TWAI_PORT_ABORT_IN_ARBITRATION) && TWAI_PORT_ABORT_IN_ARBITRATION
+#error "TWAI_PORT_ABORT_IN_ARBITRATION (T23) needs a chip with T8's register file"
+#endif
+
 twai_port_buf_t twai_port_buf_state(void)
 {
     return TWAI_PORT_BUF_UNSUPPORTED;

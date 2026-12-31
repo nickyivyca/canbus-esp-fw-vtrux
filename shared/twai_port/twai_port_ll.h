@@ -87,10 +87,25 @@ void twai_port_ll_counters(uint32_t *tec, uint32_t *rec);
  *                                TWAI_PORT_S3_PROBE
  *   twai_port_host_switch_build  the S3 file, with TWAI_PORT_HOST_SWITCH
  *                                (host builds only: see above)
- * With neither switch it does nothing. The unsupported file defines it
+ *   twai_port_abort_arb_build    the S3 file and the C3 file, with
+ *                                TWAI_PORT_ABORT_IN_ARBITRATION
+ * With none of the switches it does nothing. The unsupported file defines it
  * empty in every build.
  */
 void twai_port_ll_build_marks(void);
+
+#if defined(TWAI_PORT_ABORT_IN_ARBITRATION) && TWAI_PORT_ABORT_IN_ARBITRATION
+/*
+ * T23, TEST ONLY (twai_port_ll_arb.h). The driver took a frame: its first
+ * abort waits for TS = 1, and an open time to a free buffer ends. A frame the
+ * driver refused must not come here.
+ */
+void twai_port_ll_arb_taken(void);
+
+/* The driver was uninstalled, and its frame with it: the wait is disarmed and
+ * an open time is dropped, not measured. */
+void twai_port_ll_arb_gone(void);
+#endif
 
 #if defined(TWAI_PORT_S3_PROBE) && TWAI_PORT_S3_PROBE
 /*

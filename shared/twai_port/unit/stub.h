@@ -98,12 +98,15 @@ typedef struct {
      * (test_twai_port_s3.c, the driver model). on_transmit runs after a send
      * the stub accepts; on_status fills a status read and returns true to
      * take the script's place; on_driver_reset runs at an install, a start
-     * and a stop.
+     * and a stop; on_timer runs at each read of esp_timer, after its time has
+     * passed, so a case can change the status in a wait that has no steps
+     * (T23).
      */
     void (*on_transmit)(void);
     void (*on_clear_tx)(void);
     bool (*on_status)(twai_status_info_t *out);
     void (*on_driver_reset)(void);
+    void (*on_timer)(void);
 } stub_t;
 
 extern stub_t stub;

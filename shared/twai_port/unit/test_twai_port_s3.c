@@ -5,7 +5,7 @@
  * the kept-driver switch (T14, T15, T17, T18, with T16's place and no
  * wait), T8's buffer state and abort, and T12's restart stop with the other
  * core stalled first and its abort inline. T22's core check is here too,
- * since only this chip has two cores. Built five times (Makefile):
+ * since only this chip has two cores. Built six times (Makefile):
  *   - with neither switch, a release build;
  *   - with TWAI_PORT_S3_PROBE=1, the T19 measurement build, which adds the
  *     stall record and its R20 mark;
@@ -13,8 +13,11 @@
  *     fake, which adds its R20 mark;
  *   - with TWAI_PORT_FORCE_FALLBACK=1, the forced fallback's measurement
  *     build, which adds the armed switches and its R20 mark;
+ *   - with TWAI_PORT_ABORT_IN_ARBITRATION=1, T23's measurement build, which
+ *     adds the wait before a frame's first abort (arb_cases.h) and its R20
+ *     mark. The other cases run in it too, so T12 and T17 are shown unchanged;
  *   - with portNUM_PROCESSORS=2, an image with two cores, which has T22's
- *     check. The other four are images with one core, which have none.
+ *     check. The other five are images with one core, which have none.
  * Self-checks for the implementor, not verification.
  */
 #include "../twai_port.c"
@@ -26,6 +29,9 @@
 #endif
 #ifndef TWAI_PORT_FORCE_FALLBACK
 #define TWAI_PORT_FORCE_FALLBACK 0
+#endif
+#ifndef TWAI_PORT_ABORT_IN_ARBITRATION
+#define TWAI_PORT_ABORT_IN_ARBITRATION 0
 #endif
 
 #include <stdio.h>
@@ -1678,6 +1684,11 @@ static void case_t22_one_core(void)
 
 #endif
 
+#if TWAI_PORT_ABORT_IN_ARBITRATION
+#define ARB_UP() up(CAN_PORT_MODE_NORMAL)
+#include "arb_cases.h"
+#endif
+
 int main(void)
 {
     static const struct { const char *name; void (*fn)(void); } cases[] = {
@@ -1724,6 +1735,9 @@ int main(void)
         { "force_armings", case_force_armings },
         { "force_mark", case_force_mark },
 #endif
+#if TWAI_PORT_ABORT_IN_ARBITRATION
+        ARB_CASES
+#endif
 #if portNUM_PROCESSORS > 1
         { "t22_install", case_t22_install },
         { "t22_reinstalls", case_t22_reinstalls },
@@ -1746,6 +1760,7 @@ int main(void)
            TWAI_PORT_S3_PROBE ? ", measurement build"
            : TWAI_PORT_HOST_SWITCH ? ", host switch"
            : TWAI_PORT_FORCE_FALLBACK ? ", forced fallback"
+           : TWAI_PORT_ABORT_IN_ARBITRATION ? ", abort in arbitration"
            : portNUM_PROCESSORS > 1 ? ", two cores" : "");
     return s_fail ? 1 : 0;
 }
