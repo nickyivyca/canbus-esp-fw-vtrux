@@ -365,7 +365,7 @@ ARM_TESTER_MUT = {
 }
 # --engmon (2026-12-30, engine-monitor SPEC M8, SPEC 8.1 and 9.3; user, Q188): the can-fail of
 # engmon_test.c, the tester's, against the implementor's fbf35787. What the module decides by itself
-# (M2 to M7) has its faults in ../../tools/engine_sim. X70 to X73 are --abort's.
+# (M2 to M7) has its faults in ../../tools/engine_sim. X70 to X73 and X130 to X132 are --abort's.
 _WEB = "firmware/main/gi_engmon_web.c"
 _PAGE = "firmware/main/gi_engmon_page.c"
 _EM = "firmware/main/gi_engmon.c"
@@ -447,6 +447,18 @@ ENGMON_TESTER_MUT = {
         ("    em_set_busy(&st->em, st->inh.inhibit_live);\n    em_tick(", "    em_set_busy(&st->em, st->inh.inhibit_live || st->inh.disabled);\n    em_tick("),
         ("    em_set_busy(&st->em, st->inh.inhibit_live);\n    const bool answers", "    em_set_busy(&st->em, st->inh.inhibit_live || st->inh.disabled);\n    const bool answers")]),
     "X122_diag_pages_in_off": (_CORE, [("    engmon_tick(st, now, bus);\n#endif\n    if (st->mode == GI_OFF)\n", "    engmon_tick(st, now, bus);\n#endif\n    if (st->mode == GI_OFF && !gi_module_armed(st))\n")]),
+    # SPEC 5.1 item 3 and 7 condition 10; M8.2's off_reason bus_lost (Q196), SPEC 8.1 rows 5, 7 and 9
+    "X123_arms_before_the_boot_writes": (_GI, [(
+        "    if (s_core.boot_writes_pending)\n    {\n        return GEN_INHIBIT_ERR_EM_BOOT_WRITES;",
+        "    if (0)\n    {\n        return GEN_INHIBIT_ERR_EM_BOOT_WRITES;")]),
+    "X124_receive_errors_leave_it_armed": (_CORE, [("        st->mode = GI_OFF;\n        gi_module_bus_lost(st);\n", "        st->mode = GI_OFF;\n")]),
+    "X125_another_caller_leaves_it_armed": (_GI, [("        s_core.mode = GI_OFF;\n        gi_module_bus_lost(&s_core);\n", "        s_core.mode = GI_OFF;\n")]),
+    "X126_failed_reinstall_leaves_it_armed": (_GI, [(
+        "    if (gi_module_armed(&s_core) && !can_is_enabled())\n    {\n        gi_module_bus_lost(&s_core);\n",
+        "    if (0)\n    {\n        gi_module_bus_lost(&s_core);\n")]),
+    "X127_bus_lost_has_no_name": (_PAGE, [('return "bus_lost";', 'return "request";')]),
+    "X128_bus_lost_is_a_trip": (_EM, [("        go_off(m, EM_OFF_BUS);\n", "        go_off(m, EM_OFF_BUS);\n        m->trip = EM_TRIP_INTERCEPT;\n")]),
+    "X129_bus_lost_over_an_old_reason": (_EM, [("void em_bus_lost(em_t *m)\n{\n    if (m->mode != EM_OFF)\n", "void em_bus_lost(em_t *m)\n{\n    if (1)\n")]),
     # SPEC 5.2 item 5: the answer that waits is not given up at a run's end
     "X116_answer_not_withdrawn": (_CORE_H, [("    return st->inh.inhibit_live || st->em.run.on;\n", "    return st->inh.inhibit_live || gi_module_armed(st);\n")]),
 }
@@ -466,6 +478,11 @@ ABORT_TESTER_MUT = {
                                     "     * bound (a withdrawn inhibit), only a free buffer ends this loop.\n     */\n    return true;\n")]),
     # an aborted page is not queued again
     "X73_aborted_page_dropped": (_SC, [("                if (q_push_head(&s->q[c], &sl))\n", "                if (0)\n")]),
+    # 5.2 item 6 (Q198): the page sent again is counted, and goes out once more only
+    "X130_requeue_not_counted": (_SC, [("                    s->st.cls[c].requeued++;\n", "                    (void)0;\n")]),
+    "X131_abort_not_counted": (_SC, [("                sl.deadline_n = s->held_deadline_n;\n                s->st.cls[c].aborted++;\n",
+                                      "                sl.deadline_n = s->held_deadline_n;\n")]),
+    "X132_requeued_two_times": (_SC, [("                if (q_push_head(&s->q[c], &sl))\n", "                if (q_push_head(&s->q[c], &sl) && q_push_head(&s->q[c], &sl))\n")]),
 }
 BOOTSHA_TESTER_MUT = {
     # a failed read is not seen: the page carries the hash of whatever the buffer held (bs_read)

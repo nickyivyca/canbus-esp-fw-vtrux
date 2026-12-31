@@ -19,6 +19,7 @@
  *   em_answer     M3.1, M3.2: one answer to each VCM frame of a run, all its bytes, on the wire in time
  *   em_intercept  M7's last row, SPEC 7 trips 6, 7 and 8: they end a run, each with its own reason
  *   em_withdrawn  SPEC 5.2 item 5: an answer that waits when its run ends never reaches the wire
+ *   em_bus_lost   M8.2, SPEC 8.1 rows 5, 7 and 9: off_reason bus_lost, a run ends, and it is not a trip
  *   em_names      M8.2: every other trip's name, and the end speed_old, each from its own cause
  *   em_time       M8.2, M2.8: off_reason time_limit after 2 h of running time
  *   em_dry        M2, M2.7, M8.2: a dry run shows its torque, sends no 0x051 and leaves out two trips
@@ -29,7 +30,7 @@
  *
  * Not here: 405, which the real server gives (here: that no other method is registered); the flash
  * writers of SPEC 5.1 item 3, which ask gen_inhibit_owns_bus() (em_upload reads it); M8.3's diag frame,
- * which has no ID yet; off_reason after the device lost the bus (Q196, open).
+ * which has no ID yet.
  *
  * One line per verdict: RESULT <case> <req> PASS|NOT-AS-SPECIFIED|VOID <detail>.
  * Exit 0 only when every line is PASS.
@@ -826,6 +827,92 @@ static void em_withdrawn(void)
     }
 }
 
+/* M8.2's bus_lost (user, 2026-12-30, Q196): the device loses the bus while the module is armed. SPEC 8.1
+ * row 7 (20 receive errors in a row), row 9 (another caller takes the bus down) and row 5 (a mode request
+ * of the inhibit finds the controller off the bus, and the reinstall fails: the install, or the start).
+ * Each time the module goes to Off, a run ends, and it is not a trip. In row 7 the device waits after each
+ * error and hears nothing for about 2 s. With a run on, M7's own trip for a lost signal comes first, once
+ * the signal is 0.5 s old (M7 item 4); so "not a trip" is judged for that row with no run on. */
+static void lose(int how)
+{
+    if (how == 0) ft_rx_error_next(20);
+    else if (how == 1) { ft_as_task(3); can_disable(); ft_as_task(0); }
+    else
+    {
+        twai_fake_bus_off();
+        if (how == 2) twai_fake_fail_install_next(ESP_ERR_NO_MEM); else twai_fake_fail_start_next(ESP_FAIL);
+        gen_inhibit_set_mode(GEN_INHIBIT_PASSIVE, 500);
+    }
+}
+
+static void em_bus_lost(void)
+{
+    const char *cs = "em_bus_lost";
+    static const char *const HOW[] = { "receive_errors", "another_caller", "reinstall_fails", "restart_fails" };
+    if (!to_run(cs, "until_passed")) return;
+    ft_rx_error_next(19);
+    drive(3.0);
+    SAY("19 receive errors in a row: mode %s, installed %d (want until_passed, 1)", em("mode"), twai_fake_installed());
+    judge(cs, "19_errors_keep_it", is("mode", "until_passed") && up(), D);
+    for (int i = 0; i < 9; i++)
+    {
+        const int how = i % 4;
+        const bool run = i < 8;                 /* the last one: receive errors with no run on */
+        const char *mode = i < 4 ? "until_passed" : run ? "dry_run" : "no_run";
+        char q[32], req[64];
+        snprintf(q, sizeof q, "mode=%s", run ? mode : "until_passed");
+        snprintf(req, sizeof req, "%s_%s", HOW[how], mode);
+        truck();
+        gen_inhibit_set_mode(GEN_INHIBIT_OFF, 500);
+        post(DISARM, NULL);
+        settle();
+        if (!run) T.b0 = 0x08;
+        const int s = post(ARM, q);
+        if (s != 200 || (run ? drive_until("run", "true", 3.0) < 0 : (drive(1.5), !is("run", "false"))))
+        {
+            SAY("the arm gave %d, run %s, trip '%s'", s, em("run"), em("trip"));
+            result(cs, req, "VOID", D);
+            continue;
+        }
+        const int64_t t0 = ft_now();
+        double at = -1, trip_at = -1;           /* the Off, and a trip while the module was still armed */
+        lose(how);
+        for (int k = 0; k < 5000 && at < 0; k++)
+        {
+            static const uint8_t OTHER[8];
+            if (is("mode", "off")) at = (ft_now() - t0) / 1e6;
+            else if (trip_at < 0 && !is("trip", "")) trip_at = (ft_now() - t0) / 1e6;
+            put(0x120, OTHER, 8);
+            ft_run(700);
+        }
+        settle();
+        const int w = twai_fake_wire_count_id(0x051);
+        drive(0.5);
+        const bool no_trip = is("trip", "") || (!how && run && trip_at > 0.45 && !strncmp(em("trip"), "lost_", 5));
+        SAY("mode %s (after %.2f s), off_reason %s, run %s, trip '%s' (%.2f s), trip_intercept '%s'; owned %d, installed %d, answers after it %d "
+            "(want off, bus_lost, false, %s, none, 0, 0, 0)", em("mode"), at, em("off_reason"), em("run"), em("trip"), trip_at, em("trip_intercept"),
+            gen_inhibit_owns_bus(), twai_fake_installed(), twai_fake_wire_count_id(0x051) - w, !how && run ? "none or M7's lost signal first" : "none");
+        judge(cs, req, at >= 0 && is("off_reason", "bus_lost") && is("run", "false") && no_trip && is("trip_intercept", "")
+              && down() && twai_fake_wire_count_id(0x051) == w, D);
+    }
+    truck();
+    const int s = post(ARM, "mode=until_passed");
+    const double on = drive_until("run", "true", 3.0);
+    SAY("a new arm: %d, a run after %.2f s, off_reason '%s' (want 200, a run, none)", s, on, em("off_reason"));
+    judge(cs, "arms_again", s == 200 && on > 0 && is("off_reason", ""), D);
+
+    /* the module Off already: a lost bus is not why, so the reason stays */
+    post(DISARM, NULL);
+    settle();
+    gen_inhibit_set_mode(GEN_INHIBIT_PASSIVE, 500);
+    drive(0.2);
+    lose(1);
+    drive(0.2);
+    SAY("the module off by a request, the inhibit in PASSIVE, and the bus taken down: off_reason %s, the inhibit's mode %ld (want request, 0)",
+        em("off_reason"), own("mode"));
+    judge(cs, "off_before_the_loss", is("off_reason", "request") && own("mode") == 0, D);
+}
+
 /* M8.2's names, each from its own cause: the trips that em_trips does not have, and the end speed_old. */
 static void em_names(void)
 {
@@ -1023,7 +1110,7 @@ static const struct { const char *name; void (*fn)(void); } CASES[] = {
     { "em_requests", em_requests }, { "em_update", em_update }, { "em_refused", em_refused }, { "em_boot_verify", em_boot_verify },
     { "em_boot_radio", em_boot_radio }, { "em_no_bus", em_no_bus }, { "em_releases", em_releases },{ "em_late", em_late },
     { "em_status", em_status }, { "em_monitors", em_monitors }, { "em_trips", em_trips }, { "em_answer", em_answer },
-    { "em_intercept", em_intercept }, { "em_withdrawn", em_withdrawn }, { "em_names", em_names },
+    { "em_intercept", em_intercept }, { "em_withdrawn", em_withdrawn }, { "em_bus_lost", em_bus_lost }, { "em_names", em_names },
     { "em_time", em_time }, { "em_dry", em_dry },
     { "em_bus", em_bus }, { "em_observe", em_observe }, { "em_upload", em_upload }, { "em_busy", em_busy },
 };
