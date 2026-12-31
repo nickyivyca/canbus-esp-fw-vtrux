@@ -791,6 +791,26 @@ MUT = {
   ("    n = gi_clamp(n + snprintf(buf + n, buflen - n,\n                     \",\\\"twai_port\\\":{",
    "    twai_port_abort_arb_counts(&s_page.arb);\n"
    "    n = gi_clamp(n + snprintf(buf + n, buflen - n,\n                     \",\\\"twai_port\\\":{")]),
+ # Nothing is loaded while the controller still sends (Q201), cases 117 and 118:
+ # Q01 step 4 does not look, Q02 the worker always waits 200 ms, Q03 it looks at
+ # every tick past the bound too, Q04 an abort of an earlier arm counts in the
+ # longest one, Q05 the buffer is read with no driver installed.
+ "Q01_loads_while_transmitting": ("firmware/main/gi_sched.c", [(
+  "        if (s->hal->buf_state(s->hal->ctx) == GS_BUF_TRANSMITTING)\n        {\n            return;",
+  "        if (0)\n        {\n            return;")]),
+ "Q02_answer_waits_for_the_next_frame": ("firmware/main/gen_inhibit.c", [(
+  "gs_answer_waits(&s_sched)\n                                   ? 1 :",
+  "gs_answer_waits(&s_sched) && 0\n                                   ? 1 :")]),
+ "Q03_no_long_wait_past_the_bound": ("firmware/main/gi_sched.c", [(
+  "    return s->q[GS_CLASS_INHIBIT].n > 0\n"
+  "        && !(s->held && s->held_class == GS_CLASS_INHIBIT && s->aborting\n"
+  "             && s->abort_past_bound);",
+  "    return s->q[GS_CLASS_INHIBIT].n > 0;")]),
+ "Q04_carried_abort_is_counted": ("firmware/main/gi_sched.c", [(
+  "    s->abort_carried = aborting;\n", "")]),
+ "Q05_buffer_read_without_a_driver": ("firmware/main/gen_inhibit.c", [(
+  "    if (!can_is_enabled())\n    {\n        return GS_BUF_EMPTY;",
+  "    if (0)\n    {\n        return GS_BUF_EMPTY;")]),
 }
 
 
