@@ -154,8 +154,9 @@ typedef struct {
 
 /* The transmit buffer's state (T8). */
 typedef enum {
-    TWAI_PORT_BUF_EMPTY = 0,
-    TWAI_PORT_BUF_TRANSMITTING,     /* TS = 1: arbitration field or data phase */
+    TWAI_PORT_BUF_EMPTY = 0,        /* TBS = 1 with TS = 0: a frame can be loaded */
+    TWAI_PORT_BUF_TRANSMITTING,     /* TS = 1: arbitration field or data phase, with
+                                     * TBS = 1 too (a frame aborted as it started) */
     TWAI_PORT_BUF_AWAITING,         /* holds a frame waiting for arbitration */
     TWAI_PORT_BUF_UNSUPPORTED,      /* no measured register file for this chip */
 } twai_port_buf_t;

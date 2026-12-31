@@ -563,6 +563,23 @@ MUTANTS = [
     ("T23: the switch's own abort waits, S3", S3,
      "    const twai_port_buf_t seen = buf_from_status(twai_ll_get_status(hw));\n    twai_ll_set_cmd_abort_tx(hw);",
      "    twai_port_buf_t seen = buf_from_status(twai_ll_get_status(hw));\n    ARB_WAIT(hw, seen);\n    twai_ll_set_cmd_abort_tx(hw);"),
+    # Q201: the buffer free with the frame still going out.
+    ("the old order: TBS before TS, C3", C3,
+     "    if (st & TWAI_LL_STATUS_TS)  { return TWAI_PORT_BUF_TRANSMITTING; }\n    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }\n",
+     "    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }\n    if (st & TWAI_LL_STATUS_TS)  { return TWAI_PORT_BUF_TRANSMITTING; }\n"),
+    ("the old order: TBS before TS, S3", S3,
+     "    if (st & TWAI_LL_STATUS_TS)  { return TWAI_PORT_BUF_TRANSMITTING; }\n    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }\n",
+     "    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }\n    if (st & TWAI_LL_STATUS_TS)  { return TWAI_PORT_BUF_TRANSMITTING; }\n"),
+    ("nothing held: no wait for the wire", TP,
+     "        return switch_wait_wire(rep, ended_bus_off);\n", "        return true;\n"),
+    ("nothing held: the wait has no bound", TP,
+     "            rep->abort_timed_out = true;\n            return false;\n", "            rep->abort_timed_out = true;\n            return true;\n"),
+    ("nothing held: the bus lost in the wait", TP,
+     "        *ended_bus_off = read_status(&st) == ESP_OK && st.state != TWAI_STATE_RUNNING;\n        rep->abort_wait_us",
+     "        (void)read_status(&st);\n        rep->abort_wait_us"),
+    ("nothing held: the wait not reported", TP,
+     "        if (waited >= SWITCH_ABORT_WAIT_MAX_US)\n        {\n            rep->abort_timed_out = true;\n",
+     "        rep->abort_wait_us = 0;\n        if (waited >= SWITCH_ABORT_WAIT_MAX_US)\n        {\n            rep->abort_timed_out = true;\n"),
 ]
 
 

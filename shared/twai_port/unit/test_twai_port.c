@@ -764,9 +764,11 @@ static void case_c3_abort(void)
     CHECK(stub_twai_dev.abort_cmds == 0);
     CHECK(twai_port_abort_if_awaiting() == TWAI_PORT_BUF_AWAITING);
     CHECK(stub_twai_dev.abort_cmds == 1);
-    /* TBS wins over TS, as the register reads it. */
+    /* TS wins over TBS: an aborted frame is still going out, so nothing may be
+     * loaded yet, and there is nothing to abort. */
     stub_twai_dev.status = TWAI_LL_STATUS_TBS | TWAI_LL_STATUS_TS;
-    CHECK(twai_port_abort_if_awaiting() == TWAI_PORT_BUF_EMPTY);
+    CHECK(twai_port_buf_state() == TWAI_PORT_BUF_TRANSMITTING);
+    CHECK(twai_port_abort_if_awaiting() == TWAI_PORT_BUF_TRANSMITTING);
     CHECK(stub_twai_dev.abort_cmds == 1);
 }
 

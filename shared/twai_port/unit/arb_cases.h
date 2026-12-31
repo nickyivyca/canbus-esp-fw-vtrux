@@ -228,6 +228,11 @@ static void case_arb_free_time(void)
     CHECK(twai_port_buf_state() == TWAI_PORT_BUF_AWAITING);
     CHECK(twai_port_abort_if_awaiting() == TWAI_PORT_BUF_AWAITING);
     CHECK(arb_counts().free_max_us == 0);
+    /* The buffer free with the frame still going out: not yet. */
+    stub_twai_dev.status = TWAI_LL_STATUS_TBS | TWAI_LL_STATUS_TS;
+    CHECK(twai_port_buf_state() == TWAI_PORT_BUF_TRANSMITTING);
+    CHECK(twai_port_abort_if_awaiting() == TWAI_PORT_BUF_TRANSMITTING);
+    CHECK(arb_counts().free_max_us == 0);
     stub.timer_extra_us += 50;
     stub_twai_dev.status = TWAI_LL_STATUS_TBS;
     CHECK(twai_port_buf_state() == TWAI_PORT_BUF_EMPTY);

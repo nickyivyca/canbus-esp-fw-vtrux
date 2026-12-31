@@ -1176,6 +1176,124 @@ static void case_s3_abort(void)
     stub_twai_dev.status = 0;
     CHECK(twai_port_abort_if_awaiting() == TWAI_PORT_BUF_AWAITING);
     CHECK(stub_twai_dev.abort_cmds == 1);
+    /* TS wins over TBS, as on the C3. */
+    stub_twai_dev.status = ST_TBS | ST_TS;
+    CHECK(twai_port_buf_state() == TWAI_PORT_BUF_TRANSMITTING);
+    CHECK(twai_port_abort_if_awaiting() == TWAI_PORT_BUF_TRANSMITTING);
+    CHECK(stub_twai_dev.abort_cmds == 1);
+}
+
+/*
+ * T17, THE BUFFER FREE BEFORE THE FRAME ENDS (Q201). The abort meets the head
+ * as it starts: TBS = 1 at once and the driver holds nothing, with TS = 1 for
+ * two more waits. Reset mode only after that, and no second abort. The head is
+ * then counted by what the bus says of it: sent; not acknowledged (a bus error);
+ * lost in arbitration.
+ */
+static void case_switch_early_free(void)
+{
+    for (int how = 0; how < 3; how++)
+    {
+        reset();
+        up(CAN_PORT_MODE_NORMAL);
+        send_ids(0x60, 1);
+        clear_log();
+        const twai_status_info_t seq[] = {
+            st(TWAI_STATE_RUNNING, 1),
+            st(TWAI_STATE_RUNNING, 1),
+            st(TWAI_STATE_RUNNING, 0),
+        };
+        stub_status(3, seq);
+        stub.status[2].bus_error_count = (how == 1) ? 1 : 0;
+        stub.status[2].arb_lost_count = (how == 2) ? 1 : 0;
+        stub_twai_dev.status = ST_TBS | ST_TS;
+        stub.status_change_at = 2;
+        stub.status_after = ST_TBS;
+        CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+        const twai_port_switch_report_t r = last();
+        CHECK(stub_twai_dev.status_at_enter == ST_TBS && stub_twai_dev.delays_at_enter == 2);
+        CHECK(stub_twai_dev.abort_cmds == 1);
+        CHECK(r.abort_wait_us == 2 * SWITCH_ABORT_WAIT_STEP_US && !r.abort_timed_out);
+        CHECK(!r.reinstalled && !r.driver_tx_stuck);
+        CHECK(r.head_sent == (how == 0) && r.head_aborted == (how != 0));
+        CHECK(r.held == (how == 0 ? 0u : 1u));
+        CHECK(s_count.tx_discarded_switch == (how == 0 ? 0u : 1u));
+    }
+}
+
+/* T17 with nothing held (Q201): a frame that the project aborted is still going
+ * out. The switch waits for its end, with no abort and nothing counted. */
+static void case_switch_nothing_held_waits(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    clear_log();
+    const twai_status_info_t seq[] = { st(TWAI_STATE_RUNNING, 0) };
+    stub_status(1, seq);
+    stub_twai_dev.status = ST_TBS | ST_TS;
+    stub.status_change_at = 3;
+    stub.status_after = ST_TBS;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    twai_port_switch_report_t r = last();
+    CHECK(stub_twai_dev.status_at_enter == ST_TBS && stub_twai_dev.delays_at_enter == 3);
+    CHECK(stub_twai_dev.abort_cmds == 0 && stub_twai_dev.enter_reset_cmds == 1);
+    CHECK(r.held == 0 && !r.head_sent && !r.head_aborted);
+    CHECK(!r.abort_timed_out && !r.reinstalled);
+    CHECK(r.abort_wait_us == 2 * SWITCH_ABORT_WAIT_STEP_US);    /* at the last look that said no */
+    CHECK(s_seen == 0 && s_count.tx_discarded_switch == 0 && s_count.switch_fallbacks == 0);
+
+    /* The buffer awaiting, or free with no frame: no wait. */
+    static const uint32_t go[] = { ST_TBS, 0 };
+    for (unsigned i = 0; i < 2; i++)
+    {
+        reset();
+        up(CAN_PORT_MODE_NORMAL);
+        clear_log();
+        stub_status(1, seq);
+        stub_twai_dev.status = go[i];
+        CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+        CHECK(stub.delay_us_total == 0 && last().abort_wait_us == 0);
+    }
+}
+
+/* It never ends: the bound, then the fallback, with nothing handed back. */
+static void case_switch_nothing_held_runs_out(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    clear_log();
+    s_resets = 0;
+    stub.on_driver_reset = count_reset;
+    const twai_status_info_t seq[] = { st(TWAI_STATE_RUNNING, 0) };
+    stub_status(1, seq);
+    stub_twai_dev.status = ST_TBS | ST_TS;
+    /* The bus goes quiet with the new install's start. */
+    stub.status_change_at = (int)(SWITCH_ABORT_WAIT_MAX_US / SWITCH_ABORT_WAIT_STEP_US) + 1;
+    stub.status_after = ST_TBS;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    twai_port_switch_report_t r = last();
+    CHECK(r.abort_timed_out && r.abort_wait_us == SWITCH_ABORT_WAIT_MAX_US && r.reinstalled);
+    CHECK(!r.driver_tx_stuck && r.held == 0 && stub_twai_dev.abort_cmds == 0);
+    CHECK(s_resets == 3 && s_count.switch_fallbacks == 1);
+    CHECK(s_seen == 0 && s_count.tx_discarded_switch == 0);
+    CHECK(twai_port_mode() == CAN_PORT_MODE_LISTEN_ONLY);
+}
+
+/* T21: the bus lost in that wait refuses the switch, as in the other one. */
+static void case_switch_nothing_held_bus_off(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    const twai_status_info_t seq[] = {
+        st(TWAI_STATE_RUNNING, 0),
+        st(TWAI_STATE_RUNNING, 0),
+        st(TWAI_STATE_RUNNING, 0),
+        st(TWAI_STATE_BUS_OFF, 0),
+    };
+    stub_status(4, seq);
+    stub_twai_dev.status = ST_TBS | ST_TS;
+    stub.status_change_at = 2;
+    stub.status_after = ST_TBS;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_ERR_INVALID_STATE);
+    CHECK(last().refused_bus_off && !last().reinstalled);
+    CHECK(stub_twai_dev.enter_reset_cmds == 0 && !s_tx_block);
 }
 
 /* T12 on the S3: the other core stalled and not reset (the user's ruling,
@@ -1721,6 +1839,10 @@ int main(void)
         { "counters_from_registers", case_counters_from_registers },
         { "ring_wraps", case_ring_wraps },
         { "s3_abort", case_s3_abort },
+        { "switch_early_free", case_switch_early_free },
+        { "switch_nothing_held_waits", case_switch_nothing_held_waits },
+        { "switch_nothing_held_runs_out", case_switch_nothing_held_runs_out },
+        { "switch_nothing_held_bus_off", case_switch_nothing_held_bus_off },
         { "s3_restart_stop", case_s3_restart_stop },
 #if TWAI_PORT_S3_PROBE
         { "s3_stall_record", case_s3_stall_record },

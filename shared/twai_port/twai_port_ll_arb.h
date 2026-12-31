@@ -48,7 +48,7 @@ static struct {
     twai_port_abort_arb_t n;
 } s_arb;
 
-/* A free buffer was seen: the open time ends here. */
+/* A free buffer was seen, TBS = 1 with TS = 0: the open time ends here. */
 static IRAM_ATTR void arb_free(void)
 {
     if (!s_arb.open)

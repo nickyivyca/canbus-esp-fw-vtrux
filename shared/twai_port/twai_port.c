@@ -725,6 +725,39 @@ static void force_done(void)
 #endif
 
 /*
+ * T17 WITH NOTHING HELD (Q201, a draft until the user's yes). An abort of the
+ * project's can have freed the buffer with its frame still going out: the
+ * driver then holds nothing, and reset mode would cut that frame. So the
+ * step waits, in the same bound, while the buffer reads "transmitting". There
+ * is no abort command, and nothing is counted: no frame of ours is left.
+ * Returns false if the wait ran out, for the fallback.
+ */
+static bool switch_wait_wire(twai_port_switch_report_t *rep, bool *ended_bus_off)
+{
+    if (twai_port_ll_buf_state() != TWAI_PORT_BUF_TRANSMITTING)
+    {
+        return true;
+    }
+    const int64_t t0 = esp_timer_get_time();
+    do
+    {
+        const int64_t waited = esp_timer_get_time() - t0;
+        twai_status_info_t st;
+        *ended_bus_off = read_status(&st) == ESP_OK && st.state != TWAI_STATE_RUNNING;
+        rep->abort_wait_us = (waited <= 0) ? 0u
+                           : (waited >= (int64_t)UINT32_MAX) ? UINT32_MAX
+                           : (uint32_t)waited;
+        if (waited >= SWITCH_ABORT_WAIT_MAX_US)
+        {
+            rep->abort_timed_out = true;
+            return false;
+        }
+        esp_rom_delay_us(SWITCH_ABORT_WAIT_STEP_US);
+    } while (twai_port_ll_buf_state() == TWAI_PORT_BUF_TRANSMITTING);
+    return true;
+}
+
+/*
  * T17, AT A SWITCH TO LISTEN-ONLY: the frames the driver holds are removed
  * while the controller is still in normal mode, with sends already refused,
  * so reset mode then meets an empty transmit buffer (the user's ruling,
@@ -787,8 +820,8 @@ static void force_done(void)
  * transmit-success event is passed up.
  *
  * THE WAIT, until the driver holds no frame and the buffer reads empty
- * (TBS = 1), is elapsed time from esp_timer, not a sum of its steps: it runs
- * on a task with interrupts on, so an interrupt or another task can run
+ * (TBS = 1 with TS = 0), is elapsed time from esp_timer, not a sum of its
+ * steps: it runs on a task with interrupts on, so an interrupt or another task can run
  * between steps, and the status read takes time of its own. abort_wait_us is
  * T19's evidence for T16 and T17 (the charge-interposer reviewer,
  * 2026-11-28), and the 1 ms bound is 1 ms of elapsed time. Both are read
@@ -825,7 +858,7 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
             return false;   /* T20: the fallback, without the wait */
         }
 #endif
-        return true;
+        return switch_wait_wire(rep, ended_bus_off);
     }
 
     /* The events up to the abort, kept for the project (T18), so the head
