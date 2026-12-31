@@ -86,7 +86,10 @@ typedef struct
      */
     gs_buf_t (*abort_if_awaiting)(void *ctx);
 
-    /* A plain read, for decisions that do not issue a command. */
+    /*
+     * A plain read, for decisions that do not issue a command. EMPTY with no
+     * driver up, so that a frame is still handed over then, and refused.
+     */
     gs_buf_t (*buf_state)(void *ctx);
 
     /*
@@ -115,7 +118,7 @@ typedef struct
     /*
      * THE RE-READ PAST THE BOUND's clock and busy-wait (spec 5.2 item 5, user
      * 2026-11-27; gi_sched.c reread_past_bound()). Used only while a withdrawn
-     * inhibit is held past item 4's 1 ms bound.
+     * inhibit is held past item 4's bound.
      *   now_us:  microseconds, monotonic. On the device esp_timer.
      *   spin_us: wait `us` microseconds without blocking, so no other task
      *            runs between two reads. On the device esp_rom_delay_us().
@@ -297,8 +300,8 @@ typedef struct
      * D6. A telemetry frame that COMPLETES GENUINELY while an abort is in
      * progress -- the measured no-op at TS = 1 -- is indistinguishable from one
      * the abort removed, because the driver reports both as TX_SUCCESS with
-     * msgs_to_tx falling to 0. The scheduler requeues it, so the page goes out
-     * twice. Harmless for a diag page and NOT harmless for the statistics, so
+     * msgs_to_tx falling to 0. The scheduler requeues it: the page goes out
+     * once more each time (Q202). Harmless for it, NOT for the statistics, so
      * this counts every departure whose cause could not be determined:
      * `aborted` and `requeued` may each include up to this many double-sends.
      * A number that states what it does not know beats one that implies
@@ -485,14 +488,14 @@ typedef struct
     /*
      * THE ABORT LOOP's state, kept across ticks so the loop does not block the
      * worker. Item 4: re-abort while the buffer is AWAITING, wait while it is
-     * TRANSMITTING, bounded at 1 ms; on the bound the inhibit stays at the head
-     * of its class and we keep trying.
+     * TRANSMITTING, bounded (GS_ABORT_BOUND_US); on the bound the inhibit stays
+     * at the head of its class and we keep trying.
      */
     bool       aborting;
     int64_t    abort_since;
     uint32_t   abort_cmds_this;
     /*
-     * A WITHDRAWN INHIBIT OUTLIVED THE 1 MS BOUND (spec 5.2 item 5, user
+     * A WITHDRAWN INHIBIT OUTLIVED THE BOUND (spec 5.2 item 5, user
      * 2026-11-26). The bound has been counted once for this abort; the loop
      * stays open and turns on every later pass until the buffer is free, with
      * nothing handed over behind it. Set by abort_step() on the pass that
@@ -501,6 +504,12 @@ typedef struct
      * reread_past_bound(). Cleared by begin_abort().
      */
     bool       abort_past_bound;
+    /*
+     * The loop was begun in an earlier arm (gs_rearm()). abort_max_us leaves it
+     * out: its start is that arm's, and the time between the two arms is not the
+     * loop's (Q201; as max_hold_us does for a carried frame, item 6).
+     */
+    bool     abort_carried;
 
     /*
      * WHICH CLASS'S COMPLETIONS ARE TIMED (spec 11, user 2026-10-12).
@@ -787,6 +796,16 @@ bool gs_verdict_pending(const gs_t *s);
  * applies to a completion not yet seen.
  */
 bool gs_timed_in_flight(const gs_t *s);
+
+/*
+ * AN ANSWER WAITS FOR THE BUFFER (Q201, user, 2026-12-31): one is
+ * queued, and only a look at the buffer can let it go. No event comes when the
+ * controller ends an aborted frame, so the worker must look again soon and not
+ * sleep until the next frame. False while a withdrawn answer is held past the
+ * item 4 bound: each pass then reads the buffer for up to 1 ms (gs_tick() step
+ * 3), and passes that follow at once would keep the core busy.
+ */
+bool gs_answer_waits(const gs_t *s);
 
 /* Is an inhibit frame outstanding? Section 10: no telemetry goes out while one
  * is, which item 7 makes a property of the scheduler rather than a rule. */

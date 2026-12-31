@@ -177,7 +177,7 @@ static void case_never_aborts_while_transmitting(void)
     ck_eq(fb_aborts_with_no_effect(), 0, "so no abort could have no effect");
 
     const gs_stats_t *st = gs_stats(&s);
-    ck_eq(st->abort_bound_hit, 0, "the 1 ms bound was not reached");
+    ck_eq(st->abort_bound_hit, 0, "the bound was not reached");
     ck_eq(fb_wire_count(), 2, "both frames reached the wire");
     ck_eq(fb_wire_id(0), ID_DIAG, "the diag finished first -- it was on the wire");
     ck_eq(fb_wire_id(1), ID_INHIBIT, "and the inhibit followed it");
@@ -825,7 +825,13 @@ static void case_requeue_at_head(void)
 }
 
 /*
- * R1. Item 4's 1 ms bound is reached. The only way there: the buffer stays
+ * Item 4's bound, 1.5 ms (Q201, user, 2026-12-31; 1 ms before). The
+ * test's own figure, so a change of gi_sched.c's GS_ABORT_BOUND_US fails here.
+ */
+#define ABORT_BOUND_US  1500
+
+/*
+ * R1. Item 4's bound is reached. The only way there: the buffer stays
  * TRANSMITTING longer than the bound, as an error-retransmit storm would, because
  * the loop correctly refuses to issue a command while transmitting and just waits.
  * The race mode gets us into that state from an abort that was authorised while
@@ -836,7 +842,7 @@ static void case_requeue_at_head(void)
  */
 static void case_abort_bound_is_reached(void)
 {
-    g_case = "R1: the 1 ms abort bound is reached and counted";
+    g_case = "R1: the abort bound is reached and counted";
     fb_reset();
     fb_set_contended(true);     /* STRESS */
     gs_t s;
@@ -857,13 +863,60 @@ static void case_abort_bound_is_reached(void)
     run(&s, 2000, 10);
     const gs_stats_t *st = gs_stats(&s);
     ck_raced(1, "the abort landed in the arbitration field");
-    ck(st->abort_bound_hit >= 1, "THE 1 MS BOUND WAS REACHED AND COUNTED");
+    ck(st->abort_bound_hit >= 1, "THE BOUND WAS REACHED AND COUNTED");
     ck_eq(fb_wire_count(), 0, "nothing has reached the wire yet");
     ck(gs_inhibit_outstanding(&s) || s.q[GS_CLASS_INHIBIT].n > 0,
        "and the inhibit is still pending, not dropped");
     /* Spec 5.2 item 5's re-read is for a withdrawn inhibit only. */
     ck_eq(fb_spins(), 0, "A PREEMPTED PAGE IS NEVER RE-READ: one read a pass");
     ck_eq(fb_clock_reads(), 0, "and the HAL's clock is not read");
+}
+
+/*
+ * Q201. The bound is 1.5 ms: an aborted page that keeps the buffer for 1.3 ms is
+ * one abort, inside the bound, and `abort_max_us` shows its length. One that
+ * keeps it for 1.7 ms reaches the bound, once. The inhibit goes first in both.
+ */
+static void case_abort_inside_the_bound(void)
+{
+    g_case = "Q201: an abort that ends 1.3 ms on is inside the bound";
+    static const int busy_us[2] = { 1300, 1700 };
+
+    for (int i = 0; i < 2; i++)
+    {
+        fb_reset();
+        fb_set_contended(true);     /* STRESS */
+        gs_t s;
+        gs_init(&s, fb_hal());
+
+        gi_frame_t d = mk(ID_DIAG, GI_TX_DIAG);
+        gs_queue_frame(&s, GS_CLASS_TELEMETRY, &d, fb_now());
+        run(&s, 50, 10);
+        ck(fb_state_now() == GS_BUF_AWAITING, "PRECONDITION: the diag is awaiting");
+
+        fb_stick_transmitting(4000);    /* it loses before it can complete */
+        fb_race_next(busy_us[i]);
+        gi_frame_t inh = mk(ID_INHIBIT, GI_TX_INHIBIT);
+        gs_queue_frame(&s, GS_CLASS_INHIBIT, &inh, fb_now());
+        fb_set_contended(false);
+        run(&s, busy_us[i] + 20, 10);
+        fb_stick_transmitting(0);       /* the next frames take one air time */
+        run(&s, 3000, 10);
+
+        const gs_stats_t *st = gs_stats(&s);
+        ck_raced(1, "the abort landed in the arbitration field");
+        ck_eq(st->abort_bound_hit, i, "THE BOUND: NOT AT 1.3 MS, ONCE AT 1.7 MS");
+        if (i == 0)
+        {
+            ck_eq(st->aborts, 1, "one abort");
+            ck(st->abort_max_us >= 1300 && st->abort_max_us < ABORT_BOUND_US,
+               "ITS WHOLE LENGTH IS IN abort_max_us");
+            ck_eq(wire_count_id(ID_DIAG), 1, "the page went out later, once");
+        }
+        ck_eq(fb_wire_id(0), ID_INHIBIT, "THE INHIBIT WENT FIRST");
+        ck_eq(st->skipped, 0, "nothing was skipped");
+        ck_eq(residual(&s, GS_CLASS_TELEMETRY), 0, "the balance closes");
+    }
 }
 
 /*
@@ -999,7 +1052,7 @@ static void case_race_between_read_and_abort(void)
     }
 
     const gs_stats_t *st = gs_stats(&s);
-    ck_eq(st->abort_bound_hit, 0, "the 1 ms bound was not reached");
+    ck_eq(st->abort_bound_hit, 0, "the bound was not reached");
     ck(fb_wire_count() >= 1, "something reached the wire");
     ck_eq(fb_wire_id(0), ID_INHIBIT, "THE INHIBIT WAS STILL FIRST");
     ck_eq(st->skipped, 0, "and nothing was skipped");
@@ -2491,7 +2544,7 @@ static void queue_marked_inhibit(gs_t *s, uint8_t marker)
 
 /*
  * The held inhibit is given up while the controller is retrying it, and the
- * pass 1 ms later finds it retrying again: the bound is reached with the frame
+ * pass at the bound finds it retrying again: the bound is reached with the frame
  * still held. The caller runs it in error active (gap 0), so THAT SAME PASS
  * re-reads for the whole 1 ms and issues nothing (reviewer, 2026-11-27: 709b69ff
  * re-read only from the pass after it). A pass between the withdrawal and the
@@ -2500,12 +2553,12 @@ static void queue_marked_inhibit(gs_t *s, uint8_t marker)
 static void bound_reached_on_a_retry(gs_t *s)
 {
     const int spins = fb_spins();
-    fb_advance(500);
+    fb_advance(ABORT_BOUND_US - 400);
     until_state(GS_BUF_TRANSMITTING);
     gs_tick(s, fb_now());
     ck_eq(fb_spins() - spins, 0, "NO RE-READ BEFORE THE BOUND");
 
-    fb_advance(500);
+    fb_advance(400);
     until_state(GS_BUF_TRANSMITTING);
     const int64_t t0 = fb_now();
     const int r0 = fb_abort_reads();
@@ -2604,7 +2657,7 @@ static void case_standdown_held_past_bound(void)
 
     bound_reached_on_a_retry(&s);
     const gs_stats_t *st = gs_stats(&s);
-    ck_eq(st->abort_bound_hit, 1, "the 1 ms bound was reached and counted");
+    ck_eq(st->abort_bound_hit, 1, "the bound was reached and counted");
 
     gi_frame_t d = mk(ID_DIAG, GI_TX_DIAG);
     gs_queue_frame(&s, GS_CLASS_TELEMETRY, &d, fb_now());
@@ -2693,7 +2746,7 @@ static void case_deadline_skip_held_past_bound(void)
 
     bound_reached_on_a_retry(&s);
     const gs_stats_t *st = gs_stats(&s);
-    ck_eq(st->abort_bound_hit, 1, "the 1 ms bound was reached and counted");
+    ck_eq(st->abort_bound_hit, 1, "the bound was reached and counted");
 
     ck_eq(passes_on_retries(&s, 3), 3 * (1 + REREAD_READS),
           "THE LOOP READ THE BUFFER AGAIN ON EVERY LATER PASS");
@@ -2853,7 +2906,7 @@ static void case_withdrawn_inhibit_count_lag(void)
  * ruling, 2026-11-27: a release or trip withdraws the answer on the latch's own
  * pass). gen_inhibit.c calls gs_withdraw_inhibits() on that pass; this is the
  * scheduler's half: the call itself makes the first abort-if-awaiting read,
- * with no wait and no gs_tick(), and the 1 ms bound is counted from it. The
+ * with no wait and no gs_tick(), and the bound is counted from it. The
  * tester's emulated case holds the answer TRANSMITTING (no other node), so that
  * comes first; then AWAITING, where that read issues the abort.
  */
@@ -2880,15 +2933,15 @@ static void case_withdrawal_reads_at_the_call(void)
     ck_eq(fb_now(), t0, "with no wait");
     ck_eq(fb_abort_cmds(), 0, "and issued nothing on a transmitting buffer");
 
-    /* The bound is counted from that read: 999 us on, not reached. */
+    /* The bound is counted from that read: 1 us before it, not reached. */
     const gs_stats_t *st = gs_stats(&s);
-    fb_advance(999);
+    fb_advance(ABORT_BOUND_US - 1);
     gs_tick(&s, fb_now());
-    ck_eq(st->abort_bound_hit, 0, "999 us after the call the bound is not reached");
+    ck_eq(st->abort_bound_hit, 0, "1499 us after the call the bound is not reached");
     ck_eq(fb_spins() - spins, 0, "so the pass did not re-read");
     fb_advance(1);
     gs_tick(&s, fb_now());
-    ck_eq(st->abort_bound_hit, 1, "1000 us after the call it is");
+    ck_eq(st->abort_bound_hit, 1, "1500 us after the call it is");
     ck(fb_spins() - spins > 0, "and that pass re-read");
 
     fb_set_unacked(false, 0);
@@ -2981,7 +3034,7 @@ static void case_reread_bounded_by_the_span(void)
 /*
  * F7 (spec 5.2 item 6, "never lost silently"; user 2026-11-26). A page is
  * being aborted for an inhibit, the first command had no effect (the race),
- * and the pass that reaches the 1 ms bound finds the page AWAITING and issues
+ * and the pass that reaches the bound finds the page AWAITING and issues
  * the command again. That command removes it 7 us later. On a0c19825 the
  * bound ended the loop on that read with the page still held, and the next
  * pass's step 1 saw the buffer free and booked the page `sent`: never on the
@@ -3019,7 +3072,7 @@ static void case_page_aborted_at_the_bound_is_requeued(void)
         fb_advance(200);
         gs_tick(&s, fb_now());
         ck_eq(held_in(&s, GS_CLASS_TELEMETRY), 1, "the page is still held");
-        fb_advance(opened + 1000 - fb_now());
+        fb_advance(opened + ABORT_BOUND_US - fb_now());
     }
     else
     {
@@ -3030,13 +3083,13 @@ static void case_page_aborted_at_the_bound_is_requeued(void)
 
         /* The pass that reaches the bound lands in a gap and issues the
          * command. */
-        fb_advance(opened + 1000 - fb_now());
+        fb_advance(opened + ABORT_BOUND_US - fb_now());
         until_state(GS_BUF_AWAITING);
         const int cmds = fb_abort_cmds();
         gs_tick(&s, fb_now());
         ck_eq(fb_abort_cmds() - cmds, 1,
               "PRECONDITION: the bound's pass issued the command");
-        ck(fb_now() - opened >= 1000, "PRECONDITION: at the bound");
+        ck(fb_now() - opened >= ABORT_BOUND_US, "PRECONDITION: at the bound");
 
         /* The command frees the buffer; the next pass sees it. */
         fb_advance(50);
@@ -3179,6 +3232,7 @@ static void all_cases(void)
     case_held_credit_spares_telemetry();
     case_requeue_at_head();
     case_abort_bound_is_reached();
+    case_abort_inside_the_bound();
     case_probe_is_preempted_by_inhibit();
     case_skip_window_boundary_exactly_one_second();
     case_race_between_read_and_abort();

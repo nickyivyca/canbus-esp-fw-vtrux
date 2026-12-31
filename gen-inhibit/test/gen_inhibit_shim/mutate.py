@@ -135,10 +135,10 @@ N6. That is the pattern worth noticing -- each round of "all mutations caught"
 has been followed by a round that found more, so a green mutation run means
 "nothing in THIS set survives", never "the suite is adequate".
 
-K21, V08, V09 and L2 are EXPECTED to survive, each for the reason at its
+K21, V08, V09, L2 and Q05 are EXPECTED to survive, each for the reason at its
 entry. Every other mutation must come back rc=1, M7 included since case 61
 (2026-11-01) and N3 since case 115 (2026-12-29), and a survivor that is not
-one of those four is a finding.
+one of those five is a finding.
 
 RETIRED (gen-inhibit implementor, port step 1b, 2026-11-01; reviewer
 2026-10-31: CAN-side mutants of can_port and twai_port belong in those
@@ -376,20 +376,25 @@ MUT = {
  #   V08  dispatch_emits() skips gi_on_tx_result() for a diag frame. Remove
  #        that and gi_on_tx_result() STILL returns early for GI_TX_DIAG, in
  #        gi_intercept.c. Nothing downstream can tell.
- #   V09  gi_tick() returns immediately in OFF. Remove that and the worker
- #        still never calls gi_tick() in OFF -- it `continue`s in its
- #        s_core.mode == GI_OFF branch, after parking and releasing the bus.
+ #   V09  removes gi_tick()'s return while no module wants the bus, and
+ #        diag_step()'s while no armed module has pages. The worker still never
+ #        calls gi_tick() while no module wants the bus: it `continue`s first.
+ #        And each module of the list has pages, so while one is armed the
+ #        pages go out anyway (spec 10; engine-monitor SPEC M8.3).
+ #
+ # V09 was caught for a short time (the run on c39dccb7, 2026-12-31): the
+ # engine monitor had no pages yet, so the mutant's pages were wrong while it
+ # was armed alone. A module with no pages would make V09 fail again.
  #
  # Kept in the set for the reason K21 is: each is a tripwire on the inner
  # guard. The day the inner one moves, the outer one stops being redundant and
  # these two start failing, which is exactly when someone needs to know.
  #
- # ONE REAL GAP IS VISIBLE IN V09 and is worth stating rather than hiding
- # behind the equivalence: gi_tick()'s OFF guard is unreachable from the
+ # ONE REAL GAP IS VISIBLE IN V09: gi_tick()'s guard is unreachable from the
  # DRIVER, but the host harness in ../gen_inhibit_host calls the pure core
- # directly and could reach it. No scenario there ticks in OFF, so nothing
- # tests what the core does if asked to. That is a host-suite gap, not a shim
- # one, and it is small -- but it is a gap and not an equivalence.
+ # directly and could reach it. No scenario there ticks with every module off,
+ # so nothing tests what the core does if asked to. That is a small gap in the
+ # host suite, not in the shim.
 
  # The `continue` that keeps a diag frame's result away from the core. Without
  # it a diag completion is reported as an inhibit's -- the dc571cb
@@ -400,9 +405,8 @@ MUT = {
   "        if (f->kind == GI_TX_DIAG || f->kind == GI_TX_PROBE)",
   "        if (f->kind == GI_TX_PROBE)")]),
 
- # Diag pages emitted in OFF. The device is meant to be silent there, not
- # merely not-inhibiting; caught by the empty allowed set every teardown
- # declares after the mode change.
+ # Diag pages emitted with every module off, when the device is meant to be
+ # silent. Survives (above).
  "V09_diag_in_off_mode": ("firmware/main/gen_inhibit_core.c", [(
   "    if (!gi_bus_wanted(st))\n    {\n        return;\n    }\n    record_errors(", "    record_errors("), (
   "    if (!pages_wanted(st))\n", "    if (0)\n")]),
@@ -781,6 +785,15 @@ MUT = {
  "P13_ours_after_a_failed_bringup": ("firmware/main/gen_inhibit.c", [(
   "            s_we_enabled_bus = false;\n            ESP_LOGE(",
   "            ESP_LOGE(")]),
+ # The wait before a teardown (spec 8.1 rows 5 and 6), case 119: P14 ends at a
+ # frame that still awaits arbitration, as before 2026-12-31; P15 aborts such a
+ # frame but does not wait for one on the wire.
+ "P14_teardown_leaves_a_waiting_frame": ("firmware/main/gen_inhibit.c", [(
+  "    while (dev_abort_if_awaiting(NULL) != GS_BUF_EMPTY\n",
+  "    while (buf_from_port(twai_port_buf_state()) == GS_BUF_TRANSMITTING\n")]),
+ "P15_teardown_waits_for_no_frame": ("firmware/main/gen_inhibit.c", [(
+  "    while (dev_abort_if_awaiting(NULL) != GS_BUF_EMPTY\n",
+  "    while (dev_abort_if_awaiting(NULL) == GS_BUF_AWAITING\n")]),
  # The engine monitor module on the shim (engine-monitor/SPEC.md, user, 2026-12-30,
  # Q188), shim_test_engmon. Its code is in that build only, so no other suite can
  # judge them. The hook: X01 to X14; the bus and the requests: X15 to X28.
@@ -910,6 +923,28 @@ MUT = {
   ("    n = gi_clamp(n + snprintf(buf + n, buflen - n,\n                     \",\\\"twai_port\\\":{",
    "    twai_port_abort_arb_counts(&s_page.arb);\n"
    "    n = gi_clamp(n + snprintf(buf + n, buflen - n,\n                     \",\\\"twai_port\\\":{")]),
+ # Nothing is loaded while the controller still sends (Q201), cases 117 and 118:
+ # Q01 step 4 does not look, Q02 the worker always waits 200 ms, Q03 it looks at
+ # every tick past the bound too, Q04 an abort of an earlier arm counts in the
+ # longest one, Q05 the buffer is read with no driver installed. Q05 IS EXPECTED
+ # TO SURVIVE: no case of any shim build runs the scheduler with the driver down
+ # and a frame to hand over (counted, 2026-12-31). The guard is a second wall.
+ "Q01_loads_while_transmitting": ("firmware/main/gi_sched.c", [(
+  "        if (s->hal->buf_state(s->hal->ctx) == GS_BUF_TRANSMITTING)\n        {\n            return;",
+  "        if (0)\n        {\n            return;")]),
+ "Q02_answer_waits_for_the_next_frame": ("firmware/main/gen_inhibit.c", [(
+  "gs_answer_waits(&s_sched)\n                                   ? 1 :",
+  "gs_answer_waits(&s_sched) && 0\n                                   ? 1 :")]),
+ "Q03_no_long_wait_past_the_bound": ("firmware/main/gi_sched.c", [(
+  "    return s->q[GS_CLASS_INHIBIT].n > 0\n"
+  "        && !(s->held && s->held_class == GS_CLASS_INHIBIT && s->aborting\n"
+  "             && s->abort_past_bound);",
+  "    return s->q[GS_CLASS_INHIBIT].n > 0;")]),
+ "Q04_carried_abort_is_counted": ("firmware/main/gi_sched.c", [(
+  "    s->abort_carried = aborting;\n", "")]),
+ "Q05_buffer_read_without_a_driver": ("firmware/main/gen_inhibit.c", [(
+  "    if (!can_is_enabled())\n    {\n        return GS_BUF_EMPTY;",
+  "    if (0)\n    {\n        return GS_BUF_EMPTY;")]),
 }
 
 
@@ -956,6 +991,10 @@ if not os.path.isfile(os.path.join(DIAGDIR, "diag_pack.c")):
     sys.exit("no pinned shared/diag at " + DIAGDIR)
 ENV = dict(os.environ, WICANDIR=WICANDIR, PYTHONDONTWRITEBYTECODE="1")
 HOST = ("run_tests.py", "passive_diff.py", "invariants.py")
+# One shim run takes about a minute on an idle machine. With the other sessions'
+# builds beside it, 300 s ran out in a healthy run and ended the whole tool
+# (2026-12-31), so the limit is only for a mutant that hangs.
+SHIM_LIMIT_S = 1200
 
 
 def make_copy(d):
@@ -983,12 +1022,12 @@ def score(d):
     if b.returncode:
         return None, b.stderr[-300:]
     r = subprocess.run(["./shim_test"], cwd=t, capture_output=True, text=True,
-                       timeout=300, env=ENV)
+                       timeout=SHIM_LIMIT_S, env=ENV)
     out = r.stdout + r.stderr
     rc = r.returncode
     # Spec 6.5's cases are in their own build, with GI_FORCE_INHIBIT on.
     f = subprocess.run(["./shim_test_forceinh"], cwd=t, capture_output=True,
-                       text=True, timeout=300, env=ENV)
+                       text=True, timeout=SHIM_LIMIT_S, env=ENV)
     out += f.stdout + f.stderr
     rc = rc or f.returncode
     # The engine monitor module's cases, in the build that has it.
@@ -998,14 +1037,14 @@ def score(d):
     rc = rc or e.returncode
     # The page of the abort-in-arbitration build (spec 12.4) is in its own too.
     f = subprocess.run(["./shim_test_abortarb"], cwd=t, capture_output=True,
-                       text=True, timeout=300, env=ENV)
+                       text=True, timeout=SHIM_LIMIT_S, env=ENV)
     out += f.stdout + f.stderr
     rc = rc or f.returncode
     # The same cases with two cores, the WiCAN Pro's configuration: only if the
     # others passed, because it takes as long as shim_test does.
     if not rc:
         q = subprocess.run(["./shim_test_pro"], cwd=t, capture_output=True,
-                           text=True, timeout=300, env=ENV)
+                           text=True, timeout=SHIM_LIMIT_S, env=ENV)
         out += q.stdout + q.stderr
         rc = q.returncode
     # THE CORE IS WHERE MOST OF THE LOGIC LIVES, so a mutation control that

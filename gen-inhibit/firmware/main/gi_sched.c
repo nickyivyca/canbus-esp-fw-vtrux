@@ -14,17 +14,18 @@
 #include "gi_sched.h"
 
 /*
- * Item 4's bound, from the user: 1 ms. The measurement put the loop's worst case
- * at 36 us over 78 trials, so 1 ms is ~28x the observed worst and is a backstop
- * rather than an operating parameter. Reaching it is counted, and the spec says
- * the inhibit then stays at the head of its class and the scheduler keeps
- * trying -- so the bound ends the LOOP, not the attempt.
+ * Item 4's bound: 1.5 ms (Q201, user, 2026-12-31; 1 ms before). It
+ * is a backstop and not an operating parameter. The loop now ends only when the
+ * aborted frame has left the wire, so it can last for the rest of that frame.
+ * Reaching the bound is counted, and the spec says the inhibit then stays at the
+ * head of its class and the scheduler keeps trying -- so the bound ends the
+ * LOOP, not the attempt.
  *
  * EXCEPT FOR A WITHDRAWN INHIBIT (spec 5.2 item 5, user 2026-11-26): its loop
  * does not end at the bound. The bound is counted once, and the loop turns on
  * every later pass until the buffer is free (gs_tick() step 3).
  */
-#define GS_ABORT_BOUND_US   1000
+#define GS_ABORT_BOUND_US   1500
 
 /*
  * THE RE-READ ON EACH PASS PAST THE BOUND (spec 5.2 item 5, user 2026-11-27,
@@ -70,9 +71,9 @@ static uint8_t cap_for(gs_class_t c)
 
 /*
  * MAY A FRAME OF THIS CLASS BE ABORTED to let an answer to 0x051 go first (spec
- * 5.2 item 3)? An aborted frame is sent again and can so go out twice (user,
- * 2026-12-30, Q198), which our own frames may. A class whose frames must go out
- * exactly once, such as a bridge's, says no here.
+ * 5.2 item 3)? It is queued again, and goes out once more for each time it wins
+ * the bus during an abort (user, 2026-12-31, Q202). Our own frames may. A class
+ * whose frames must go out exactly once, such as a bridge's, says no here.
  */
 static bool may_abort(gs_class_t c)
 {
@@ -209,6 +210,7 @@ void gs_rearm(gs_t *s, const gs_hal_t *hal, gs_class_t timed)
     s->abort_since = abort_since;
     s->abort_cmds_this = abort_cmds_this;
     s->abort_past_bound = abort_past_bound;
+    s->abort_carried = aborting;
     s->held_booked = held_booked;
     /*
      * SPEC 5.2 ITEM 6 (2026-09-29): declare the carried-over frame, because this
@@ -568,6 +570,7 @@ static void begin_abort(gs_t *s, int64_t now)
     s->abort_since = now;
     s->abort_cmds_this = 0;
     s->abort_past_bound = false;
+    s->abort_carried = false;
     s->st.aborts++;
 
     /*
@@ -674,7 +677,8 @@ static bool abort_step(gs_t *s, int64_t now)
     if (b == GS_BUF_EMPTY)
     {
         const int64_t took = now - s->abort_since;
-        if (took > 0 && (uint32_t)took > s->st.abort_max_us)
+        if (!s->abort_carried
+            && took > 0 && (uint32_t)took > s->st.abort_max_us)
         {
             s->st.abort_max_us = (uint32_t)took;
         }
@@ -806,7 +810,7 @@ void gs_tick(gs_t *s, int64_t now)
              * D6. The frame left during an abort, and the device CANNOT tell
              * whether the abort removed it or it completed on the wire -- the
              * driver reports both as TX_SUCCESS with msgs_to_tx 0. Requeueing is
-             * the safe choice for telemetry (a page sent twice is harmless; one
+             * the safe choice for telemetry (a page sent again is harmless; one
              * silently lost is not), but it means `aborted` and `requeued` may
              * include double-sends, bounded by this counter.
              */
@@ -930,6 +934,18 @@ void gs_tick(gs_t *s, int64_t now)
         {
             return;
         }
+        /*
+         * NOT WHILE THE CONTROLLER IS STILL SENDING (Q201, user,
+         * 2026-12-31). The driver can hold nothing with a frame of ours still
+         * on the wire: an abort that met it as it started. What is loaded then
+         * takes its place on the wire. The step 3 loop does not cover it: past
+         * the bound a page's loop ends, and a new arm begins with no loop. The
+         * next look is soon if an answer waits (gs_answer_waits()).
+         */
+        if (s->hal->buf_state(s->hal->ctx) == GS_BUF_TRANSMITTING)
+        {
+            return;
+        }
 
         const int64_t wait_us = now - sl->t_queued;
         if (!sl->carried
@@ -1009,7 +1025,8 @@ void gs_tick(gs_t *s, int64_t now)
  *              so the real cap is 1 ms plus the wait for the next tick.
  *              (2026-11-26: no longer for a withdrawn inhibit. Spec 5.2 item 5
  *              keeps its loop open past the bound until the buffer is free;
- *              see gs_tick() step 3.)
+ *              see gs_tick() step 3. 2026-12-31: the bound is
+ *              GS_ABORT_BOUND_US, now 1.5 ms.)
  *
  * THE CAP DOES NOT COVER THE SKIP REGIME, and an earlier revision of this
  * comment wrongly said it did. The cap limits how OLD an abort can get. The
@@ -1142,7 +1159,7 @@ gs_deadline_t gs_command_received(gs_t *s, int64_t now)
      * the scenario the skip rule was written for, inverted.
      *
      * It gets into that state three ways, all reachable: the abort loop is still
-     * freeing a telemetry frame, the 1 ms bound was hit, or the driver refused
+     * freeing a telemetry frame, item 4's bound was hit, or the driver refused
      * the frame and it was left queued for a retry. Found by the reviewing
      * session, 2026-09-27.
      */
@@ -1269,6 +1286,13 @@ bool gs_timed_in_flight(const gs_t *s)
 {
     return s->held && s->held_class == s->timed_class && !s->aborting
         && s->held_deadline_n == s->deadline_n && !credit_held(s);
+}
+
+bool gs_answer_waits(const gs_t *s)
+{
+    return s->q[GS_CLASS_INHIBIT].n > 0
+        && !(s->held && s->held_class == GS_CLASS_INHIBIT && s->aborting
+             && s->abort_past_bound);
 }
 
 bool gs_inhibit_outstanding(const gs_t *s)

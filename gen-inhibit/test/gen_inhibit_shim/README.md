@@ -95,6 +95,15 @@ counts themselves are tested in `shared/twai_port/`. Case 116, in `shim_test`,
 shows that the page has no such object without the switch. The mutants A01 to
 A04 are the can-fail.
 
+**Cases 117 and 118: nothing is loaded while the controller still sends** (Q201).
+An abort can free the buffer as its frame starts, with that frame still on the
+wire. Case 117 makes that with the fake's `twai_fake_set_early_free()`: the answer
+waits for the page's end and goes out within about 1 ms of it, with no received
+frame to wake the worker. Case 118 runs `gi_sched.c` alone against a controller of
+five variables: what the buffer reads, when an answer waits, and the longest abort
+without one from an earlier arm. The mutants Q01 to Q04 are the
+can-fail. Q05 is expected to survive: no case reaches the guard that it removes (its entry in `mutate.py`).
+
 `shim_test_pro` is `shim_test`'s sources and cases in the WiCAN Pro's
 configuration (`SHIM_TWO_CORES=1`; spec 2 and 12.4, "Per board"): two cores,
 the worker on core 1, and `vtrux/twai_port`'s ESP32-S3 register file. So
@@ -409,7 +418,7 @@ Until 2026-12-18 `BASE` defaulted to `~/gi_review`, in
 the home folder (AGENTS.md "Files and folders", user, 2026-12-17).
 
 Every mutation must come back `rc=1` except the expected survivors, K21, V08,
-V09 and L2, each with its reason at its entry in `mutate.py`. M7 survived until
+V09, L2 and Q05, each with its reason at its entry in `mutate.py`. M7 survived until
 2026-11-01 and is caught by case 61 since. N3 survived until 2026-12-29 and is
 caught by case 115 since. A mutation whose anchor does not
 match is listed and the run exits 3.
@@ -561,7 +570,7 @@ written down**, not gaps:
 |---|---|
 | `K21` | `disable_monitor()` returns early once a release has latched, so the branch K21 edits cannot run. Spec 6.2's "unconditional on SoC recovering" is enforced one level above it. |
 | `M7` | Completion is decided by `msgs_to_tx == 0`, which no leftover alert affects; and `poll_tx_completion()` runs immediately before `dispatch_emits()` in both worker paths, leaving no window for a stale `TX_FAILED`. At `ss = 0` the bit is never set on the device anyway. (Pre-1b reasoning, no longer true. On 1b the model has a window: a failed diag page's held transmit failure is taken at the next inhibit's completion, and case 61, added 2026-11-01, catches M7 there.) |
-| `V08`, `V09` | Each edits an outer guard standing in front of an inner one — `gi_on_tx_result()` returns early for `GI_TX_DIAG` on its own (in `gi_intercept.c`, `gi_ic_tx_result()`), and the worker never calls `gi_tick()` in OFF on its own (its `s_core.mode == GI_OFF` branch in `gen_inhibit.c`). |
+| `V08`, `V09` | Each edits an outer guard standing in front of an inner one — `gi_on_tx_result()` returns early for `GI_TX_DIAG` on its own (in `gi_intercept.c`, `gi_ic_tx_result()`), and the worker never calls `gi_tick()` while no module wants the bus (its `gi_bus_wanted()` branch in `gen_inhibit.c`). While a module is armed, the diag pages go out anyway, because each module has some (engine-monitor SPEC M8.3). |
 
 The four `W` mutations were added with the 2026-09-25 rulings and all four are
 caught: `0x617`'s window back on `fresh_us`, the evidence test left on the old
@@ -575,10 +584,10 @@ and the mutation starts failing — which is precisely when someone needs to
 know.
 
 **One real gap is visible inside V09 and should not hide behind the
-equivalence.** `gi_tick()`'s OFF guard is unreachable from the driver, but the
+equivalence.** `gi_tick()`'s guard is unreachable from the driver, but the
 host harness calls the pure core directly and *could* reach it. No scenario
-there ticks in OFF, so nothing tests what the core does when asked to. That is
-a host-suite gap, small but real.
+there ticks with every module off, so nothing tests what the core does when
+asked to. That is a host-suite gap, small but real.
 
 **Two of the new checks fired on their first run, and both times the check was
 wrong rather than the firmware** — worth recording, because a new invariant's
@@ -1131,6 +1140,11 @@ run on another core.
   owned there at a first arm, at a re-arm that reinstalls, and at an arm after a
   disarm. On the device the tasks wake 10 ms after that moment. After a failed
   install or start the bus is not owned, and the worker releases nothing.
+* Case 119 and mutants P14 and P15 (2026-12-31): the wait before a teardown
+  (spec 8.1 rows 5 and 6) also aborts a frame of ours that still awaits
+  arbitration. `can_disable()` waits up to a tick before the controller stops,
+  and such a frame could start in that tick. P14 leaves it there, as before; P15
+  does not wait for a frame on the wire.
 * Mutants P12 and P13: the bus is ours only after the bring-up; it stays ours
   after a failed one.
 * Mutants P01 to P11 (`mutate.py`): the worker never serves the page, or only

@@ -94,7 +94,7 @@ static int64_t g_now;
  * because a failure names the rule.
  *
  * One microsecond per call is the honest model: on the device that spin really
- * does consume time, at priority 18, which is exactly why spec 3 caps the probe
+ * does consume time, at priority 21, which is exactly why spec 3 caps the probe
  * offset at 4000 us. Determinism is unaffected -- the same sequence of calls
  * produces the same drift -- and the scale is irrelevant beside the
  * millisecond quantities everything here is measured in.

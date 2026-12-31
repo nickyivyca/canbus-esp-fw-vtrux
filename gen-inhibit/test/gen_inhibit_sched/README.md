@@ -381,3 +381,17 @@ both boards.
 
 Six mutants belong to this. One ends the loop while a command that was issued
 has no result yet. Five change the model.
+
+### 2026-12-31: the bound is 1.5 ms (Q201, user, 2026-12-31)
+
+Item 4's bound was 1 ms. The sections above that say "the 1 ms bound" or
+"1 ms limit" describe that bound. The re-read on a pass past the bound keeps
+its span of 1 ms (item 5).
+
+- `case_abort_inside_the_bound`: a page that keeps the buffer for 1.3 ms after
+  its abort does not reach the bound, and `abort_max_us` shows its length. One
+  that keeps it for 1.7 ms reaches the bound once.
+- `case_withdrawal_reads_at_the_call`: a pass 1499 us after the withdrawal does
+  not reach the bound. A pass 1500 us after it does.
+
+The mutant that puts the bound back to 1 ms is caught.
