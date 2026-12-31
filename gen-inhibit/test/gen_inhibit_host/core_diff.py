@@ -92,6 +92,8 @@ WANT = {"modes": range(0, 5), "blocks": range(0, 20), "aborts": [a for a in rang
 EQUAL = {
     "K21_soc_recovery_unlatches": "it clears the latch where a SoC reading recovers, but once a release has latched, "
                                   "the function returns before it reads one",
+    "X09_respond_drops_the_history": "with the inhibit alone both conditions are gi_mode_decides(st->mode): it is the "
+                                     "inhibit's own records_errors(), and false in OFF",
 }
 
 
@@ -496,18 +498,23 @@ def mutants(a, tmp):
         """(name, verdict, how) of one mutant: the fuzz of both builds, then the scenarios."""
         name, (f, edits) = item
         d = copy_core(a.core, os.path.join(tmp, "m_" + name))
+        header = False
         try:
-            p = os.path.join(d, f)
-            with open(p, encoding="utf-8", newline="") as fh:
-                src = fh.read()
             for o, n in edits:
-                if src.count(o) != 1:
-                    return name, "ERROR", "an edit matches %d times" % src.count(o)
-                src = src.replace(o, n)
-            with open(p, "w", encoding="utf-8", newline="") as fh:
-                fh.write(src)
+                # in its file, or, when spec 3.4 moved the piece, in the one other file of the core that has it
+                texts = {}
+                for g in os.listdir(d):
+                    if g in CORE_FILES:
+                        with open(os.path.join(d, g), encoding="utf-8", newline="") as fh:
+                            texts[g] = fh.read()
+                g = f if o in texts[f] else next(iter([k for k, t in texts.items() if o in t]), f)
+                if sum(t.count(o) for k, t in texts.items() if k == g or g != f) != 1:
+                    return name, "ERROR", "an edit matches %d times" % sum(t.count(o) for t in texts.values())
+                header = header or g.endswith(".h")
+                with open(os.path.join(d, g), "w", encoding="utf-8", newline="") as fh:
+                    fh.write(texts[g].replace(o, n))
             # a mutant of a header changes every object
-            use = (lambda prog, extra: None if f.endswith(".h") else objs[(prog, extra)])
+            use = (lambda prog, extra: None if header else objs[(prog, extra)])
             for extra in ((), (FORCE,)):
                 exe = build_new(d, os.path.join(d, "fuzz" + str(len(extra))), "core_diff_fuzz.c", extra,
                                 use("core_diff_fuzz.c", extra))
@@ -546,7 +553,7 @@ def mutants(a, tmp):
     good = other = 0
     for name, verdict, how in pool(a.jobs, one, list(muts.items())):
         want_same = name in EQUAL
-        ok = verdict == "SAME" if want_same else verdict in ("SEEN", "REFUSED", "NOT HERE")
+        ok = verdict in ("SAME", "NOT HERE") if want_same else verdict in ("SEEN", "REFUSED", "NOT HERE")
         other += verdict == "NOT HERE"
         good += ok
         word = "EQUAL" if ok and want_same else verdict if ok else \

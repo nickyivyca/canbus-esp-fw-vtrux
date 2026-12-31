@@ -279,8 +279,9 @@ echo "# \$(gcc --version | head -1); $PY \$($PY --version 2>&1)"
 M=main; [ -d firmware/main ] && M=firmware/main     # the commit's own layout (port step 0d)
 echo "# layout: $LAYOUT (WiCAN sources in \$M)"
 # The core's other sources, where the commit has one file per layer (from cc27655b, 2026-12-28;
-# the names are test/diag_host/diag_host.py's CORE_C, which test_baseline_host_run.py checks)
-LAYERS=; for f in gi_signals.c gi_intercept.c gi_inhibit.c; do [ -e \$M/\$f ] && LAYERS="\$LAYERS \$M/\$f"; done
+# the names are test/diag_host/diag_host.py's CORE_C, which test_baseline_host_run.py checks),
+# and the worker's other files (from spec 3.4's step 3, 6026b6a6)
+LAYERS=; for f in gi_signals.c gi_intercept.c gi_inhibit.c gi_inhibit_module.c gi_page.c gi_inhibit_dev.c; do [ -e \$M/\$f ] && LAYERS="\$LAYERS \$M/\$f"; done
 sha256sum \$M/gen_inhibit_core.c \$LAYERS \$M/gen_inhibit.c \$M/gi_sched.c $CANSRC \
   test/gen_inhibit_host/host_runner.c test/gen_inhibit_host/golden/stimulus.sha256
 step() { n="\$1"; shift; echo; echo "=== \$n"; "\$@"; echo "=== exit \$? (\$n)"; }

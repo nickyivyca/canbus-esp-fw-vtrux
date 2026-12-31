@@ -130,10 +130,10 @@ def core_copy(name, plant=False):
     for f in glob.glob(os.path.join(DH.MAIN, "*.h")) + DH.core_sources() + [DH.TABLE_C]:
         shutil.copy(f, d)
     if plant:
-        p = os.path.join(d, "gen_inhibit_core.c")
-        t = open(p, encoding="utf-8").read()
-        if t.count(PLANT_FROM) != 1:
+        found = [(p, t) for p in DH.core_sources(d) for t in [open(p, encoding="utf-8").read()] if PLANT_FROM in t]
+        if len(found) != 1 or found[0][1].count(PLANT_FROM) != 1:
             raise SystemExit("the plant's anchor is not in the core once: %r" % PLANT_FROM)
+        p, t = found[0]
         open(p, "w", encoding="utf-8").write(t.replace(PLANT_FROM, PLANT_TO))
     return d
 

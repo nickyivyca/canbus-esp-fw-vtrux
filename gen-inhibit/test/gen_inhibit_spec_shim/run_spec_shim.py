@@ -63,7 +63,7 @@ REPO = os.path.normpath(os.path.join(HERE, "..", ".."))   # the project folder, 
 MAIN = "firmware/main"                                     # the WiCAN sources, relative to it
 sys.path.insert(0, os.path.join(REPO, "test", "diag_host"))
 import diag_host  # noqa: E402  the core's sources, as build.sh takes them
-BUILT = [MAIN + "/gen_inhibit.c"] + [MAIN + "/" + f for f in diag_host.CORE_C] + [
+BUILT = [MAIN + "/" + f for f in ("gen_inhibit.c", "gi_page.c", "gi_inhibit_dev.c")] + [MAIN + "/" + f for f in diag_host.CORE_C] + [
          MAIN + "/gi_sched.c",
          MAIN + "/gi_diag_table.c", "test/diag_host/misfit_wrap.c",   # stage (b) batch 2
          "test/gen_inhibit_shim/shim_harness.c", "test/gen_inhibit_shim/fake_can.c",
@@ -77,7 +77,8 @@ BUILT = [MAIN + "/gen_inhibit.c"] + [MAIN + "/" + f for f in diag_host.CORE_C] +
 SHARED_BUILT = ["can_port/can_port.c", "can_port/can_stock.c", "twai_port/twai_port.c",
                 "twai_port/test/twai_fake.c", "state_copy/state_copy.c"]
 # engmon_test's (2026-12-30), in the WiCAN Pro's configuration only
-ENGMON_BUILT = [MAIN + "/gi_engmon.c", MAIN + "/gi_engmon_page.c", MAIN + "/gi_engmon_web.c"]
+ENGMON_BUILT = [MAIN + "/gi_engmon.c", MAIN + "/gi_engmon_page.c", MAIN + "/gi_engmon_web.c",
+                MAIN + "/gi_engmon_module.c", MAIN + "/gi_engmon_dev.c"]     # its adapter and its requests, spec 3.4
 # build.sh's SPEC_BOARD, and the register file it compiles for it (2026-12-29)
 BOARDS = {"wican_v3": "twai_port/twai_port_ll_esp32c3.c", "wican_pro": "twai_port/twai_port_ll_esp32s3.c"}
 WICAN_REF = os.path.join(REPO, "test", "gen_inhibit_shim", "wican_ref.py")

@@ -72,7 +72,8 @@ $CC -std=c11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-variable $CO
     ../gen_inhibit_shim/shim_harness.c ../gen_inhibit_shim/fake_can.c ../gen_inhibit_shim/fake_port.c \
     ../gen_inhibit_shim/page_copy.c \
     "$FAKE/twai_fake.c" \
-    ../../firmware/main/gen_inhibit.c $CORE_SRC ../../firmware/main/gi_sched.c \
+    ../../firmware/main/gen_inhibit.c ../../firmware/main/gi_page.c ../../firmware/main/gi_inhibit_dev.c \
+    $CORE_SRC ../../firmware/main/gi_sched.c \
     "$SHARED/can_port/can_port.c" "$SHARED/can_port/can_stock.c" \
     "$SHARED/twai_port/twai_port.c" "$SHARED/twai_port/$LL" \
     "$DIAGDIR/diag_build_id.c" $DIAG_ARGS \
