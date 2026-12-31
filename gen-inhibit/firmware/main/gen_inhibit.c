@@ -2569,8 +2569,8 @@ static void gen_inhibit_task(void *arg)
         const uint32_t rx_waiting =
             gs_timed_in_flight(&s_sched) ? can_msgs_to_rx() : 0;
         /*
-         * ONE TICK, 1 ms, WHILE AN ANSWER WAITS (Q201, a draft until the user's
-         * yes). A page that the answer aborted as it started goes on for up to
+         * ONE TICK, 1 ms, WHILE AN ANSWER WAITS (Q201, user,
+         * Q201-DATE). A page that the answer aborted as it started goes on for up to
          * its length, and nothing wakes the worker at its end. With the long
          * wait the answer then went out after the next received frame, 3 to 10
          * ms late (the tester's runs abort_arb_obd_885ec416).

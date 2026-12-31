@@ -14,7 +14,7 @@
 #include "gi_sched.h"
 
 /*
- * Item 4's bound: 1.5 ms (Q201, a draft until the user's yes; 1 ms before). It
+ * Item 4's bound: 1.5 ms (Q201, user, Q201-DATE; 1 ms before). It
  * is a backstop and not an operating parameter. The loop now ends only when the
  * aborted frame has left the wire, so it can last for the rest of that frame.
  * Reaching the bound is counted, and the spec says the inhibit then stays at the
@@ -883,8 +883,8 @@ void gs_tick(gs_t *s, int64_t now)
             return;
         }
         /*
-         * NOT WHILE THE CONTROLLER IS STILL SENDING (Q201, a draft until the
-         * user's yes). The driver can hold nothing with a frame of ours still
+         * NOT WHILE THE CONTROLLER IS STILL SENDING (Q201, user,
+         * Q201-DATE). The driver can hold nothing with a frame of ours still
          * on the wire: an abort that met it as it started. What is loaded then
          * takes its place on the wire. The step 3 loop does not cover it: past
          * the bound a page's loop ends, and a new arm begins with no loop. The
