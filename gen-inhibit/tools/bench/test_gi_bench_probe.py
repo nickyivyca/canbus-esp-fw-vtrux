@@ -34,8 +34,8 @@ FAILS = []
 RATIO = {"wican_pro": 11.0, "wican_v3": 7.25}
 LAST_SECTOR = {"wican_pro": {"ota_0": 0x4FD000, "ota_1": 0x9ED000}, "wican_v3": {"ota_0": 0x1C2000, "ota_1": 0x382000}}
 TWO = [("wifi", 23, 0), ("tiT", 18, 0), ("httpd", 5, 0), ("Tmr Svc", 1, 0), ("esp_timer", 22, 0),
-       ("IDLE0", 0, 0), ("ipc0", 24, 0), ("IDLE1", 0, 1), ("ipc1", 24, 1), ("the worker", 18, 1)]
-ONE = [("wifi", 23, 0), ("tiT", 18, None), ("httpd", 5, 0), ("Tmr Svc", 1, 0), ("IDLE", 0, 0), ("the worker", 18, 0)]
+       ("IDLE0", 0, 0), ("ipc0", 24, 0), ("IDLE1", 0, 1), ("ipc1", 24, 1), ("the worker", 21, 1)]
+ONE = [("wifi", 23, 0), ("tiT", 18, None), ("httpd", 5, 0), ("Tmr Svc", 1, 0), ("IDLE", 0, 0), ("the worker", 21, 0)]
 
 
 def check(label, ok, detail=""):
@@ -243,7 +243,8 @@ def case_tasks(B):
         B.fault("no %s task" % name, "network", tasks_with({name: None}), "tasks")
     B.fault("the HTTP server on the CAN core", "network", tasks_with({"httpd": (5, 1)}), "tasks", also=("can",))
     B.fault("another task on the CAN core", "can", tasks_with({"stock's": (5, 1)}), "tasks")
-    B.fault("the worker on core 0", "can", tasks_with({"the worker": (18, 0)}), "tasks")
+    B.fault("the worker on core 0", "can", tasks_with({"the worker": (21, 0)}), "tasks")
+    B.fault("the worker at lwIP's priority, 18", "can", tasks_with({"the worker": (18, 1)}), "tasks")
     B.fault("the CAN core's task at another priority", "can", tasks_with({"the worker": (17, 1)}), "tasks")
     B.fault("one core, no worker", "can", Device(tasks=ONE[:-1], cores=1, isr=0), "tasks", "--one-core")
     B.fault("a task without a core", "free", tasks_with({"loose": (3, None)}), "tasks")

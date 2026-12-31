@@ -88,7 +88,7 @@ import page_state as PS          # noqa: E402
 
 PAGE, ERASE = "/gi_bench", "/gi_bench_erase"
 SECTOR = 4096
-WORKER_PRIO = 18                                    # SPEC section 3
+WORKER_PRIO = 21                                    # SPEC section 3 (18 until the user's ruling on Q208)
 NET_CORE, CAN_CORE = 0, 1                           # shared/boards B12, a board with two cores
 NETWORK = ("wifi", "tiT", "httpd", "Tmr Svc")       # ESP-IDF v5.4.2's names for the four tasks
 SYSTEM_1 = ("IDLE1", "ipc1")                        # FreeRTOS's and ESP-IDF's own on core 1
