@@ -781,6 +781,15 @@ MUT = {
  "P13_ours_after_a_failed_bringup": ("firmware/main/gen_inhibit.c", [(
   "            s_we_enabled_bus = false;\n            ESP_LOGE(",
   "            ESP_LOGE(")]),
+ # The wait before a teardown (spec 8.1 rows 5 and 6), case 119: P14 ends at a
+ # frame that still awaits arbitration, as before 2026-12-31; P15 aborts such a
+ # frame but does not wait for one on the wire.
+ "P14_teardown_leaves_a_waiting_frame": ("firmware/main/gen_inhibit.c", [(
+  "    while (dev_abort_if_awaiting(NULL) != GS_BUF_EMPTY\n",
+  "    while (buf_from_port(twai_port_buf_state()) == GS_BUF_TRANSMITTING\n")]),
+ "P15_teardown_waits_for_no_frame": ("firmware/main/gen_inhibit.c", [(
+  "    while (dev_abort_if_awaiting(NULL) != GS_BUF_EMPTY\n",
+  "    while (dev_abort_if_awaiting(NULL) == GS_BUF_AWAITING\n")]),
  # The engine monitor module on the shim (engine-monitor/SPEC.md, user, 2026-12-30,
  # Q188), shim_test_engmon. Its code is in that build only, so no other suite can
  # judge them. The hook: X01 to X14; the bus and the requests: X15 to X28.

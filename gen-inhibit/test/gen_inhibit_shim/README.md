@@ -1131,6 +1131,11 @@ run on another core.
   owned there at a first arm, at a re-arm that reinstalls, and at an arm after a
   disarm. On the device the tasks wake 10 ms after that moment. After a failed
   install or start the bus is not owned, and the worker releases nothing.
+* Case 119 and mutants P14 and P15 (2026-12-31): the wait before a teardown
+  (spec 8.1 rows 5 and 6) also aborts a frame of ours that still awaits
+  arbitration. `can_disable()` waits up to a tick before the controller stops,
+  and such a frame could start in that tick. P14 leaves it there, as before; P15
+  does not wait for a frame on the wire.
 * Mutants P12 and P13: the bus is ours only after the bring-up; it stays ours
   after a failed one.
 * Mutants P01 to P11 (`mutate.py`): the worker never serves the page, or only

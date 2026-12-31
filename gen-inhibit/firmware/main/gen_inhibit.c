@@ -1258,14 +1258,18 @@ static bool controller_running(void)
  * path already waits up to 1 ms (twai_port T12). Here, in the worker, not in
  * shared/twai_port: the interposer does not need it there (VALIDATION 8).
  *
- * Only a frame on the wire (TS = 1) is waited for. Answers not yet started
- * were withdrawn just before, by withdraw_pending(), and anything still
- * waiting for arbitration is discarded by the teardown, as before. The read
- * changes nothing in the controller, so the scheduler's accounting is
- * untouched. UNSUPPORTED reads as transmitting (buf_from_port()), the
- * direction that waits; it is unreachable here (buf_from_port()). Polled in steps of
- * 2 us, as T12 does, against esp_timer, so a pass that loses the CPU still
- * ends at the bound.
+ * A FRAME THAT STILL WAITS FOR ARBITRATION IS ABORTED, at every look, as T12
+ * does at a restart (DRAFT, 2026-12-31, until the user's yes). can_disable()
+ * waits up to one tick in can_block() before the port stops the controller, so
+ * a frame left waiting could start in that tick, and the stop cut it. It can be
+ * a diag page, which withdraw_pending() does not withdraw and can even hand
+ * over, or an answer that lost arbitration. So the wait ends only when the
+ * buffer is empty, or at the bound. Nothing is handed over after it: the
+ * scheduler does not run again before the teardown.
+ *
+ * UNSUPPORTED reads as transmitting (buf_from_port()), the direction that
+ * waits; it is unreachable here. Polled in steps of 2 us, as T12 does, against
+ * esp_timer, so a pass that loses the CPU still ends at the bound.
  */
 #define GI_TEARDOWN_WAIT_US  1000
 #define GI_TEARDOWN_STEP_US  2
@@ -1277,7 +1281,7 @@ static void wait_frame_on_wire(void)
         return;                 /* no controller up, nothing on the wire */
     }
     const int64_t t0 = esp_timer_get_time();
-    while (buf_from_port(twai_port_buf_state()) == GS_BUF_TRANSMITTING
+    while (dev_abort_if_awaiting(NULL) != GS_BUF_EMPTY
            && esp_timer_get_time() - t0 < GI_TEARDOWN_WAIT_US)
     {
         esp_rom_delay_us(GI_TEARDOWN_STEP_US);
