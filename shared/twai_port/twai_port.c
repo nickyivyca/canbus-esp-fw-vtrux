@@ -725,7 +725,7 @@ static void force_done(void)
 #endif
 
 /*
- * T17 WITH NOTHING HELD (Q201, user, Q201-DATE). An abort of the
+ * T17 WITH NOTHING HELD (Q201, user, 2026-12-31). An abort of the
  * project's can have freed the buffer with its frame still going out: the
  * driver then holds nothing, and reset mode would cut that frame. So the
  * step waits, in the same bound, while the buffer reads "transmitting". There

@@ -53,7 +53,7 @@ static portMUX_TYPE s_abort_lock = portMUX_INITIALIZER_UNLOCKED;
 static IRAM_ATTR twai_port_buf_t buf_from_status(uint32_t st)
 {
     /*
-     * TS FIRST (Q201, user, Q201-DATE): TS = 1 is "transmitting"
+     * TS FIRST (Q201, user, 2026-12-31): TS = 1 is "transmitting"
      * also with TBS = 1. An abort that meets our frame as it starts frees the
      * buffer at once, while the frame is still going out. A frame loaded then
      * takes the place of the running one on the wire: error frames, lost
