@@ -245,6 +245,12 @@ if(GI_ENGINE_MONITOR)
 else()
     set(GI_EM_SUFFIX "")
 endif()
+# With the other zero point of its torque cap (engine monitor spec M6.3) it drives
+# the engine harder at the same speed, so its name says that too. By absence: an
+# image with no such mark has the default, 2100 rpm.
+if(GI_ENGINE_MONITOR AND EM_CAP_ZERO_RPM AND NOT EM_CAP_ZERO_RPM EQUAL 2100)
+    set(GI_EM_SUFFIX "_em_z23")
+endif()
 # AND THE ABORT IN THE ARBITRATION FIELD (spec 12.4; user, 2026-12-30, Q199),
 # by absence, for the fault build's reason: its CAN worker turns interrupts off
 # for up to 1 ms, so it must not be taken for the image it tests. The switch is
@@ -267,8 +273,8 @@ set(PRJ_BIN "${PROJECT_PREF}_${HW_PREF}${GI_ARM_SUFFIX}${GI_EM_SUFFIX}${GI_CORE_
 #
 # The name holds no commit (spec 12.3 item 3), so nothing in a build's tree
 # changes its length: the longest today is "wican-fw_pro" (12) with "_auto",
-# "_em", "_uni", "_flt" and "_rt", 31. With "_arb" too it would be 35, a mix that
-# no variant has. The check is kept for a mix that takes the name over 31, which
+# "_em", "_uni", "_flt" and "_rt", 31. With "_arb" too it would be 35, and with
+# "_z23" the same, mixes that no variant has. The check is kept for a mix that takes the name over 31, which
 # should produce this message instead of a static assert about a struct field.
 #
 string(LENGTH "${PRJ_BIN}" PRJ_BIN_LEN)

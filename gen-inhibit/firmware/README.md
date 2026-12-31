@@ -239,7 +239,7 @@ Not from upstream:
   (`../SPEC.md` 3.4), and `main/gm_module.h` says what a module is. Its diag
   frames, `0x7FA` and `0x7FB` (M8.3), have a generated table of their own,
   `main/gi_engmon_diag_table.c`. `-DEM_CAP_ZERO_RPM=2300` moves the zero point of
-  its torque cap (M6.3). A WiCAN OBD build with the switch stops.
+  its torque cap (M6.3): the variant `pro_engmon23`, whose name carries `_em_z23`. A WiCAN OBD build with the switch stops.
 - `vtrux_checks.json`: the project's data for the shared build checks, the
   tester's.
 - `sdkconfig.log_info`: info-level logging, layered over `sdkconfig` for
