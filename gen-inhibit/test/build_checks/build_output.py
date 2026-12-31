@@ -1138,6 +1138,10 @@ BUS_STATE_CALLERS = {
     "can_port_configure": ("can_port_stock_enable",),
     "can_port_flush_rx": ("can_port_stock_enable",),
 }
+# In an image with the engine monitor module (ENGMON_IN_ROW), the worker also installs the driver for the
+# module and releases it (spec 8.1, "The engine monitor module"; engine-monitor SPEC M8.4; user,
+# 2026-12-30, Q188). That is a function of gen_inhibit.c, allowed in such an image only.
+BUS_STATE_ENGMON = {"can_disable": ("gen_inhibit_apply_engmon",), "can_port_stock_enable": ("gen_inhibit_apply_engmon",)}
 BUS_ENABLES = ("can_enable", "can_port_stock_enable", "can_port_up")
 BUS_STATE_ABSENT = ("can_flush_rx", "can_send")
 _FUNC_RE = re.compile(r"^[0-9a-f]+ <([^>]+)>:\s*$")
@@ -1210,10 +1214,11 @@ def stock_image_rows(img):
     return out
 
 
-def stock_rows(defined, sites):
+def stock_rows(defined, sites, engmon=False):
     """[(row, ok, detail)] for the stock-feature rows, from the ELF's defined
     symbols and its call sites (call_sites over can_enable, can_disable, the
-    absent ones and WIFI_MODE_GETTER). Pure, so it is tested without a build."""
+    absent ones and WIFI_MODE_GETTER). engmon: the image is a WiCAN Pro one named for the engine
+    monitor module. Pure, so it is tested without a build."""
     out = []
     for flag, name, syms, prefixes in STOCK_FEATURES:
         hits = [x for x in syms if x in defined]
@@ -1242,7 +1247,7 @@ def stock_rows(defined, sites):
     bad = []
     for fn, allowed in sorted(BUS_STATE_CALLERS.items()):
         for caller, k in sorted(sites.get(fn, {}).items()):
-            if caller not in allowed:
+            if caller not in allowed and not (engmon and caller in BUS_STATE_ENGMON.get(fn, ())):
                 bad.append("%s from %s (%d)" % (fn, caller, k))
     present = [x for x in BUS_STATE_ABSENT if x in defined]
     seen = "; ".join("%s from %s" % (fn, ", ".join(sorted(sites.get(fn, {})))) for fn in sorted(BUS_STATE_CALLERS))
@@ -1293,7 +1298,9 @@ def check_no_stock_features(path):
                 os.path.basename(elf)), ref_missing=True)
         return
     sites = call_sites(d.stdout, tuple(BUS_STATE_CALLERS) + BUS_STATE_ABSENT + (WIFI_MODE_GETTER,))
-    for n, ok, detail in stock_rows(defined_symbols(r.stdout), sites):
+    desc = app_desc(path)
+    engmon = engmon_named(desc and desc[1]) and board_of_image(path) == ENGMON_BOARD
+    for n, ok, detail in stock_rows(defined_symbols(r.stdout), sites, engmon):
         row(n, ok, detail)
 
 
@@ -1390,28 +1397,44 @@ def check_hold_uri(path):
 ENGMON_ROW = "none of the engine monitor's code"
 # Spec 1 goal 2 and 12.3 item 3 (2026-12-29, user, Q167): "on an image without the engine
 # monitor module, none of that module's code"; "no code that can make another torque value is
-# compiled in, and a build check shows it". No image has the module yet, so every image is held
-# to it. When a variant with the module exists, this row needs to know it: a WiCAN Pro image of
-# that variant only, never a WiCAN OBD image (spec 2).
+# compiled in, and a build check shows it". Every image is held to it, but a WiCAN Pro image that is
+# named for the module: `_em` in its project_name (variant pro_engmon, GI_ENGINE_MONITOR; 2026-12-30).
+# Such an image is judged by ENGMON_IN_ROW in place of this row: it must be for the WiCAN Pro, never the
+# WiCAN OBD (spec 1 goal 2, spec 2), and it must have the module, so the name tells the truth.
 #
-# Two readings, and either one fails the row:
+# Three readings, and any one fails this row:
 #   the ELF     a source file symbol gi_engmon*, or a defined em_* symbol: the module's functions
 #               as gi_engmon.h names them. The linker keeps an object's file symbol with any code
 #               of it, so code called by another name, or static, is found too
 #   the build   a compile that read a gi_engmon*.c, by the build's own record (ninja -t deps),
 #               also if the linker then dropped all of it, because nothing called it
+#   the hooks   its code in the files that every image shares: a symbol with `engmon` in its name, or
+#               the text "engine_monitor" in the image (its requests, its page object, its reasons)
 # A header alone is no code and does not fail it.
 # The ELF is the image's own by its hash (shared/tools R1), or the row has no reference.
 ENGMON_FILE = "gi_engmon"
 ENGMON_PREFIX = "em_"
 ENGMON_NOT_ITS = ("em_base_reg_lut",)       # ESP-IDF's ROM linker script, in every image of both chips
+ENGMON_IN_ROW = "the engine monitor module, in a WiCAN Pro image named for it"
+ENGMON_IN_NAME = "em"
+ENGMON_BOARD = "wican_pro"
+ENGMON_MAIN = "gi_engmon.c"                 # the module itself; the other sources are its page and its requests
+ENGMON_HOOK, ENGMON_TEXT = "engmon", b"engine_monitor"
 
 
-def engmon_row(nm_text, compiled):
-    """(row, ok, detail) from `nm -a --defined-only` of the ELF and the paths that the build's
-    compiles read, None where that cannot be read. ok None: no reference. Pure, so it is tested
-    without a build (test_engmon_row.py)."""
+def engmon_named(project):
+    """Whether an image's project_name says that it has the module"""
+    return project is not None and ENGMON_IN_NAME in project.split("_")
+
+
+def engmon_row(nm_text, compiled, img=b"", project=None, board=None):
+    """(row, ok, detail) from `nm -a --defined-only` of the ELF, the paths that the build's
+    compiles read, the image's bytes, its project_name and its board by its header's chip; None where
+    one cannot be read. ok None: no reference. Pure, so it is tested without a build
+    (test_engmon_row.py)."""
     bad = []
+    if engmon_named(project):
+        return engmon_in_row(nm_text, compiled, project, board)
     if nm_text is not None:
         syms = [ln.split() for ln in nm_text.splitlines()]
         files = sorted({s[-1] for s in syms if len(s) >= 3 and s[1] == "a" and s[-1].startswith(ENGMON_FILE)})
@@ -1427,14 +1450,38 @@ def engmon_row(nm_text, compiled):
                       if os.path.basename(p).startswith(ENGMON_FILE) and not p.endswith((".h", ".hpp"))})
         if src:
             bad.append("the build compiled %s" % ", ".join(src))
+    if nm_text is not None:
+        hooks = sorted({s[-1] for s in syms if len(s) >= 3 and ENGMON_HOOK in s[-1] and s[1] != "a"})
+        if hooks:
+            bad.append("a shared file has its code: %s" % ", ".join(hooks[:4]))
+    if img and ENGMON_TEXT in img:
+        bad.append("the image has the text %r" % ENGMON_TEXT.decode())
     if bad:
-        return ENGMON_ROW, False, "; ".join(bad)
-    missing = [w for w, x in (("the ELF's symbols", nm_text), ("the build's record of its compiles", compiled))
+        return ENGMON_ROW, False, "; ".join(bad) + "; and project_name %r has no _%s" % (project, ENGMON_IN_NAME)
+    missing = [w for w, x in (("the ELF's symbols", nm_text), ("the build's record of its compiles", compiled), ("the image", img is not None))
                if not x]
     if missing:
         return ENGMON_ROW, None, "cannot read %s" % " or ".join(missing)
-    return ENGMON_ROW, True, "no %s* source is compiled or linked, and no %s* symbol is defined" % (
+    return ENGMON_ROW, True, "no %s* source is compiled or linked, no %s* symbol is defined, and no shared file has its hooks" % (
         ENGMON_FILE, ENGMON_PREFIX)
+
+
+def engmon_in_row(nm_text, compiled, project, board):
+    """engmon_row for an image whose name has the module's token"""
+    if board != ENGMON_BOARD:
+        return ENGMON_IN_ROW, False, "project_name %r names the module, and the image is for %s: only a WiCAN Pro image may have it" % (
+            project, board or "no WiCAN board")
+    missing = [w for w, x in (("the ELF's symbols", nm_text), ("the build's record of its compiles", compiled)) if not x]
+    if missing:
+        return ENGMON_IN_ROW, None, "cannot read %s" % " or ".join(missing)
+    syms = [ln.split() for ln in nm_text.splitlines()]
+    linked = any(len(s) >= 3 and s[1] == "a" and s[-1] == ENGMON_MAIN for s in syms)
+    built = any(os.path.basename(p) == ENGMON_MAIN for p in compiled)
+    if not linked or not built:
+        return ENGMON_IN_ROW, False, "project_name %r names the module, and %s is not %s" % (
+            project, ENGMON_MAIN, " and not ".join([w for w, x in (("compiled", built), ("linked", linked)) if not x]))
+    return ENGMON_IN_ROW, True, "a WiCAN Pro image, project_name %r, with %s" % (
+        project, ", ".join(sorted({s[-1] for s in syms if len(s) >= 3 and s[1] == "a" and s[-1].startswith(ENGMON_FILE)})))
 
 
 def compiled_paths(build_dir, run=subprocess.run):
@@ -1467,7 +1514,13 @@ def check_no_engine_monitor(path, run=subprocess.run):
     if tools is not None:
         r = run((tools[0], "-a", "--defined-only", elf), capture_output=True, text=True)
         text = r.stdout if r.returncode == 0 else None
-    n, ok, detail = engmon_row(text, compiled_paths(os.path.dirname(os.path.abspath(path)), run))
+    try:
+        with open(path, "rb") as fh:
+            img = fh.read()
+    except OSError:
+        img = None
+    desc = app_desc(path) if img else None
+    n, ok, detail = engmon_row(text, compiled_paths(os.path.dirname(os.path.abspath(path)), run), img, desc and desc[1], board_of_image(path) if img else None)
     if not own:
         detail += "; the file beside the image is not its ELF, by the hash in the image"
     row(n, ok, detail, ref_missing=ok is None)

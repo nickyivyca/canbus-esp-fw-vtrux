@@ -397,6 +397,17 @@ def stock_checks():
         r = rows(sites=sites)
         out.append(("stock_rows: %s from %s fails the bus-state row, naming it" % (fn, caller),
                     r[BO.BUS_STATE_ROW][0] is False and caller in r[BO.BUS_STATE_ROW][1]))
+    # an image with the engine monitor module (2026-12-30, spec 8.1, engine-monitor SPEC M8.4): the worker's
+    # function for it installs and releases the driver, in such an image only, and nothing more is allowed
+    em = dict(PRODUCT_SITES, can_disable=dict(PRODUCT_SITES["can_disable"], gen_inhibit_apply_engmon=1),
+              can_port_stock_enable=dict(PRODUCT_SITES["can_port_stock_enable"], gen_inhibit_apply_engmon=1))
+    judged = lambda sites, engmon: {n: ok for n, ok, _d in BO.stock_rows(base, sites, engmon)}[BO.BUS_STATE_ROW]     # noqa: E731
+    out.append(("stock_rows: the module's image may install and release the driver for it", judged(em, True) is True))
+    out.append(("stock_rows: ... and an image without the module may not", judged(em, False) is False))
+    for fn, caller in (("can_port_up", "gen_inhibit_apply_engmon"), ("can_disable", "em_web_arm"), ("can_port_stock_enable", "em_tick"),
+                       ("can_port_flush_rx", "gen_inhibit_apply_engmon")):
+        out.append(("stock_rows: in the module's image too, %s from %s fails the bus-state row" % (fn, caller),
+                    judged(dict(em, **{fn: dict(em[fn], **{caller: 1})}), True) is False))
     for absent in BO.BUS_STATE_ABSENT:
         r = rows({absent})
         out.append(("stock_rows: %s in the image fails the bus-state row" % absent,

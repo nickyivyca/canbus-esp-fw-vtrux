@@ -120,6 +120,9 @@ truck. `shared/models/engine/engine.md` says how well it matches the truck.
 - **Separate from the inhibit's:** user, Q140.
 - **The requests, the status and items 4 to 6:** user, Q188, 2026-12-30, on the implementor's
   proposal.
+- **`bus_lost`:** user, Q196, 2026-12-30. The first five reasons did not cover a bus that the
+  device loses while the module is armed. The module cannot run without the bus, and the user
+  must see why it is off. It is not a trip, because the module itself found no fault.
 - **`monitors_done` is a count:** the two bits have never differed in the logs, so which one
   is the catalyst is not known (M2).
 - **No upload while armed:** the module transmits torque, so the inhibit's reason holds for it
