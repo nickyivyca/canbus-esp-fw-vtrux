@@ -60,9 +60,9 @@ static const char *TAG = "gen_inhibit";
  * Priority. wican-fw's can_rx_task and can_tx_task run at 5; the WiFi driver
  * task is 23. We sit above the wican tasks so their queue work cannot delay a
  * response, and below WiFi so we do not starve the stack we depend on for
- * recovery.
+ * recovery. TRIAL, NOT FOR MERGE: 20, was 18, lwIP's own (SPEC 3).
  */
-#define GEN_INHIBIT_TASK_PRIO   18
+#define GEN_INHIBIT_TASK_PRIO   20
 #define GEN_INHIBIT_STACK       (1024 * 4)
 
 /*
