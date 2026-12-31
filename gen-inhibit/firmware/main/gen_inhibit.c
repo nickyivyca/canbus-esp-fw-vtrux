@@ -2272,8 +2272,8 @@ static void gen_inhibit_task(void *arg)
              * `timed` only spares the clock read where nothing is.
              */
             const gi_mode_t decide_mode = s_core.mode;
-            gm_on_rx(&s_core, GM_PORT_VEHICLE, rx.extd, rx.identifier,
-                     rx.data_length_code, rx.data, t_rx, &em, &ev);
+            gi_on_frame(&s_core, rx.identifier, rx.data_length_code, rx.data,
+                        t_rx, &em, &ev);
             const bool timed = (rx.identifier == GI_VCM_ID)
                                && gi_mode_decides(decide_mode);
             const int64_t t_decided = timed ? esp_timer_get_time() : t_rx;
