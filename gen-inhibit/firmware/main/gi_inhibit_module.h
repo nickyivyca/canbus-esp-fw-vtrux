@@ -1,8 +1,7 @@
 /*
  * gi_inhibit_module -- the inhibit as a module of the shared part (spec 3.4).
  *
- * The adapter between gm_module.h's struct and the inhibit (gi_inhibit.h). Its
- * code is in gen_inhibit_core.c.
+ * The adapter between gm_module.h's struct and the inhibit (gi_inhibit.h).
  */
 #ifndef GI_INHIBIT_MODULE_H
 #define GI_INHIBIT_MODULE_H
