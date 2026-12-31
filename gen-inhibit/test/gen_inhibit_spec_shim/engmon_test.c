@@ -1219,7 +1219,7 @@ static void em_diag_names(void)
     T.scan = 0; T.b7 = 1; drive(S); bad += !is("off_reason", "passed");
     truck(); T.monitors = true; drive(0.3);                                     /* the bits back to 0 */
     static const char *const MODE[] = { "mode=dry_run", "mode=until_passed" };
-    for (int i = 0; i < 2; i++) { post(ARM, MODE[i]); bad += drive_until("run", "true", 3.0) < 0; T.rpm = 1700; drive(S); T.rpm = 1950; drive(S); T.rpm = 1800; }
+    for (int i = 0; i < 2; i++) { post(ARM, MODE[i]); bad += drive_until("run", "true", 3.0) < 0; T.rpm = 1700; drive(S); T.rpm = 1951; drive(S); T.rpm = 1800; }
     post(DISARM, NULL); drive(S); bad += !is("off_reason", "request");
     post(ARM, MODE[1]); drive(0.2); T.key = 0; drive(S); bad += !is("off_reason", "key_off");
     T.key = 1; drive(0.2);
@@ -1248,6 +1248,7 @@ static void em_diag_names(void)
         drive(S);
     }
     post(DISARM, NULL); drive(S); bad += !is("trip", "intercept");              /* off, with its trip still on the page */
+    T.rpm = 2152; drive(S);                                                     /* a cap of -8.667 Nm; 1951 rpm above gives 24.833 */
     T.rpm = -3; drive(S); bad += !is("engine_rpm", "-3");                       /* 0x054 can say it; the frame says 0 */
     SAY("%d states not reached (want 0)", bad);
     judge(cs, "states", bad == 0, D);

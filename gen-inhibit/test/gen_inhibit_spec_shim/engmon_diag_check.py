@@ -121,7 +121,11 @@ def judge_frames(case, frames, decode, table):
     seen = collections.defaultdict(set)
     if not own:
         return [], seen
-    pages = decode([(f.t / 1e6, f.id, f.data) for f in own])
+    try:
+        pages = decode([(f.t / 1e6, f.id, f.data) for f in own])
+    except Exception as e:      # noqa: BLE001  gi_diag refuses a schema byte that no DBC of the module states
+        return [(case, "diag_same", False, "not decodable: %s; the first 0x7FA is %s" % (
+            type(e).__name__, next((f.data for f in own if f.id == 0x7FA), "missing")))], seen
     bad, form, why = [], [], []
     for f, sig in zip(own, pages):
         if f.dlc != 8 or f.ext or f.rtr or (f.id == 0x7FA and (unused_bits(f.data) or f.data[:2] != "01")):
@@ -258,7 +262,7 @@ def selftest():
         chk("%s wrong fails" % what, got == [False, True, True], got)
     chk("the off reason wrong fails, by its own line", verdicts(b(4, 2), values()) == [True, False, True], verdicts(b(4, 2), values()))
     chk("the off reason that the page gives now passes", verdicts(b(4, 2), values(), why="key_off") == OK3)
-    chk("a schema byte 2 fails", verdicts_raise(lambda: verdicts(b(0, 2), values())))
+    chk("a schema byte 2 fails", verdicts(b(0, 2), values()) == [False], verdicts(b(0, 2), values()))
     chk("a bit that is not used set fails", verdicts(b(2, 0b10111), values())[2] is False)
     chk("another DLC fails", verdicts(status, values(), dlc=7)[2] is False)
     chk("an extended ID fails", verdicts(status, values(), ext=True)[2] is False)
@@ -291,14 +295,6 @@ def selftest():
     chk("a page while both are off fails", ok(rounds(seven, 1.2 / 7) + rounds(seven, 1.2 / 7, 15500000, 1))[2] is False)
     print("%d failed" % fails[0])
     return 1 if fails[0] else 0
-
-
-def verdicts_raise(fn):
-    """Whether fn() refuses, or judges the frame as not decodable."""
-    try:
-        return fn()[0] is False
-    except Exception as e:      # noqa: BLE001  gi_diag refuses a schema byte that no DBC states
-        return type(e).__name__ == "UnknownSchema"
 
 
 def main():

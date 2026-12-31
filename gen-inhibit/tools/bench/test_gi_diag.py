@@ -262,7 +262,12 @@ def t1():
 def t_engmon():
     """The engine monitor's frames (engine-monitor SPEC M8.3; user, 2026-12-31, Q204), on this repo's own DBC of them.
     The bytes are written by hand from engmon_diag_schema.md."""
-    em, own = G.engmon_schemas(REPO), G.SchemaSet.from_git(REPO)
+    own = G.SchemaSet.from_git(REPO)
+    try:
+        em = G.engmon_schemas(REPO)
+    except G.DiagError as e:
+        check("engmon: the set builds from this repo's history", lambda: False, "refused: %s" % e)
+        return
     check("engmon: one schema, version 1", lambda: em.head_version == 1 and em.get(1).version == 1)
     status, values = (0x7FA, "0102060001020A06"), (0x7FB, "A406DD1E9BD23D00")
     first = [(0.0, *values), (0.1, *status), (0.2, *values)]
