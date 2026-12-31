@@ -123,7 +123,7 @@ def wire(case, seconds=60.0, abort=True, resend=True, latency=60.0, gap_every=0,
 def counts(dev, **kw):
     out = {"skipped": dev["skipped"], "in_arbitration": dev["in_arbitration"], "ran_out": 0, "aborted": dev["aborted"],
            "requeued": dev["aborted"], "dropped": 0, "aborts": dev["aborted"], "abort_cmds": dev["aborted"], "abort_bound_hit": 0,
-           "longest_free_us": 400}
+           "longest_free_us": 400, "longest_free_us_before": 120}
     out.update(kw)
     return out
 
@@ -255,6 +255,10 @@ def judging():
           [c[2] for c in AB.twice(three + [(10.2, 0x7F1, "0102030405060708")])] == [3])
     check("loses: a buffer free after 1001 us fails", verdict("loses", dev_kw={"longest_free_us": 1001})[0] == "FAIL")
     check("loses: after 1000 us it passes", verdict("loses", dev_kw={"longest_free_us": 1000})[0] == "PASS")
+    old = {"longest_free_us": 5000, "longest_free_us_before": 5000}
+    check("loses: a time over 1000 us from before the case is VOID", verdict("loses", dev_kw=old)[0] == "VOID")
+    check("loses: one that rose in the case fails", verdict("loses", dev_kw=dict(old, longest_free_us=5001))[0] == "FAIL")
+    check("wins: that time is not judged", verdict("wins", dev_kw=old)[0] == "PASS")
     v, why, an, _dev = verdict("wins", latency=300.0)
     check("wins: a worker later than the one tail frame gives no abort, so VOID", v == "VOID", (v, why, an["classes"]))
     v, _why, an, dev = verdict("loses", gap_every=3)
@@ -277,6 +281,11 @@ def the_page():
     q = dict(d, skipped=5, abort_cmds=12, aborts=8)
     x = AB.delta(d, q)
     check("their differences over a case", (x["skipped"], x["commands_after_a_first"], x["in_arbitration"]) == (1, 2, None), x)
+    a = AB.device(dict(p, twai_port={"aborts_in_arbitration": 10, "waits_ran_out": 1, "free_max_us": 90}))
+    b = AB.device(dict(p, twai_port={"aborts_in_arbitration": 260, "waits_ran_out": 3, "free_max_us": 130}))
+    x = AB.delta(a, b)
+    check("T23's figures by their names on the page", (x["in_arbitration"], x["ran_out"], x["longest_free_us"], x["longest_free_us_before"])
+          == (250, 2, 130, 90), x)
     check("no reading, no figures", AB.device(None) is None and AB.delta(None, d) is None)
 
 
@@ -307,8 +316,14 @@ MUTANTS = [
     ("wins: a page after the answer stays in the count", 'n - c["after"]))', "n))"),
     ("wins: a page twice does not count", 'max(an["twice"], n - c["after"])', 'n - c["after"]'),
     ("the count is not judged", "            if sure < WANT:\n", "            if False:\n"),
-    ("the time to a free buffer is not judged", 'dev["longest_free_us"] > FREE_US', "False"),
-    ("1000 us is too long", 'dev["longest_free_us"] > FREE_US', 'dev["longest_free_us"] >= FREE_US'),
+    ("the time to a free buffer is not judged", 'elif case == "loses" and dev["longest_free_us"] > FREE_US:', "elif False:"),
+    ("1000 us is too long", 'elif case == "loses" and dev["longest_free_us"] > FREE_US:',
+     'elif case == "loses" and dev["longest_free_us"] >= FREE_US:'),
+    ("a time from before the case fails it", ' and dev["longest_free_us"] == dev["longest_free_us_before"]:', " and False:"),
+    ("a time that rose is taken as one from before", 'dev["longest_free_us"] == dev["longest_free_us_before"]:', 'dev["longest_free_us_before"]:'),
+    ("T23's count by another name", '"aborts_in_arbitration"', '"in_arbitration"'),
+    ("T23's waits by another name", '"waits_ran_out"', '"ran_out"'),
+    ("T23's time by another name", '"free_max_us"', '"free_us"'),
     ("the bound is not judged", "        if over > 0:\n", "        if False:\n"),
     ("the waits that ran out are not taken off", '- (dev["ran_out"] or 0)', "- 0"),
     ("a VOID outranks a FAIL", "    if fails:\n        return", "    if fails and not voids:\n        return"),
