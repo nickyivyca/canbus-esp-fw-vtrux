@@ -442,6 +442,55 @@ static void case_reinstall(void)
     CHECK(counted(2, 1));
 }
 
+/* The first abort of a frame that is then left in the buffer: its time is open. */
+static void open_time(uint32_t id)
+{
+    twai_fake_set_arb_loss(TWAI_FAKE_ARB_LOSS_KEPT);
+    frame_awaits(id);
+    abort_at_entry(100, LOSE);
+    adv(LOSE);
+    CHECK(twai_port_buf_state() == TWAI_PORT_BUF_AWAITING);
+}
+
+static void case_teardown(void)
+{
+    twai_message_t m = msg(0x1FF);
+    g_case = "T23: a teardown drops a time that has not ended: no read after it gives a figure";
+    up();
+    open_time(0x100);
+    CHECK(twai_port_teardown() == ESP_OK);
+    adv(5000);
+    CHECK(twai_port_install() == ESP_OK);
+    CHECK(twai_port_buf_state() == TWAI_PORT_BUF_EMPTY);
+    CHECK(the_abort() == TWAI_PORT_BUF_EMPTY);
+    CHECK(counts().free_max_us == 0);
+
+    g_case = "T23: nor does the first frame after it";
+    open_time(0x101);
+    CHECK(twai_port_teardown() == ESP_OK);
+    adv(5000);
+    CHECK(twai_port_install() == ESP_OK);
+    CHECK(twai_port_send(&m, 0) == ESP_OK);
+    CHECK(counts().free_max_us == 0);
+    adv(AIR);
+
+    g_case = "T23: a mode change that tears down (T4) drops it too";
+    open_time(0x102);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    adv(5000);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
+    CHECK(twai_port_buf_state() == TWAI_PORT_BUF_EMPTY);
+    CHECK(counted(3, 0) && counts().free_max_us == 0);
+
+    g_case = "T23: and the next frame's time is its own";
+    twai_fake_set_arb_loss(TWAI_FAKE_ARB_LOSS_ABORTED);
+    frame_awaits(0x103);
+    abort_at_entry(100, LOSE);
+    adv(LOSE);
+    CHECK(twai_port_buf_state() == TWAI_PORT_BUF_EMPTY);
+    CHECK(NEAR(counts().free_max_us, LOSE));
+}
+
 static void case_restart_stop(void)
 {
     can_port_restart_report_t r;
@@ -506,6 +555,7 @@ static const struct { const char *name; void (*fn)(void); } CASES[] = {
     {"t23_each_frame", case_each_frame},
     {"t23_free_time", case_free_time},
     {"t23_reinstall", case_reinstall},
+    {"t23_teardown", case_teardown},
     {"t23_restart_stop", case_restart_stop},
 #ifdef PORT_ON_S3
     {"t23_kept_switch", case_kept_switch},

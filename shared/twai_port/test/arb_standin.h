@@ -23,6 +23,7 @@ twai_port_buf_t t23_buf_state(void);
 esp_err_t t23_send(const twai_message_t *m, TickType_t wait);
 esp_err_t t23_send_tagged(const twai_message_t *m, TickType_t wait, uint32_t tag);
 esp_err_t t23_install(void);
+esp_err_t t23_teardown(void);
 esp_err_t t23_restart_stop(can_port_restart_report_t *out);
 esp_err_t t23_set_mode(can_port_mode_t mode);
 
@@ -34,6 +35,7 @@ esp_err_t t23_set_mode(can_port_mode_t mode);
 #define twai_port_send                  t23_send
 #define twai_port_send_tagged           t23_send_tagged
 #define twai_port_install               t23_install
+#define twai_port_teardown              t23_teardown
 #define twai_port_restart_stop          t23_restart_stop
 #define twai_port_set_mode              t23_set_mode
 #endif

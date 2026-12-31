@@ -316,7 +316,8 @@ T23_BROKEN_C3 := "no wait" "no abort" "every abort waits" "the first frame only"
                  "the ran-out wait not counted" "the time from the last abort" "the time from the call" \
                  "the time ends at a state read only" "the time ends at an abort only" \
                  "the time ends at any read" "the time runs past the next frame" "the last time kept" \
-                 "the counts cleared at an install" "the restart stop waits"
+                 "the counts cleared at an install" "an open time kept at a teardown" \
+                 "an open time ended at a teardown" "an open time kept at a mode change" "the restart stop waits"
 T23_BROKEN_S3 := $(T23_BROKEN_C3) "the kept-driver switch waits"
 
 $(OUT)/test_arb_standin_c3: test_arb_on_fake.c arb_standin.c arb_standin.h $(FAKE) $(PORT) ../twai_port_ll_esp32c3.c

@@ -11,6 +11,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "hal/twai_ll.h"
+#include "twai_fake.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -157,6 +158,18 @@ esp_err_t t23_install(void)
     return twai_port_install();
 }
 
+static void drop_time(void)
+{
+    if (!broken("an open time kept at a teardown")) { s_open = false; }
+    if (broken("an open time ended at a teardown")) { s_open = true; end_time(); }
+}
+
+esp_err_t t23_teardown(void)
+{
+    if (s_open) { drop_time(); }
+    return twai_port_teardown();
+}
+
 esp_err_t t23_restart_stop(can_port_restart_report_t *out)
 {
     if (broken("the restart stop waits")) { (void)t23_abort_if_awaiting(); }
@@ -165,8 +178,12 @@ esp_err_t t23_restart_stop(can_port_restart_report_t *out)
 
 esp_err_t t23_set_mode(can_port_mode_t mode)
 {
+    const int installs = twai_fake_install_count();
+    esp_err_t e;
     if (broken("the kept-driver switch waits")) { (void)t23_abort_if_awaiting(); }
-    return twai_port_set_mode(mode);
+    e = twai_port_set_mode(mode);
+    if (s_open && twai_fake_install_count() != installs && !broken("an open time kept at a mode change")) { drop_time(); }
+    return e;
 }
 
 void t23_counts(twai_port_abort_arb_t *out) { *out = s_counts; }
