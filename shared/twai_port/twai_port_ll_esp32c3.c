@@ -63,9 +63,13 @@ static IRAM_ATTR twai_port_buf_t buf_from_status(uint32_t st)
     return TWAI_PORT_BUF_AWAITING;
 }
 
+#include "twai_port_ll_arb.h"           /* T23, test only: ARB_, else empty */
+
 twai_port_buf_t twai_port_buf_state(void)
 {
-    return buf_from_status(twai_ll_get_status(TWAI_LL_GET_HW(0)));
+    const twai_port_buf_t seen = buf_from_status(twai_ll_get_status(TWAI_LL_GET_HW(0)));
+    ARB_STATE_READ(seen);
+    return seen;
 }
 
 /*
@@ -97,6 +101,7 @@ IRAM_ATTR twai_port_buf_t twai_port_abort_if_awaiting(void)
 
     taskENTER_CRITICAL(&s_abort_lock);
     seen = buf_from_status(twai_ll_get_status(hw));
+    ARB_WAIT(hw, seen);
     if (seen == TWAI_PORT_BUF_AWAITING)
     {
         twai_ll_set_cmd_abort_tx(hw);
@@ -149,6 +154,7 @@ IRAM_ATTR esp_err_t twai_port_restart_stop(can_port_restart_report_t *r)
     {
         return ESP_ERR_INVALID_ARG;
     }
+    ARB_OFF();                  /* T23 build: T12's aborts are T8's, no wait */
     r->clock_on        = (REG_READ(SYSTEM_PERIP_CLK_EN0_REG) & SYSTEM_TWAI_CLK_EN) != 0;
     r->held_in_reset   = (REG_READ(SYSTEM_PERIP_RST_EN0_REG) & SYSTEM_TWAI_RST) != 0;
     r->was_in_reset    = false;
@@ -260,4 +266,5 @@ void twai_port_ll_build_marks(void)
 #if defined(TWAI_PORT_S3_PROBE) && TWAI_PORT_S3_PROBE
     __asm__ volatile("" : : "r"(twai_port_s3_probe_build) : "memory");
 #endif
+    ARB_MARK();
 }

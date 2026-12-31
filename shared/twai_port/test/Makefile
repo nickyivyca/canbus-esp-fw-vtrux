@@ -11,7 +11,8 @@
 #   make -C shared/twai_port/test switch-knobs  # the real switch on every unmeasured knob (a report)
 #   make -C shared/twai_port/test t22-standins  # the T22 cases fail on each broken core check
 #   make -C shared/twai_port/test standby-standins  # T4's standby cases fail on each broken order
-#   make -C shared/twai_port/test host-switch-refused  # an ESP-IDF build refuses TWAI_PORT_HOST_SWITCH (needs ESP-IDF exported)
+#   make -C shared/twai_port/test t23-standins  # the T23 cases fail on each broken abort in the arbitration field
+#   make -C shared/twai_port/test host-switch-refused # an ESP-IDF build refuses TWAI_PORT_HOST_SWITCH (needs ESP-IDF exported)
 #   make -C shared/twai_port/test switch-rows  # the build-switch table (R20), with its can-fails
 #
 # Binaries go to the worktree's scratch/ (AGENTS.md, "Files and folders");
@@ -28,7 +29,7 @@ INC    := -Iinclude -Ihost -I. -I../include -I../../can_port/include
 FAKE := twai_fake.c twai_fake.h include/driver/twai.h include/hal/twai_ll.h \
         $(wildcard include/soc/*.h) host/esp_rom_sys.h host/esp_timer.h host/esp_cpu.h
 PORT := ../twai_port.c ../include/twai_port.h ../../can_port/include/can_port.h \
-        $(wildcard host/*.h host/*/*.h) host_platform.c
+        $(wildcard ../twai_port_ll*.h) $(wildcard host/*.h host/*/*.h) host_platform.c
 
 PORT_BUILDS := test_port_on_fake_c3 test_port_on_fake_s3 test_port_on_fake_other test_port_on_fake_s3probe
 
@@ -42,9 +43,16 @@ CORE_BUILDS := test_core_on_fake_two test_core_on_fake_one_s3 test_core_on_fake_
 STANDBY_BUILDS := test_standby_on_fake_c3 test_standby_on_fake_s3
 STANDBY_WRAP := -Wl,--wrap=twai_driver_install,--wrap=twai_start,--wrap=twai_driver_uninstall,--wrap=board_can_standby
 
+# T23's abort in the arbitration field (test_arb_on_fake.c), on each chip's
+# file built with the switch. The status read, the abort command and the busy
+# wait are wrapped at link time, and the critical section is the test's.
+ARB_BUILDS := test_arb_on_fake_c3 test_arb_on_fake_s3
+ARB_FLAGS := -DHOST_CRITICAL_HOOKS \
+             -Wl,--wrap=twai_ll_get_status,--wrap=twai_ll_set_cmd_abort_tx,--wrap=esp_rom_delay_us
+
 all: $(OUT)/test_twai_fake $(OUT)/test_esp_timer_strong $(addprefix $(OUT)/,$(PORT_BUILDS)) \
      $(OUT)/test_switch_on_fake $(addprefix $(OUT)/,$(CORE_BUILDS)) \
-     $(addprefix $(OUT)/,$(STANDBY_BUILDS))
+     $(addprefix $(OUT)/,$(STANDBY_BUILDS)) $(addprefix $(OUT)/,$(ARB_BUILDS))
 
 $(OUT)/test_twai_fake: test_twai_fake.c $(FAKE)
 	mkdir -p $(OUT)
@@ -114,13 +122,23 @@ $(OUT)/test_standby_on_fake_s3: test_standby_on_fake.c $(FAKE) $(PORT) ../twai_p
 	$(CC) $(CFLAGS) $(INC) $(STANDBY_WRAP) -DPORT_ON_S3 -o $@ test_standby_on_fake.c twai_fake.c \
 	    host_platform.c ../twai_port.c ../twai_port_ll_esp32s3.c
 
+$(OUT)/test_arb_on_fake_c3: test_arb_on_fake.c $(FAKE) $(PORT) ../twai_port_ll_esp32c3.c
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) $(INC) $(ARB_FLAGS) -DTWAI_PORT_ABORT_IN_ARBITRATION=1 -o $@ test_arb_on_fake.c \
+	    twai_fake.c host_platform.c ../twai_port.c ../twai_port_ll_esp32c3.c
+
+$(OUT)/test_arb_on_fake_s3: test_arb_on_fake.c $(FAKE) $(PORT) ../twai_port_ll_esp32s3.c
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) $(INC) $(ARB_FLAGS) -DTWAI_PORT_ABORT_IN_ARBITRATION=1 -DPORT_ON_S3 -o $@ \
+	    test_arb_on_fake.c twai_fake.c host_platform.c ../twai_port.c ../twai_port_ll_esp32s3.c
+
 # One process per case for the port: its state is file statics. The switch
 # cases run here on the fake's defaults; `switch-knobs` runs them on every
 # value of its unmeasured knobs.
 run: all
 	$(OUT)/test_twai_fake
 	$(OUT)/test_esp_timer_strong
-	@fail=0; for b in $(PORT_BUILDS) test_switch_on_fake $(CORE_BUILDS) $(STANDBY_BUILDS); do \
+	@fail=0; for b in $(PORT_BUILDS) test_switch_on_fake $(CORE_BUILDS) $(STANDBY_BUILDS) $(ARB_BUILDS); do \
 	    cases=$$($(OUT)/$$b); test -n "$$cases" || { echo "FAIL $$b: no cases"; fail=1; }; \
 	    for c in $$cases; do $(OUT)/$$b $$c || fail=1; done; \
 	done; test $$fail -eq 0 && echo "test_port_on_fake: every case passed on every build"
@@ -287,6 +305,47 @@ standby-standins: $(OUT)/test_standby_standin_c3 $(OUT)/test_standby_standin_s3
 	run test_standby_standin_s3 $(STANDBY_BROKEN_S3); \
 	test $$ok -eq 1 && echo "standby-standins: the standin as written passed every standby case, every broken one caught"
 
+# The T23 cases on the tester's own abort in the arbitration field
+# (arb_standin.c) in front of the real port built without the switch: as
+# written it must pass every one, and each broken form must fail one by a check.
+T23_BROKEN_C3 := "no wait" "no abort" "every abort waits" "the first frame only" "a refused frame counts" \
+                 "a queued frame does not count" "used up at TS 1" "no bound" "half the bound" \
+                 "no abort at the end" "an abort at the end whatever the state" "an abort into a free buffer" \
+                 "a free buffer reported awaiting" "a late abort" "TS 1 reported transmitting" \
+                 "two critical sections" "TS 1 not counted" "the ran-out wait counted as TS 1" \
+                 "the ran-out wait not counted" "the time from the last abort" "the time from the call" \
+                 "the time ends at a state read only" "the time ends at an abort only" \
+                 "the time ends at any read" "the time runs past the next frame" "the last time kept" \
+                 "the counts cleared at an install" "an open time kept at a teardown" \
+                 "an open time ended at a teardown" "an open time kept at a mode change" "the restart stop waits"
+T23_BROKEN_S3 := $(T23_BROKEN_C3) "the kept-driver switch waits"
+
+$(OUT)/test_arb_standin_c3: test_arb_on_fake.c arb_standin.c arb_standin.h $(FAKE) $(PORT) ../twai_port_ll_esp32c3.c
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) $(INC) $(ARB_FLAGS) -DT23_STANDIN -o $@ test_arb_on_fake.c arb_standin.c \
+	    twai_fake.c host_platform.c ../twai_port.c ../twai_port_ll_esp32c3.c
+
+$(OUT)/test_arb_standin_s3: test_arb_on_fake.c arb_standin.c arb_standin.h $(FAKE) $(PORT) ../twai_port_ll_esp32s3.c
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) $(INC) $(ARB_FLAGS) -DT23_STANDIN -DPORT_ON_S3 -o $@ test_arb_on_fake.c arb_standin.c \
+	    twai_fake.c host_platform.c ../twai_port.c ../twai_port_ll_esp32s3.c
+
+t23-standins: $(OUT)/test_arb_standin_c3 $(OUT)/test_arb_standin_s3
+	@ok=1; export ASAN_OPTIONS=exitcode=99 UBSAN_OPTIONS=halt_on_error=1:exitcode=98; \
+	run() { b=$(OUT)/$$1; shift; echo "$$b:"; cases=$$($$b); \
+	    test -n "$$cases" || { echo "no t23 cases"; ok=0; }; \
+	    for c in $$cases; do $$b $$c > /dev/null || { echo "FAIL the standin as written fails $$c"; ok=0; }; done; \
+	    for n in "$$@"; do caught=""; \
+	        for c in $$cases; do out=$$(T23_BROKEN="$$n" $$b $$c); rc=$$?; \
+	            if [ $$rc -eq 1 ] && printf '%s\n' "$$out" | grep -q '^FAIL '; then caught="$$caught $$c"; \
+	            elif [ $$rc -ne 0 ]; then echo "FAIL $$n: $$c exited $$rc, not by a check"; ok=0; fi; \
+	        done; \
+	        if [ -n "$$caught" ]; then echo "CAUGHT  $$n:$$caught"; else echo "MISSED  $$n"; ok=0; fi; \
+	    done; }; \
+	run test_arb_standin_c3 $(T23_BROKEN_C3); \
+	run test_arb_standin_s3 $(T23_BROKEN_S3); \
+	test $$ok -eq 1 && echo "t23-standins: the standin as written passed every T23 case, every broken one caught"
+
 host-switch-refused:
 	bash host_switch_refused.sh
 	HOST_SWITCH_REFUSED_BROKEN=1 bash host_switch_refused.sh; test $$? -eq 1 && echo "host-switch-refused: the broken form FAILED, as it must"
@@ -314,4 +373,4 @@ clean:
 	rm -f $(OUT)/test_twai_fake $(OUT)/test_esp_timer_strong $(OUT)/test_port_on_fake_c3 $(OUT)/test_port_on_fake_s3 \
 	    $(OUT)/test_port_on_fake_t12 $(OUT)/twai_fake_cxx.o $(OUT)/twai_fake_cpp.o $(OUT)/test_cpp_wrapper
 
-.PHONY: all run t12-standins switch-standins switch-knobs t22-standins standby-standins mutants mutate-test cxx cxx-test clean host-switch-refused switch-rows
+.PHONY: all run t12-standins switch-standins switch-knobs t22-standins standby-standins t23-standins mutants mutate-test cxx cxx-test clean host-switch-refused switch-rows

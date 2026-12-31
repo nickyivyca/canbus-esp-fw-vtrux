@@ -2,10 +2,11 @@
 """Break twai_port one behaviour at a time; its unit tests must fail on each.
 
 The implementor's (SPEC.md T11), beside the unit tests it scores. Each mutant
-below undoes one behaviour in a copy of twai_port.c or a register file
-(twai_port_ll_esp32c3.c, twai_port_ll_esp32s3.c), and builds and runs the
-eight unit binaries against the copy; a mutant is caught when any of them
-fails. The run passes only if the unmutated build passes and every mutant
+below undoes one behaviour in a copy of twai_port.c, a register file
+(twai_port_ll_esp32c3.c, twai_port_ll_esp32s3.c) or T23's wait
+(twai_port_ll_arb.h), and builds and runs the ten unit binaries against the
+copy; a mutant is caught when any of them fails, or does not end in 20 s (a
+wait with no bound). The run passes only if the unmutated build passes and every mutant
 builds and fails. A mutant that does not build is not a catch, and one whose text does
 not occur exactly once ran nothing; either fails the run. Self-checks, not
 verification: acceptance is the testers', on the T10 fake in test/.
@@ -32,9 +33,20 @@ UNIT = "shared/twai_port/unit"
 TP = "shared/twai_port/twai_port.c"
 LL = "shared/twai_port/twai_port_ll_esp32c3.c"
 S3 = "shared/twai_port/twai_port_ll_esp32s3.c"
+ARB = "shared/twai_port/twai_port_ll_arb.h"
 BINS = ("test_twai_port", "test_twai_port_c3_probe", "test_twai_port_c3_force",
+        "test_twai_port_c3_arb",
         "test_twai_port_s3", "test_twai_port_s3_probe", "test_twai_port_s3_host",
-        "test_twai_port_s3_force", "test_twai_port_s3_2core")
+        "test_twai_port_s3_force", "test_twai_port_s3_arb", "test_twai_port_s3_2core")
+TEST_TIMEOUT_S = 20
+
+# T23 in twai_port.c: the call at a frame that the driver took, and the one
+# after the driver's uninstall.
+SENT = ("    const esp_err_t err = twai_transmit(&tx, wait);\n"
+        "    if (err == ESP_OK)\n    {\n"
+        "#if defined(TWAI_PORT_ABORT_IN_ARBITRATION) && TWAI_PORT_ABORT_IN_ARBITRATION\n")
+TAKEN = "        twai_port_ll_arb_taken();       /* T23, test only: this frame's first abort */\n"
+GONE = "    twai_port_ll_arb_gone();            /* T23, test only: its frame went with the driver */\n"
 
 # The wait's buffer read, with the abort again while the driver holds a
 # frame (the user's T17 ruling, 2026-11-29), as twai_port.c has it.
@@ -470,6 +482,87 @@ MUTANTS = [
     ("order: kept listen-only never released", TP,
      "        (void)board_can_standby(s_cfg.board_port, false);\n    }\n    return ESP_OK;\n}",
      "    }\n    return ESP_OK;\n}"),
+    # T23, an abort in the arbitration field, caught by the two arb builds.
+    ("T23: no wait", ARB,
+     "TWAI_PORT_BUF_AWAITING || !s_arb.armed)", "TWAI_PORT_BUF_AWAITING || 1)"),
+    ("T23: every abort waits", ARB,
+     "    s_arb.armed = false;\n    s_arb.open = true;\n", "    s_arb.open = true;\n"),
+    ("T23: no abort at TS = 1", ARB,
+     "            seen = TWAI_PORT_BUF_AWAITING;      /* the command follows */\n", ""),
+    ("T23: an abort at TS = 1 not counted", ARB,
+     "            s_arb.n.aborts_in_arbitration++;\n", ""),
+    ("T23: a clock read between TS = 1 and the abort", ARB,
+     "    s_arb.first_us = now;\n", "    s_arb.first_us = esp_timer_get_time();\n"),
+    ("T23: an abort with a buffer that came free", ARB,
+     "            return seen;            /* the frame is gone: nothing to abort */\n",
+     "            seen = TWAI_PORT_BUF_AWAITING;\n            break;\n"),
+    ("T23: a wait of 2 ms", ARB,
+     "#define ARB_WAIT_MAX_US 1000\n", "#define ARB_WAIT_MAX_US 2000\n"),
+    ("T23: a wait with no bound", ARB,
+     "        if (now - t0 >= ARB_WAIT_MAX_US)\n", "        if (now < t0)\n"),
+    ("T23: a wait that ran out not counted", ARB,
+     "            s_arb.n.waits_ran_out++;\n", ""),
+    ("T23: no new read when the wait ran out", ARB,
+     "            s_arb.n.waits_ran_out++;\n"
+     "            seen = buf_from_status(twai_ll_get_status(hw));\n",
+     "            s_arb.n.waits_ran_out++;\n"),
+    ("T23: no abort when the wait ran out", ARB,
+     "            if (seen != TWAI_PORT_BUF_AWAITING)\n            {\n",
+     "            if (seen == TWAI_PORT_BUF_AWAITING)\n            {\n"
+     "                return TWAI_PORT_BUF_TRANSMITTING;\n            }\n"
+     "            if (seen != TWAI_PORT_BUF_AWAITING)\n            {\n"),
+    ("T23: a call with no abort uses up the first one", ARB,
+     "                return seen;        /* no abort yet, so it stays armed */\n",
+     "                s_arb.armed = false;\n                return seen;\n"),
+    ("T23: the time from the call, not the abort", ARB,
+     "    s_arb.first_us = now;\n", "    s_arb.first_us = t0;\n"),
+    ("T23: a later abort starts the time again", ARB,
+     "    if (seen != TWAI_PORT_BUF_AWAITING || !s_arb.armed)\n    {\n",
+     "    if (seen != TWAI_PORT_BUF_AWAITING || !s_arb.armed)\n    {\n"
+     "        s_arb.first_us = (seen == TWAI_PORT_BUF_AWAITING) ? esp_timer_get_time()\n"
+     "                                                          : s_arb.first_us;\n"),
+    ("T23: a free buffer does not end the time", ARB,
+     "    s_arb.open = false;\n    const int64_t took", "    const int64_t took"),
+    ("T23: the last time, not the longest", ARB,
+     "    if (took > (int64_t)s_arb.n.free_max_us)\n", "    if (took >= 0)\n"),
+    ("T23: a long time wraps", ARB,
+     "(took > (int64_t)UINT32_MAX) ? UINT32_MAX : (uint32_t)took;", "(uint32_t)took;"),
+    ("T23: the abort-if-awaiting does not end the time", ARB,
+     "        arb_free();\n        return seen;\n", "        return seen;\n"),
+    ("T23: the next frame does not end the time", ARB,
+     "    arb_free();\n    s_arb.armed = true;\n",
+     "    s_arb.open = false;\n    s_arb.armed = true;\n"),
+    ("T23: a frame taken arms nothing", ARB,
+     "    arb_free();\n    s_arb.armed = true;\n", "    arb_free();\n"),
+    ("T23: a teardown keeps the open time", ARB,
+     "    s_arb.armed = false;\n    s_arb.open = false;\n    taskEXIT",
+     "    s_arb.armed = false;\n    taskEXIT"),
+    ("T23: a teardown keeps the wait armed", ARB,
+     "    s_arb.armed = false;\n    s_arb.open = false;\n    taskEXIT",
+     "    s_arb.open = false;\n    taskEXIT"),
+    ("T23: a refused send arms the wait", TP,
+     (TAKEN, SENT), ("", SENT.replace("    if (err", "    twai_port_ll_arb_taken();\n    if (err")
+                     .replace("    twai_port", "#if defined(TWAI_PORT_ABORT_IN_ARBITRATION)\n"
+                              "    twai_port").replace("taken();\n", "taken();\n#endif\n"))),
+    ("T23: a teardown not told", TP, GONE, ""),
+    ("T23: a refused teardown drops the time", TP,
+     "    err = twai_driver_uninstall();\n    if (err != ESP_OK)\n    {\n        ESP_LOGE",
+     "#if defined(TWAI_PORT_ABORT_IN_ARBITRATION)\n    twai_port_ll_arb_gone();\n#endif\n"
+     "    err = twai_driver_uninstall();\n    if (err != ESP_OK)\n    {\n        ESP_LOGE"),
+    ("T23: the restart stop's abort waits, C3", LL,
+     "    ARB_OFF();                  /* T23 build: T12's aborts are T8's, no wait */\n", ""),
+    ("T23: the restart stop's abort waits, S3", S3,
+     "    ARB_OFF();                  /* T23 build: T12's aborts are T8's, no wait */\n", ""),
+    ("T23: the restart stop keeps the open time", ARB,
+     "do { s_arb.armed = false; s_arb.open = false; } while (0)",
+     "do { s_arb.armed = false; } while (0)"),
+    ("T23: the state read does not end the time, C3", LL,
+     "    ARB_STATE_READ(seen);\n", ""),
+    ("T23: the state read does not end the time, S3", S3,
+     "    ARB_STATE_READ(seen);\n", ""),
+    ("T23: the switch's own abort waits, S3", S3,
+     "    const twai_port_buf_t seen = buf_from_status(twai_ll_get_status(hw));\n    twai_ll_set_cmd_abort_tx(hw);",
+     "    twai_port_buf_t seen = buf_from_status(twai_ll_get_status(hw));\n    ARB_WAIT(hw, seen);\n    twai_ll_set_cmd_abort_tx(hw);"),
 ]
 
 
@@ -500,9 +593,13 @@ def remove_tree(p):
     return True
 
 
-def run(cmd, cwd):
-    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE,
-                       stderr=subprocess.STDOUT, text=True)
+def run(cmd, cwd, timeout=None):
+    """The exit code and the output; the code is None if `timeout` ran out."""
+    try:
+        p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None, ""
     return p.returncode, p.stdout
 
 
@@ -513,7 +610,7 @@ def score(cc, copy, out):
     if rc != 0:
         return "did not build"
     for b in BINS:
-        rc, _ = run([os.path.join(out, b)], copy)
+        rc, _ = run([os.path.join(out, b)], copy, TEST_TIMEOUT_S)
         if rc != 0:
             return "fail"
     return "pass"

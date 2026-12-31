@@ -125,6 +125,23 @@ if(TWAI_PORT_FORCE_FALLBACK)
                    "-- armed switches to listen-only fall back to a teardown")
 endif()
 
+# T23, AN ABORT IN THE ARBITRATION FIELD, A MEASUREMENT: never in a release
+# image (shared/tools R20).
+#
+#   idf.py -B build-abortarb -DTWAI_PORT_ABORT_IN_ARBITRATION=1 build
+#
+# The first twai_port_abort_if_awaiting() for each frame waits for TS = 1
+# before its command (twai_port_ll_arb.h). PUBLIC, so the project's code sees
+# the counts' declaration (include/twai_port.h). It adds the mark
+# twai_port_abort_arb_build, which the build-switch check can refuse. Only
+# the C3 and the S3 have T8: twai_port_ll_unsupported.c stops the compile for
+# any other chip.
+if(TWAI_PORT_ABORT_IN_ARBITRATION)
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC TWAI_PORT_ABORT_IN_ARBITRATION=1)
+    message(STATUS "vtrux/twai_port: ABORT IN ARBITRATION ENABLED (measurement build) "
+                   "-- each frame's first abort waits for TS = 1, interrupts off")
+endif()
+
 # THE BOARD IS THE PROJECT'S (shared/boards B2, B5): the port takes its pins
 # and standby line from the board's CAN port the project names, through
 # board.h. As vtrux/wican does (its W9), it builds against the one component

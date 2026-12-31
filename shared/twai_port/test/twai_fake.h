@@ -280,6 +280,23 @@ void     twai_fake_set_arb_loss(twai_fake_arb_loss_t a);
  * 5 of 5, as for a frame that awaits. So the X2's S3 behaves as the C3.
  */
 void     twai_fake_race_next_abort(int64_t lose_after_us);
+/*
+ * The frame that awaits arbitration in the buffer (twai_fake_stall_next())
+ * enters it `in_us` from now, by itself: TS reads 1 from then, as a caller
+ * that polls the status sees it (twai_port T23). TIMED only.
+ *   lose_after_us 0     the frame wins and is sent one air time after the
+ *                       entry. With an abort pending, twai_fake_set_arb_loss()
+ *                       says what happens at that time;
+ *   lose_after_us > 0   the frame loses that long after the entry (less than
+ *                       its air time). With an abort pending it meets
+ *                       ABORTED, RESENT or KEPT, as set. With NONE, or with
+ *                       no abort pending, it awaits again, ARB_LOST is raised
+ *                       and twai_fake_entries_lost() counts it.
+ * One entry. A second call replaces one that is still to come. An entry that
+ * finds no frame awaiting at its time is spent.
+ */
+void     twai_fake_enter_arbitration(int64_t in_us, int64_t lose_after_us);
+uint32_t twai_fake_entries_lost(void);
 uint32_t twai_fake_arb_lost_aborted(void);
 uint32_t twai_fake_arb_lost_resent(void);
 uint32_t twai_fake_arb_lost_kept(void);

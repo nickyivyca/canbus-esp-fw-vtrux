@@ -64,6 +64,10 @@ int64_t esp_timer_get_time(void)
 {
     stub.timer_reads++;
     stub.timer_extra_us += stub.timer_per_read_us;
+    if (stub.on_timer != NULL)
+    {
+        stub.on_timer();
+    }
     return (int64_t)stub.delay_us_total + stub.timer_extra_us;
 }
 

@@ -183,6 +183,9 @@ static bool     g_tec_model, g_abort_hides_bus_error;
 static twai_fake_arb_loss_t      g_arb_loss;
 static bool     g_race;         /* the next abort lands in the arbitration field (twai_fake_race_next_abort) */
 static int64_t  g_race_lose, g_buf_lose;   /* and the frame loses this long after it; 0 = one air time */
+static bool     g_enter;        /* the awaiting frame enters arbitration at g_enter_at (twai_fake_enter_arbitration) */
+static int64_t  g_enter_at, g_enter_lose;
+static bool     g_buf_entry;    /* this attempt began so and loses g_buf_lose after its start, abort or not */
 
 /* Logs and counts. */
 static flog_t   g_sent, g_wire;
@@ -209,6 +212,7 @@ static uint32_t g_cut_reset, g_reg_reads, g_reg_unknown;
 static int      g_ll_outside_reset, g_ll_exit_misused, g_ll_rec_reads;
 static uint32_t g_active_flags, g_reset_kept, g_reset_released, g_aborted_attempts;
 static uint32_t g_arb_lost, g_arb_lost_aborted, g_arb_lost_resent, g_arb_lost_kept;
+static uint32_t g_entries_lost;
 #define RECLOGMAX 64
 static uint32_t g_rec_log[RECLOGMAX];
 static int      g_n_rec_log;
@@ -422,6 +426,7 @@ static void put_in_buf(const qframe_t *q, int64_t start)
     g_buf_loads++;
     g_buf_arb_done = false;
     g_buf_lose = 0;
+    g_buf_entry = false;
 }
 
 static void load_next(int64_t start)
@@ -627,6 +632,36 @@ static void arb_lost_at(int64_t t)
     g_attempts = 0;
 }
 
+/* The entry that twai_fake_enter_arbitration() armed, if it is due by `t`: the
+ * frame that awaits in the buffer enters arbitration at the entry's time. A
+ * frame that came to the buffer, or left reset mode, after that time does not:
+ * the entry found nothing and is spent. */
+static void enter_due(int64_t t)
+{
+    if (!g_enter || t < g_enter_at) { return; }
+    if (!g_buf.stalled || !g_buf_tr || g_hw_mode == TWAI_MODE_LISTEN_ONLY || g_enter_at < g_buf_start) { return; }
+    g_enter = g_buf.stalled = g_buf_arb_done = false;
+    g_buf_start = g_enter_at;
+    g_attempts = 0;
+    g_buf_lose = g_enter_lose;
+    g_buf_entry = g_enter_lose > 0;
+}
+
+/* The frame that entered loses, and no abort is pending that arb_lost_at()
+ * would act on: it awaits again. */
+static void entry_lost_at(int64_t t)
+{
+    if (!isr_blocked())
+    {
+        g_arb_lost++;
+        raise_alert(TWAI_ALERT_ARB_LOST);
+    }
+    g_entries_lost++;
+    g_abort_pend = false;
+    g_buf.stalled = true;
+    g_buf_start = t;
+}
+
 /* Run the transmit side up to `t` (TIMED), or as far as it can go now
  * (INSTANT, and HELD's flush). */
 static void tx_advance(int64_t t, bool ignore_air)
@@ -635,6 +670,7 @@ static void tx_advance(int64_t t, bool ignore_air)
     {
         bool failed;
         int64_t done;
+        if (!ignore_air) { enter_due(t); }
         if (!buf_can_finish(&failed))
         {
             const uint32_t loads = g_buf_loads;
@@ -648,7 +684,15 @@ static void tx_advance(int64_t t, bool ignore_air)
         }
         const bool loses = g_abort_pend && !failed && g_arb_loss != TWAI_FAKE_ARB_LOSS_NONE && !g_buf_arb_done;
         done = ignore_air ? t : g_buf_start + (loses && g_buf_lose > 0 ? g_buf_lose : air_for(&g_buf.f));
+        const bool entry = g_buf_entry && !failed && !ignore_air;
+        if (entry) { done = g_buf_start + g_buf_lose; }
         if (!ignore_air && t < done) { return; }
+        g_buf_entry = false;
+        if (entry && !loses)
+        {
+            entry_lost_at(done);
+            continue;
+        }
         if (loses)
         {
             arb_lost_at(done);
@@ -1682,6 +1726,14 @@ void twai_fake_set_tec_model(bool on) { catch_up(); g_tec_model = on; }
 void twai_fake_set_abort_hides_bus_error(bool on) { catch_up(); g_abort_hides_bus_error = on; }
 void twai_fake_set_arb_loss(twai_fake_arb_loss_t a) { catch_up(); g_arb_loss = a; }
 void twai_fake_race_next_abort(int64_t lose_after_us) { catch_up(); g_race = true; g_race_lose = lose_after_us; }
+void twai_fake_enter_arbitration(int64_t in_us, int64_t lose_after_us)
+{
+    catch_up();
+    g_enter = true;
+    g_enter_at = twai_fake_now() + in_us;
+    g_enter_lose = lose_after_us;
+    catch_up();
+}
 
 /* ---------------------------------------------------------- inspection -- */
 
@@ -1766,6 +1818,7 @@ uint32_t twai_fake_active_error_flags(void) { return g_active_flags; }
 uint32_t twai_fake_tx_kept_by_reset(void) { return g_reset_kept; }
 uint32_t twai_fake_tx_released_by_reset(void) { return g_reset_released; }
 uint32_t twai_fake_aborted_attempts(void) { return g_aborted_attempts; }
+uint32_t twai_fake_entries_lost(void) { return g_entries_lost; }
 uint32_t twai_fake_arb_lost_aborted(void) { return g_arb_lost_aborted; }
 uint32_t twai_fake_arb_lost_resent(void) { return g_arb_lost_resent; }
 uint32_t twai_fake_arb_lost_kept(void) { return g_arb_lost_kept; }
@@ -1804,6 +1857,8 @@ void twai_fake_reset(void)
     g_arb_loss = TWAI_FAKE_ARB_LOSS_NONE;
     g_race = false;
     g_race_lose = g_buf_lose = 0;
+    g_enter = g_buf_entry = false;
+    g_enter_at = g_enter_lose = 0;
     g_air_us = 0;
     g_n_air_id = 0;
     g_acked = true;
@@ -1837,6 +1892,7 @@ void twai_fake_reset(void)
     g_ll_outside_reset = g_ll_exit_misused = g_ll_rec_reads = 0;
     g_active_flags = g_reset_kept = g_reset_released = g_aborted_attempts = 0;
     g_arb_lost = g_arb_lost_aborted = g_arb_lost_resent = g_arb_lost_kept = 0;
+    g_entries_lost = 0;
     g_n_rec_log = 0;
     g_stalled[0] = g_stalled[1] = false;
     g_stall_calls = g_unstall_calls = g_stall_misused = g_restalls = 0;
@@ -1972,6 +2028,9 @@ static const twai_fake_assumption_t k_assumptions[] = {
      "an abort issued as our frame enters arbitration, which it then loses: on the C3 7 of 8 "
      "left in the buffer (KEPT), on the Pro's S3 16 of 16 aborted out (ABORTED), the buffer "
      "free 17 to 41 us after the abort. twai_fake_race_next_abort() puts the next abort there"},
+    {TWAI_FAKE_ASSUMED, "a frame that enters arbitration by itself (twai_port T23)",
+     "TS reads 1 from the entry at the time the test gives. If it then loses with no abort "
+     "pending it awaits again: twai_fake_enter_arbitration()"},
     {TWAI_FAKE_SOURCE, "soc_caps.h (S3 two cores, C3 one); esp_cpu.h; twai_port T12 (2026-11-27)",
      "the S3's other core can queue frames through the driver until it is stalled; "
      "the C3 has no other core to stall"},

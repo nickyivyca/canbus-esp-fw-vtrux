@@ -18,4 +18,7 @@ except four sets that `../twai_fake.c` implements:
   `tskNO_AFFINITY` (the same section; 2026-12-29).
 
 `freertos/FreeRTOS.h` gives an image one core (`portNUM_PROCESSORS` 1). A
-build for two gives `-DportNUM_PROCESSORS=2`.
+build for two gives `-DportNUM_PROCESSORS=2`. With `-DHOST_CRITICAL_HOOKS`,
+its critical section calls `host_enter_critical()` and
+`host_exit_critical()`, which the test defines (`../test_arb_on_fake.c`;
+2026-12-30). Without it, the critical section does nothing.

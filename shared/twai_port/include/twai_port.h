@@ -366,6 +366,31 @@ twai_port_buf_t twai_port_buf_state(void);
  * fresh section at each use and a second one on the declaration conflicts. */
 twai_port_buf_t twai_port_abort_if_awaiting(void);
 
+#if defined(TWAI_PORT_ABORT_IN_ARBITRATION) && TWAI_PORT_ABORT_IN_ARBITRATION
+/*
+ * T23, TEST ONLY: AN ABORT IN THE ARBITRATION FIELD, declared only in a build
+ * with TWAI_PORT_ABORT_IN_ARBITRATION (CMakeLists.txt; never in a release
+ * image, shared/tools R20). For each frame that the driver takes, the first
+ * twai_port_abort_if_awaiting() that reads AWAITING waits for TS = 1, at most
+ * 1 ms, and issues the abort there. Interrupts are off during the wait.
+ *   - It returns AWAITING if it issued the abort, at TS = 1 too.
+ *   - It returns EMPTY, with no abort, if the buffer comes free in the wait.
+ *   - If the wait runs out it does what T8 does, on a new read.
+ * The counts are totals since the boot. free_max_us is the longest time from
+ * a frame's first abort to a free buffer. It ends at the next call that reads
+ * EMPTY, or at the next frame that the driver takes, so it can be too long. A
+ * teardown drops a time that is still open.
+ */
+typedef struct {
+    uint32_t aborts_in_arbitration; /* issued at TS = 1 */
+    uint32_t waits_ran_out;         /* 1 ms with no TS = 1 */
+    uint32_t free_max_us;
+} twai_port_abort_arb_t;
+
+void twai_port_abort_arb_counts(twai_port_abort_arb_t *out);
+extern const char twai_port_abort_arb_build[];
+#endif
+
 /*
  * T12, THE RESTART STOP, register level, in the chip's file: for the restart
  * path only (can_port C7, shared/restart_guard G3), with interrupts already

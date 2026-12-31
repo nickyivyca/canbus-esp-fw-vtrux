@@ -609,6 +609,9 @@ static esp_err_t teardown(bool count_tx)
         (void)board_can_standby(s_cfg.board_port, false);
         return err;
     }
+#if defined(TWAI_PORT_ABORT_IN_ARBITRATION) && TWAI_PORT_ABORT_IN_ARBITRATION
+    twai_port_ll_arb_gone();            /* T23, test only: its frame went with the driver */
+#endif
 
     taskENTER_CRITICAL(&s_lock);
     s_count.tx_discarded_teardown += tx_gone;
@@ -1289,6 +1292,9 @@ esp_err_t twai_port_send_tagged(const twai_message_t *m, TickType_t wait,
     const esp_err_t err = twai_transmit(&tx, wait);
     if (err == ESP_OK)
     {
+#if defined(TWAI_PORT_ABORT_IN_ARBITRATION) && TWAI_PORT_ABORT_IN_ARBITRATION
+        twai_port_ll_arb_taken();       /* T23, test only: this frame's first abort */
+#endif
         taskENTER_CRITICAL(&s_lock);
         s_count.tx_frames++;
         if (s_cfg.kept_driver_switch)
