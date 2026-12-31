@@ -1,0 +1,7 @@
+{
+  "project": "gen-inhibit",
+  "shared_components": ["vtrux/x2", "vtrux/web_ota", "vtrux/can_port", "vtrux/twai_port", "vtrux/mcp2515_port", "vtrux/restart_guard", "vtrux/diag", "vtrux/state_copy"],
+  "variants": {
+    "x2_man": {}
+  }
+}

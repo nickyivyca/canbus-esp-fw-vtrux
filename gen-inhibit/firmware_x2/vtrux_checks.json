@@ -1,0 +1,21 @@
+{
+  "release_profile": {},
+  "build_switches": {
+    "GI_X2_BENCH": {
+      "class": "test-only",
+      "reason": "the inhibit on the ESP32-CAN-X2, a bench image (gen-inhibit SPEC 3.4): never on the truck and never released. main/CMakeLists.txt sets the switch in every build of this root, and main_x2.c tests it",
+      "refusal": [
+        {
+          "project_name_token_absent": "_x2_bench"
+        },
+        {
+          "elf_symbols_absent": [
+            "gi_x2_bench_build"
+          ]
+        }
+      ]
+    }
+  },
+  "stock_files_using_pins": [],
+  "inert_triggers": {}
+}
