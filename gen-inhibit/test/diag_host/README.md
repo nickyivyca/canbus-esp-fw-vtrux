@@ -16,7 +16,8 @@ above and the checks that read the core's text take them from this one list. Two
 their own copy, because they run without this folder or before it is there:
 `tools/bench/gi_host_run.sh`'s sync and `tools/bench/baseline_host_run.sh`'s source hashes.
 Each one's test compares its copy with this list. The implementor's
-`../gen_inhibit_shim/Makefile` names the files itself.
+`../gen_inhibit_shim/Makefile` names the files itself. A core from before a later step has fewer
+files: `SHAPES` names each set that is a whole core, the steps of spec 3.4 (2026-12-31) among them.
 
 **Spec 12.3 item 2** ("no diag misfit reported by the packer, on any trace"): the core
 discards the packer's report, as spec 10 says the device does, so a host build takes
