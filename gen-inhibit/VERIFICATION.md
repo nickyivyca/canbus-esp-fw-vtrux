@@ -15546,6 +15546,65 @@ WiCAN OBD: NOT RUN.** Spec 12.4 (added 2026-12-30, user, Q192), 3, 8.1 row 1; tw
   witness file, `images/`, `harness_head.txt`. The can-fail: `runs/pro_bringup_20261229/b6/` and
   `runs/pro_bringup_20261229/images/late_45340141_pro_errtime.elf`.
 
+### An abort in the arbitration field, on the hardware (tester, 2026-12-30, `25838863` `pro_abortarb`)
+
+**The row "an abort in the arbitration field, on the hardware" on the WiCAN Pro -- tester,
+2026-12-30, 19:54 to 20:16, on `25838863` `pro_abortarb`. Result: "the page loses" AS SPECIFIED;
+"the page wins" NOT AS SPECIFIED. In that case nearly every such abort gave a bus-error frame, and
+9 VCM frames got no answer. On the WiCAN OBD: NOT RUN.** Spec 12.4 (added 2026-12-30, user, Q199),
+5.2 items 4, 5, 6 and 9; twai_port T8 and T23.
+
+- **The unit:** the bench's WiCAN Pro (`wican_pro`, ESP32-S3).
+- **The images:** both are dev builds with twai_port T23's switch on.
+  - The test build: ELF `438f6eb5...`, of `25838863`, with twai_port at tag `2026.12.30.3`.
+  - The can-fail: ELF `3419284c...`, of `2411fc53`, with twai_port at `f9eab687`: the same build
+    with T8's abort command taken out. `2411fc53` and `f9eab687` are never merged.
+- **How:** `abort_arb_bench.py`, 200 s for each case, "loses" first after a boot. The PCAN sent the
+  stimulus. The Kvaser was the witness. The X2 was held in its ROM loader.
+- **Results.** "Normal image" is `pro_man` `3f18e122...` of `501d5333` in the same stimulus, run
+  earlier that day. It has no T23 switch, so it aborts at once, before the arbitration field.
+
+  | Image | Case | VCM frames | No answer | Aborts in the arbitration field | Bus-error frames | Frames with another frame's data | Verdict |
+  |---|---|---|---|---|---|---|---|
+  | test build | loses | 20,088 | 0 | 394 | 0 | 0 | PASS |
+  | test build | wins | 20,010 | 8 | 690 | 668 | 5 | FAIL |
+  | test build | wins, again | 20,011 | 1 | 665 | 655 | 1 | FAIL |
+  | can-fail | loses | 20,100 | 2 | 420, no command | 0 | 0 | FAIL |
+  | can-fail | wins | 20,003 | 18,994 | 43, no command | 0 | 0 | FAIL |
+  | normal | loses | 20,079 | 0 | not counted (399 aborts) | 0 | 0 | not judged |
+  | normal | wins | 20,073 | 0 | not counted (692 aborts) | 0 | 0 | not judged |
+
+- **"The page loses":** each answer went before the page, and each page went out once. The longest
+  time from a first abort to a free buffer was 174 us. No page needed a second abort.
+- **"The page wins", observed against the spec:**
+  - The spec expects the page to go out once or twice. The witness saw 20 and 17 pages go out before
+    the answer. The other pages went out after it, once. The error frames are nearly as many as the
+    aborts that did not let the page out: 668 of 690, and 655 of 665.
+  - The spec expects one answer to each VCM `0x051`. In 9 held cycles there was none. In 6 of the 9
+    a frame with a diag page's ID went out with the answer's 6 data bytes. In the other 3 a page went
+    out with its last byte changed, and then again with the right byte.
+  - The device counted 0 skipped answers in the first run and 1 in the second. The witness missed 8
+    and 1.
+  - Of the pages that won, one went out twice in the first run and none in the second.
+  - No `0x051` had another frame's data, in 122,132 `0x051` frames of the test build.
+- **The can-fail in "wins"** was expected to be VOID. It failed: after 10 s the device latched with
+  "3 inhibit frames skipped within 1 s", so most VCM frames had no answer.
+- **What it does not show.**
+  - Why the error frames come. The can-fail and the normal image have none.
+  - Where in the frame each error frame falls. The witness stamps the error frames on another clock
+    than the data frames.
+  - How often the product's normal build puts an abort there. The normal image had no error frame and
+    no such data in 692 aborts of the same stimulus.
+- **The machine:** the resource record over the runs is clean.
+- **The judge:** the verdicts are of `abort_arb_bench.py` at `25838863`. The column "Frames with
+  another frame's data" is from the check that this entry's commit adds, by `--judge` on the saved
+  records. It changes no verdict. The three changed last bytes are from `driver/mixed_frames.py`, in
+  the run folder.
+- **Run files:** `runs/abort_arb_25838863_20261230/`: `abort_arb_20261230T195440.json`,
+  `abort_arb_20261230T200322.json` and `abort_arb_20261230T200908.json` with their witness files, the
+  device's pages, `images/`, `mixed_frames.txt`, `harness_head.txt`. The normal image:
+  `runs/abort_arb_stimulus_20261230/`.
+
 ## 13 Known not to be implemented
 
 

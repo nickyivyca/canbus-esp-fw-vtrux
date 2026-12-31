@@ -33,6 +33,11 @@ switch's image as OFF.
 Since 2026-12-09 (shared/wican pinned at 2026.12.08.2, W19) vtrux/wican's
 WICAN_FEATURE_STATION has its ON image, fstation, and two more negatives: the product
 image as its ON (its project_row rule, the station row) and the fstation image as OFF.
+
+Since 2026-12-30 (twai_port pinned at 2026.12.30.3, T23) TWAI_PORT_ABORT_IN_ARBITRATION has
+its ON images, abortarb and pro_abortarb, and three more negatives, one per table rule: the
+product image as its ON (twai_port's symbols), and its image as OFF (the project's page string
+and name token).
 """
 import argparse
 import functools
@@ -63,12 +68,15 @@ ON = {"RESTART_GUARD_TEST": "rt", "GI_INSTRUMENT_RXQ": "rxq", "TWAI_PORT_TXABORT
       "GI_FORCE_INHIBIT": "forceinh",
       # the bench measurements of the WiCAN Pro's port (gen-inhibit/implementor 7efe7e02; gen-inhibit tester,
       # 2026-12-29): the Pro's variant is the only one with it on, so it is both boards' ON image
-      "GI_INSTRUMENT_BENCH": "pro_meas"}
+      "GI_INSTRUMENT_BENCH": "pro_meas",
+      # spec 12.4's abort in the arbitration field (Q199; twai_port T23), variant abortarb
+      # (gen-inhibit/implementor 3afc2dd7; gen-inhibit tester, 2026-12-30)
+      "TWAI_PORT_ABORT_IN_ARBITRATION": "abortarb"}
 CONTROL = {"WICAN_FEATURE_AUTOPID": "fmqttelm"}
 AP = "WICAN_FEATURE_AUTOPID"
 # the Pro's own variant of an image named here by the OBD's (2026-12-29); one not in it is the OBD's
 PRO = {"man": "pro_man", "rt": "pro_rt", "rxq": "pro_rxq", "txabort": "pro_uni_txabort", "abortwin": "pro_abortwin",
-       "flt": "pro_flt", "errtime": "pro_errtime", "forceinh": "pro_forceinh"}
+       "flt": "pro_flt", "errtime": "pro_errtime", "forceinh": "pro_forceinh", "abortarb": "pro_abortarb"}
 
 
 def own(board, name):
@@ -162,6 +170,14 @@ def main():
          "WICAN_FEATURE_STATION ON: 'the Wi-Fi start reads no stored wifi_mode' fails"),
         ("the station image as OFF", argv(t, off="fstation"),
          "OFF: 'the Wi-Fi start reads no stored wifi_mode' passes"),
+        # twai_port's T23 switch, one negative per table rule: twai_port's one, the project's two (2026-12-30)
+        ("the product image as abort-in-arbitration's ON (its symbols rule)",
+         argv(t, on={"TWAI_PORT_ABORT_IN_ARBITRATION": "man"}),
+         "TWAI_PORT_ABORT_IN_ARBITRATION ON: vtrux/twai_port table rule elf_symbols_absent twai_port_abort_arb_build"),
+        ("the abort-in-arbitration image as OFF (the page's string)", argv(t, off="abortarb"),
+         "OFF: TWAI_PORT_ABORT_IN_ARBITRATION project table rule bin_strings_absent \"aborts_in_arbitration\""),
+        ("the abort-in-arbitration image as OFF (the image's name)", argv(t, off="abortarb"),
+         "OFF: TWAI_PORT_ABORT_IN_ARBITRATION project table rule project_name_token_absent _arb passes"),
     ]
     out = ["test_refusal_pairs.py on %s, tree %s (names relative to it), board %s"
            % (args.sha, os.path.basename(t), args.board)]

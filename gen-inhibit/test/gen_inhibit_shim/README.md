@@ -17,8 +17,8 @@ invisible to a suite that was green throughout:
 ```sh
 export REVERSE_IT_DIR=<the reverse-it project folder>   # required, no default
 python3 -B ../../tools/bench/canre_pin.py install         # once per worktree
-make run       # shim_test, shim_test_autoarm, shim_test_forceinh, shim_test_pro
-make asan && ./shim_test
+make run       # shim_test, shim_test_autoarm, shim_test_forceinh, shim_test_pro, shim_test_abortarb
+make asan && ./shim_test && ./shim_test_abortarb
 ```
 
 Builds `../../firmware/main/gen_inhibit.c` and the core (`gen_inhibit_core.c`,
@@ -80,6 +80,19 @@ needs it (spec 3.2, "arming comes after it"); every other case arms by hand.
 `shim_test_forceinh` is the same sources with `GI_FORCE_INHIBIT=1`, as the
 `forceinh` variant builds them (spec 6.5). It runs only cases 85 to 92, the
 force-inhibit cases. `mutate.py` runs it after `shim_test` for every mutant.
+
+`shim_test_abortarb` is the same sources with `TWAI_PORT_ABORT_IN_ARBITRATION=1`,
+as the `abortarb` variant builds them (spec 12.4, "abort in the arbitration
+field"; `vtrux/twai_port` T23). It runs only `abortarb_cases.h`:
+- **arb 1:** the page's object `twai_port` has each of T23's three figures by
+  its own name.
+- **arb 2:** the worker reads them, once for a page, in the page's copy.
+- **Case 26 again:** the page still fits the buffer with the object on it.
+
+A link-time wrap gives the page three figures that differ. The wait and the
+counts themselves are tested in `shared/twai_port/`. Case 116, in `shim_test`,
+shows that the page has no such object without the switch. The mutants A01 to
+A04 are the can-fail.
 
 `shim_test_pro` is `shim_test`'s sources and cases in the WiCAN Pro's
 configuration (`SHIM_TWO_CORES=1`; spec 2 and 12.4, "Per board"): two cores,

@@ -69,6 +69,10 @@ MUTANTS = [
     ("TWAI_PORT_FORCE_FALLBACK left out of ROWS", '    "TWAI_PORT_FORCE_FALLBACK": (None, (), False),\n', ""),
     # spec 6.5's force-inhibit (2026-12-13)
     ("GI_FORCE_INHIBIT left out of ROWS", '    "GI_FORCE_INHIBIT": (None, (), False),\n', ""),
+    # the bench plan's measurements and twai_port's T23 (2026-12-30)
+    ("GI_INSTRUMENT_BENCH left out of ROWS", '    "GI_INSTRUMENT_BENCH": (None, (), False),\n', ""),
+    ("TWAI_PORT_ABORT_IN_ARBITRATION left out of ROWS",
+     '    "TWAI_PORT_ABORT_IN_ARBITRATION": (None, (), False),\n', ""),
     ("a 'not a switch' entry proved too", "            if e[0] not in (BS.TEST, BS.STOCK):\n                continue\n",
      ""),
     ("run() calls a switch's missing row function (the first post-port run's crash)",

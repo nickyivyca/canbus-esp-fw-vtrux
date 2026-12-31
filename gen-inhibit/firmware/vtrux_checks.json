@@ -121,6 +121,26 @@
         }
       ]
     },
+    "TWAI_PORT_ABORT_IN_ARBITRATION": {
+      "class": "test-only",
+      "reason": "the test build for an abort in the arbitration field (variants abortarb and pro_abortarb; spec 12.4, user Q199, 2026-12-30; twai_port T23): the first abort of each frame waits for the frame's arbitration field, with interrupts off for up to 1 ms. The project tests it for the _arb name, for the log level and for T23's figures on the status page, the object twai_port; vtrux/twai_port's own table lists it too. The page's string is this project's marker; the symbols are twai_port's, and twai_port_abort_arb_counts is linked because the page calls it",
+      "refusal": [
+        {
+          "bin_strings_absent": [
+            "\"aborts_in_arbitration\":"
+          ]
+        },
+        {
+          "elf_symbols_absent": [
+            "twai_port_abort_arb_build",
+            "twai_port_abort_arb_counts"
+          ]
+        },
+        {
+          "project_name_token_absent": "_arb"
+        }
+      ]
+    },
     "GI_INSTRUMENT_ERRTIME": {
       "class": "test-only",
       "reason": "error-interrupt timing measurement build (variants errtime and errtimeap; spec 7 trip 6's W, user Q58, 2026-12-10): GET /gi_errtime, and the TWAI interrupt's event decoder, twai_start() and twai_get_status_info() wrapped at link time. Markers read from the built image and ELF at gen-inhibit/implementor 90f4942e, not from the source. __wrap_twai_hal_get_events is not a marker: from gen-inhibit/main 08844621 (trip 6's error events) every build wraps twai_hal_get_events",
@@ -319,6 +339,19 @@
       "effect": "an \"abortwin\" object on the page (present at 0 when the state is not reached)",
       "observe": [
         "page_key:abortwin"
+      ]
+    },
+    "TWAI_PORT_ABORT_IN_ARBITRATION": {
+      "probes": [
+        [
+          "GET",
+          "/gen_inhibit"
+        ]
+      ],
+      "state": "live INHIBIT under replay",
+      "effect": "a \"twai_port\" object on the page, with aborts_in_arbitration, waits_ran_out and free_max_us (present at 0 when no frame was aborted)",
+      "observe": [
+        "page_key:twai_port"
       ]
     },
     "GI_INSTRUMENT_ERRTIME": {

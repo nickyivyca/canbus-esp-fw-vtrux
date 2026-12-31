@@ -37,8 +37,9 @@ rule must FAIL, on --off and on its --control every rule must PASS. A project_ro
 must name a row this run produced, failing on the --on image (judge_rule asks only that
 it was produced). A switch whose only rows are its table's (WICAN_SLCAN_COMMANDS: no row
 of build_output.py names it; TWAI_PORT_S3_PROBE and TWAI_PORT_FORCE_FALLBACK since
-2026-12-04; GI_FORCE_INHIBIT since 2026-12-13; GI_INSTRUMENT_BENCH since 2026-12-29) is in ROWS with no check function. A test-only switch or
-stock feature with no rules in a table that lists it fails the run.
+2026-12-04; GI_FORCE_INHIBIT since 2026-12-13; GI_INSTRUMENT_BENCH since 2026-12-29;
+TWAI_PORT_ABORT_IN_ARBITRATION since 2026-12-30) is in ROWS with no check function. A
+test-only switch or stock feature with no rules in a table that lists it fails the run.
 """
 
 import os
@@ -92,6 +93,9 @@ ROWS = {
     # the bench plan's measurements (variants pro_meas and pro_uni_meas, 2026-12-29): the same,
     # the project table's rules alone
     "GI_INSTRUMENT_BENCH": (None, (), False),
+    # twai_port's T23, spec 12.4's abort in the arbitration field (variants abortarb and
+    # pro_abortarb, 2026-12-30, Q199): the rules of two tables, the project's and twai_port's
+    "TWAI_PORT_ABORT_IN_ARBITRATION": (None, (), False),
 }
 # switch -> the switches its --control image must carry: their rows must FAIL on it,
 # naming them, so the product image (which passes AutoPID's rows too) cannot stand in.

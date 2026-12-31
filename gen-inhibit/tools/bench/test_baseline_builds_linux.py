@@ -194,9 +194,10 @@ def cases(d):
     # 21 since errtime and errtimeap (trip 6's W measurement, Q58; gen-inhibit/main b5917a46 and c5203a16,
     # 2026-12-10); 22 since forceinh (spec 6.5 force-inhibit, Q91; gen-inhibit/implementor ac625397, 2026-12-13:
     # this branch merges with or after it); 35 since the WiCAN Pro's 13 pro_* variants (gen-inhibit/implementor
-    # 7efe7e02 and b6a2dbac, 2026-12-29)
-    check("names: the real vtrux_build.json was read (22 variants of the OBD, 13 of the Pro)",
-          (len([n for n in real if not n.startswith("pro_")]), len([n for n in real if n.startswith("pro_")])) == (22, 13),
+    # 7efe7e02 and b6a2dbac, 2026-12-29); 37 since abortarb and pro_abortarb (spec 12.4's abort in the arbitration
+    # field, Q199; gen-inhibit/implementor 3afc2dd7, 2026-12-30)
+    check("names: the real vtrux_build.json was read (23 variants of the OBD, 14 of the Pro)",
+          (len([n for n in real if not n.startswith("pro_")]), len([n for n in real if n.startswith("pro_")])) == (23, 14),
           real)
     with open(SETTINGS_EXAMPLE, encoding="utf-8") as f:
         gi_images = json.load(f).get("gi_images", "")

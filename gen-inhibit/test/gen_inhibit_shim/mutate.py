@@ -96,6 +96,9 @@ exact defect it was written to catch.
       in shim_test_pro, the two-core build, which score() runs too
   P12-P13 the bus is ours from before the bring-up (gen-inhibit reviewer,
       2026-12-29): see their entries. Case 115 kills them
+  A01-A04 the page's object twai_port in the abort-in-arbitration build (user,
+      2026-12-30, Q199): see their entries. Cases arb 1 and arb 2 kill them,
+      in shim_test_abortarb, which score() runs too
   K06 an explicit re-arm no longer clears the section 7 abort latch
   K08 the key-on clear no longer resets rpm_ever -- the BUG 2 class
   K17 the SoC threshold becomes <=, moving the 21.00 % boundary by one count
@@ -772,6 +775,22 @@ MUT = {
  "P13_ours_after_a_failed_bringup": ("firmware/main/gen_inhibit.c", [(
   "                s_we_enabled_bus = false;\n                ESP_LOGE(",
   "                ESP_LOGE(")]),
+ # The page's object twai_port (spec 12.4; user, 2026-12-30, Q199), cases arb 1
+ # and arb 2 in shim_test_abortarb: A01 two figures change places, A02 the
+ # longest time is another figure, A03 the counts are never read, A04 the web
+ # server's task reads them, not the worker.
+ "A01_arb_figures_swapped": ("firmware/main/gen_inhibit.c", [(
+  "(unsigned long)s_page.arb.aborts_in_arbitration,\n                     (unsigned long)s_page.arb.waits_ran_out,",
+  "(unsigned long)s_page.arb.waits_ran_out,\n                     (unsigned long)s_page.arb.aborts_in_arbitration,")]),
+ "A02_arb_longest_time_wrong": ("firmware/main/gen_inhibit.c", [(
+  "(unsigned long)s_page.arb.free_max_us)", "(unsigned long)s_page.arb.waits_ran_out)")]),
+ "A03_arb_counts_not_read": ("firmware/main/gen_inhibit.c", [(
+  "    twai_port_abort_arb_counts(&p->arb);\n", "")]),
+ "A04_arb_counts_read_by_the_page": ("firmware/main/gen_inhibit.c", [
+  ("    twai_port_abort_arb_counts(&p->arb);\n", ""),
+  ("    n = gi_clamp(n + snprintf(buf + n, buflen - n,\n                     \",\\\"twai_port\\\":{",
+   "    twai_port_abort_arb_counts(&s_page.arb);\n"
+   "    n = gi_clamp(n + snprintf(buf + n, buflen - n,\n                     \",\\\"twai_port\\\":{")]),
 }
 
 
@@ -850,6 +869,11 @@ def score(d):
     rc = r.returncode
     # Spec 6.5's cases are in their own build, with GI_FORCE_INHIBIT on.
     f = subprocess.run(["./shim_test_forceinh"], cwd=t, capture_output=True,
+                       text=True, timeout=300, env=ENV)
+    out += f.stdout + f.stderr
+    rc = rc or f.returncode
+    # The page of the abort-in-arbitration build (spec 12.4) is in its own too.
+    f = subprocess.run(["./shim_test_abortarb"], cwd=t, capture_output=True,
                        text=True, timeout=300, env=ENV)
     out += f.stdout + f.stderr
     rc = rc or f.returncode
