@@ -6032,6 +6032,124 @@ static void case_leaving_armed_withdraws(void)
 }
 
 /*
+ * CASE 119 -- A DISARM CUTS NO FRAME THAT STARTS AFTER THE LOOK AT THE BUFFER
+ * (spec 8.1 rows 5 and 6; the tester's runs of a309c337, 2026-12-31).
+ *
+ * can_disable() waits up to one tick in can_block() before the controller stops.
+ * A frame of ours that still awaited arbitration when the worker looked can
+ * start in that tick, and the stop then cuts it. Each time the frame starts at
+ * another point of the tick. Three ways to have one there:
+ *   0  a diag page that another node's frames held back: a disarm withdraws
+ *      answers only;
+ *   1  the same page after an answer took its place: the disarm withdraws the
+ *      answer, and the scheduler hands the page over again on that pass;
+ *   2  an answer on the wire that loses arbitration in the worker's wait.
+ * A frame already on the wire at the disarm goes out whole (way 3).
+ * Mutants P14 and P15.
+ */
+static int64_t aw_again_at;     /* way 2: the answer's second start */
+
+static void aw_step(void)
+{
+    twai_fake_poll();
+    if (aw_again_at > 0 && twai_fake_entries_lost() == 1)
+    {
+        twai_fake_enter_arbitration(aw_again_at - ft_now(), 0);
+        aw_again_at = 0;
+    }
+}
+
+static bool aw_page_awaits(uint8_t *ctr)
+{
+    static const uint8_t KEY[8] = { 0x10 };
+    for (int k = 0; k < N_PAGE_IDS; k++) { ft_stall_id(PAGE_IDS[k], 100); }
+    for (int i = 0; i < 400; i++)
+    {
+        uint8_t cmd[6];
+        memcpy(cmd, VCM, sizeof(cmd));
+        cmd[5] = (uint8_t)((*ctr)++ & 0x0F);
+        ft_deliver(0x051, cmd, 6);
+        ft_run(1000);
+        ft_deliver(0x592, KEY, 8);
+        ft_run(50);
+        if (cls_num("telemetry", "held") == 1) { return true; }
+        keep_alive(1000, ctr);
+    }
+    return false;
+}
+
+static void case_disarm_cuts_no_late_start(void)
+{
+    static const char *how[4] = { "a page awaits", "a page awaits behind an answer",
+                                  "an answer loses arbitration", "an answer is on the wire" };
+    static const uint8_t KEY[8] = { 0x10 };
+    case_begin("case 119: a disarm cuts no frame that starts after the worker's "
+               "look at the buffer (spec 8.1 rows 5 and 6)");
+    for (int way = 0; way < 4; way++)
+    {
+        for (int64_t start = 100; start <= (way == 3 ? 100 : 1000); start += 100)
+        {
+            setup();
+            uint8_t ctr = 0x30;
+            go_live();
+            keep_alive(100000, &ctr);
+            for (int k = 0; k < N_PAGE_IDS; k++) { ft_set_air_time_id(PAGE_IDS[k], 250); }
+            ft_set_air_time_id(0x051, 250);
+            uint8_t cmd[6];
+            memcpy(cmd, VCM, sizeof(cmd));
+            if (way < 2)
+            {
+                CHECK(aw_page_awaits(&ctr), "PRECONDITION: no page in the controller: %s", stats());
+            }
+            if (way > 0)
+            {
+                cmd[5] = (uint8_t)(ctr++ & 0x0F);
+                ft_stall_id(0x051, 1);
+                ft_deliver(0x051, cmd, 6);
+                ft_run(10);
+                CHECK(cls_num("inhibit", "held") == 1,
+                      "PRECONDITION %s: the answer is not in the controller: %s", how[way], stats());
+            }
+            const int wire = ft_wire_count_id(0x051);
+            const int64_t t0 = ft_now();
+            if (way == 3)
+            {
+                ft_set_air_time_id(0x051, 900);     /* whole frames: the bound is 1 ms */
+                twai_fake_enter_arbitration(0, 0);
+            }
+            else if (way == 2)
+            {
+                /* On the wire when it is withdrawn; loses 100 us later. */
+                twai_fake_enter_arbitration(0, 100);
+                aw_again_at = t0 + 100 + start;
+                ft_set_step_hook(aw_step);
+            }
+            else
+            {
+                twai_fake_enter_arbitration(start, 0);
+            }
+            ft_deliver(0x592, KEY, 8);      /* the worker's next pass, at once */
+            /* Posted, and 2 us a turn: the setter's own wait passes 1 ms at once. */
+            uint32_t ticket = 0;
+            CHECK(gen_inhibit_post_mode(GEN_INHIBIT_OFF, 500, &ticket) == ESP_OK, "not posted");
+            for (int i = 0; i < 2000 && can_is_enabled(); i++) { ft_run(2); }
+            CHECK(gen_inhibit_await_mode(ticket) == ESP_OK && !can_is_enabled(),
+                  "PRECONDITION %s: not disarmed, or the bus not released", how[way]);
+            CHECK(twai_fake_tx_cut_by_stop() == 0,
+                  "%s, and starts %lld us after the disarm: the stop cut it on the wire",
+                  how[way], (long long)start);
+            CHECK(ft_wire_count_id(0x051) == wire + (way == 3),
+                  "%s: %d answers reached the wire after the disarm", how[way],
+                  ft_wire_count_id(0x051) - wire);
+            ft_set_step_hook(NULL);
+            aw_again_at = 0;
+            teardown();
+        }
+    }
+    case_end();
+}
+
+/*
  * CASE 59 -- spec 10, "0x7F3 names the binary" (port step 0c; user, 2026-10-19
  * and 2026-10-25), the host half of the 12.4 row "0x7F3 carries the build id".
  *
@@ -9774,6 +9892,7 @@ int main(int argc, char **argv)
     case_ota_goes_through_the_worker();
     case_worker_mode_rows();
     case_leaving_armed_withdraws();
+    case_disarm_cuts_no_late_start();
     case_build_page_carries_the_build_id();
     case_bringup_failure_refuses();
     case_failed_diag_does_not_trip();
