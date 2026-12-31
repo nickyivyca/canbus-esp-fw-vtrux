@@ -825,7 +825,7 @@ static void case_requeue_at_head(void)
 }
 
 /*
- * Item 4's bound, 1.5 ms (Q201, user, Q201-DATE; 1 ms before). The
+ * Item 4's bound, 1.5 ms (Q201, user, 2026-12-31; 1 ms before). The
  * test's own figure, so a change of gi_sched.c's GS_ABORT_BOUND_US fails here.
  */
 #define ABORT_BOUND_US  1500
