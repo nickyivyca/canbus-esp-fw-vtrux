@@ -915,6 +915,14 @@ static void case_em_diag_rotation(void)
     from = ft_wire_count();
     ec_rounds(150);
     CHECK(ft_wire_count() == from, "%d frames with both off", ft_wire_count() - from);
+
+    /* Armed again: B4 still says why it last went to Off. */
+    CHECK(ec_arm(EM_DRY_RUN) == ESP_OK, "the second arm was refused");
+    ec_rounds(150);
+    a = ec_last(0x7FA);
+    CHECK(a != NULL && a->data[1] == 1 && a->data[4] == 1,
+          "0x7FA does not keep the last Off's reason after an arm");
+    CHECK(ec_arm(EM_OFF) == ESP_OK, "the second disarm was refused");
     teardown();
     case_end();
 }
