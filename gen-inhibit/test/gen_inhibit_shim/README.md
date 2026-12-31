@@ -101,7 +101,8 @@ wire. Case 117 makes that with the fake's `twai_fake_set_early_free()`: the answ
 waits for the page's end and goes out within about 1 ms of it, with no received
 frame to wake the worker. Case 118 runs `gi_sched.c` alone against a controller of
 five variables: what the buffer reads, when an answer waits, and the longest abort
-without one from an earlier arm. The mutants Q01 to Q05 are the can-fail.
+without one from an earlier arm. The mutants Q01 to Q04 are the
+can-fail. Q05 is expected to survive: no case reaches the guard that it removes (its entry in `mutate.py`).
 
 `shim_test_pro` is `shim_test`'s sources and cases in the WiCAN Pro's
 configuration (`SHIM_TWO_CORES=1`; spec 2 and 12.4, "Per board"): two cores,
@@ -416,7 +417,7 @@ Until 2026-12-18 `BASE` defaulted to `~/gi_review`, in
 the home folder (AGENTS.md "Files and folders", user, 2026-12-17).
 
 Every mutation must come back `rc=1` except the expected survivors, K21, V08,
-V09 and L2, each with its reason at its entry in `mutate.py`. M7 survived until
+V09, L2 and Q05, each with its reason at its entry in `mutate.py`. M7 survived until
 2026-11-01 and is caught by case 61 since. N3 survived until 2026-12-29 and is
 caught by case 115 since. A mutation whose anchor does not
 match is listed and the run exits 3.

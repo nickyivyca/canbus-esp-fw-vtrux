@@ -263,11 +263,18 @@ static void see_departure(gs_t *s, int64_t now, bool at_deadline)
     return true;""",
      "R4: an aborted page requeues at the HEAD"),
 
-    ("R1: the abort bound 1 ms -> 100 ms",
+    ("R1: the abort bound 1.5 ms -> 100 ms",
      "gi_sched.c",
-     """#define GS_ABORT_BOUND_US   1000""",
+     """#define GS_ABORT_BOUND_US   1500""",
      """#define GS_ABORT_BOUND_US   100000""",
-     "R1: the 1 ms abort bound is reached and counted"),
+     "R1: the abort bound is reached and counted"),
+
+    # The bound before Q201.
+    ("Q201: the abort bound 1.5 ms -> 1 ms",
+     "gi_sched.c",
+     """#define GS_ABORT_BOUND_US   1500""",
+     """#define GS_ABORT_BOUND_US   1000""",
+     "Q201: an abort that ends 1.3 ms on is inside the bound"),
 
     ("R9: a probe is never preempted",
      "gi_sched.c",
@@ -400,7 +407,7 @@ static void see_departure(gs_t *s, int64_t now, bool at_deadline)
      "gi_sched.c",
      """    if (s->abort_past_bound && b == GS_BUF_TRANSMITTING)""",
      """    if (b == GS_BUF_TRANSMITTING)""",
-     "R1: the 1 ms abort bound is reached and counted"),
+     "R1: the abort bound is reached and counted"),
 
     ("F5A: the re-read before the bound too",
      "gi_sched.c",
