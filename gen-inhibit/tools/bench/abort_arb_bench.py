@@ -70,6 +70,9 @@ ARMS: judged on the bytes of each 0x051 and on the bus-error frames, over each a
 counts when the device answered 50 times or more and T23 counted an abort in it; 25 must count. Lost
 answers and latches are recorded: this stimulus leaves the bus silent, and the row is on the bytes.
 
+REPEATS: the tool's sender pauses for 30 to 90 ms now and then, and VCM frames can be missing after it. A run that is VOID for
+that reason alone is made again, 3 runs at most. Each stays in the record, and the last one is the verdict.
+
     GI_WICAN_SSID=... python3.13 -B abort_arb_bench.py --out <folder> [--cases loses,wins,arms] [--seconds 200] [--web]
     python3.13 -B abort_arb_bench.py --judge <record.json>      (a saved run; no bench)
 Exit 0 PASS in each case, 1 a FAIL, 2 refused, VOID or not judged. Writes abort_arb_<stamp>.json and a
@@ -97,6 +100,7 @@ NEAR_S = 0.005              # an answer is nearer than this to its VCM frame, an
 TWICE_S = 0.030             # the same page, the same bytes, within this: sent again
 LIVE_S = 15.0
 ARMS, ARM_S, ARM_LIVE_S, ARM_ANSWERS = 25, 2.0, 1.0, 50
+RUNS = 3                    # of a case, when VCM frames that the sender left out are all that is wrong
 BIT_US = 2.0
 ROLE_FILL, ROLE_TAIL = 0x46, 0x54
 # twai_port T23's figures on the device's page, object "twai_port" (the implementor's names, 2026-12-30).
@@ -657,6 +661,24 @@ def finish_arms(rec, got, due):
     return v
 
 
+def only_left_out(rec):
+    """The run is VOID, and for nothing but the VCM frames that the sender left out."""
+    return rec["verdict"] == "VOID" and len(rec["why"]) == 1 and bool((rec.get("analysis") or {}).get("answers", {}).get("left_out"))
+
+
+def repeated(once):
+    """The runs of one case: once(n) makes and judges run n; again while only_left_out(), RUNS at most."""
+    recs = []
+    while not recs or (len(recs) < RUNS and only_left_out(recs[-1])):
+        recs.append(once(len(recs)))
+    return recs
+
+
+def verdicts_of(cases):
+    """Each run's verdict, without the runs that were made again for the sender's sake."""
+    return [c["verdict"] for i, c in enumerate(cases) if not (only_left_out(c) and any(d["case"] == c["case"] for d in cases[i + 1:]))]
+
+
 def exit_of(verdicts):
     return 1 if "FAIL" in verdicts else 0 if verdicts and all(v == "PASS" for v in verdicts) else 2
 
@@ -672,7 +694,12 @@ def judge_saved(path):
     with open(path, encoding="ascii") as fh:
         rec = json.load(fh)
     due = due_after(LF.build_stimulus())
-    return exit_of([finish_arms(c, [saved(r) for r in c["arms"]], due) if c["case"] == "arms" else finish(c, *saved(c), due) for c in rec["cases"]])
+    for c in rec["cases"]:
+        if c["case"] == "arms":
+            finish_arms(c, [saved(r) for r in c["arms"]], due)
+        else:
+            finish(c, *saved(c), due)
+    return exit_of(verdicts_of(rec["cases"]))
 
 
 def run(a):
@@ -692,7 +719,7 @@ def run(a):
     stamp = time.strftime("%Y%m%dT%H%M%S")
     path = os.path.join(a.out, "abort_arb_%s.json" % stamp)
     rec = {"when": stamp, "tool": "abort_arb_bench.py", "elf_sha256": (p.get("elf_sha256") or "").lower(), "cases": []}
-    stim, vs = LF.build_stimulus(), []
+    stim = LF.build_stimulus()
     due = due_after(stim)
     try:
         for case in a.cases:
@@ -704,16 +731,20 @@ def run(a):
                     r, frames, errs = one_case(case, stim, ARM_S, wf % ("_%02d" % n), live_s=ARM_LIVE_S)
                     c["arms"].append(r)
                     got.append((frames, errs))
-                vs.append(finish_arms(c, got, due))
+                finish_arms(c, got, due)
                 continue
-            c, frames, errs = one_case(case, stim, a.seconds, wf % "", web=a.web)
-            rec["cases"].append(c)
-            vs.append(finish(c, frames, errs, due))
+
+            def once(n, case=case, wf=wf):
+                c, frames, errs = one_case(case, stim, a.seconds, wf % ("_run%d" % (n + 1) if n else ""), web=a.web)
+                rec["cases"].append(c)
+                finish(c, frames, errs, due)
+                return c
+            repeated(once)
     finally:
         with open(path, "x", encoding="ascii", errors="replace") as fh:
             json.dump(rec, fh, indent=1)
         print("wrote", path)
-    return exit_of(vs)
+    return exit_of(verdicts_of(rec["cases"]))
 
 
 def main(argv=None):

@@ -9,6 +9,7 @@ The wire is made by a small model: one bus, arbitration by ID, the adapter's que
 device that answers each VCM 0x051 and hands a page to its controller after an answer. The device is
 the correct one, or has one fault. The stimulus is made up here: no capture is read.
 """
+import concurrent.futures
 import os
 import subprocess
 import sys
@@ -266,6 +267,7 @@ def copying():
             ("won in two held cycles, then sent again", "wins", held(1.0, 1) + held(1.02, 2) + [(1.024,) + again[0][1:]], []),
             ("the second copy won nothing, and a third came", "wins", held(1.0, 1) + again + [(1.005,) + again[0][1:]], [3]),
             ("no answer behind it", "wins", held(1.0, 1, answer=False) + again + [(1.005, 0x300, "")], [2]),
+            ("the VCM's frame before it is missing", "wins", [(0.9998,) + held(1.0, 1)[0][1:], held(1.0, 1)[0]] + held(1.0, 1)[3:] + again, [2]),
             ("not at the end of a held batch", "wins", held(1.0, 1)[1:] + again, [2]),
             ("alone in the free cycle, twice", "wins", held(1.0, 1, page=False) + again + [(1.005,) + again[0][1:]], [2]),
             ("loses: won in a gap of the tail", "loses", held(1.0, 1, n_tail=3) + again, []),
@@ -294,6 +296,11 @@ def placing(fr, dev):
     check("the VCM's own last bytes sent back are found", len(w) == 1 and "3. time" in w[0][2], w)
     w = AB.wrong(fr[:j + 1] + [(fr[j][0] + 0.0003, 0x051, good)] + fr[j + 1:], DUE)
     check("an answer given twice is found", len(w) == 1 and "3. time" in w[0][2], w)
+    P = ["080080ff7f%02x" % n for n in range(16)]
+    two = [(0.0, 0x051, P[3]), (0.0004, 0x051, P[4]), (0.030, 0x051, P[6]), (0.0304, 0x051, P[7])]
+    check("two VCM frames left out one after the other are no wrong answer", AB.wrong(two, DUE) == [], AB.wrong(two, DUE))
+    near = two[:2] + [(0.0048, 0x051, P[6])]
+    check("the same step within 5 ms is the device's", len(AB.wrong(near, DUE)) == 1, AB.wrong(near, DUE))
     check("VCM frames that the sender left out are no wrong answers", AB.wrong(wire("wins", seconds=20.0, leave_out=101)[0], DUE) == [])
 
 
@@ -338,6 +345,23 @@ def traffic():
     check("web traffic: --web is", AB.web_traffic(dict(w, web=True, pages=[page(100.0), page(300.0)])))
 
 
+def repeats():
+    out = lambda v, why, n=1, case="wins": {"case": case, "verdict": v, "why": why, "analysis": {"answers": {"left_out": n}}}       # noqa: E731
+    void, good = out("VOID", ["2 VCM frames were left out by the sender"]), out("PASS", ["ok"], 0)
+    for what, runs, want in (("a good run is made once", [good], 1), ("a run that the sender spoiled is made again", [void, good], 2),
+                             ("three times at most", [void, void, void, good], 3),
+                             ("not for a FAIL", [out("FAIL", ["8 answers skipped", "2 left out"]), good], 1),
+                             ("not when something else is VOID too", [out("VOID", ["2 left out", "only 150 aborts"]), good], 1),
+                             ("not for another VOID", [out("VOID", ["only 150 aborts"], 0), good], 1)):
+        got = AB.repeated(lambda n, runs=runs: runs[n])
+        check("repeats: %s" % what, got == runs[:want], len(got))
+    lost = out("PASS", ["ok"], 0, "loses")
+    check("repeats: the last run is the verdict", AB.verdicts_of([lost, void, good]) == ["PASS", "PASS"])
+    check("repeats: the last run counts when it is VOID too", AB.verdicts_of([lost, void, void]) == ["PASS", "VOID"])
+    check("repeats: another case's run does not stand for it", AB.verdicts_of([void, lost]) == ["VOID", "PASS"])
+    check("repeats: a FAIL stays, whatever follows", AB.verdicts_of([out("FAIL", ["x"]), good]) == ["FAIL", "PASS"])
+
+
 def reads():
     class LF(object):
         @staticmethod
@@ -355,6 +379,7 @@ def judging():
     pairing()
     reads()
     traffic()
+    repeats()
     for case in ("loses", "wins"):
         v, why, an, dev = verdict(case)
         check("%s: the correct device passes, with 200 aborts and more" % case, v == "PASS" and dev["in_arbitration"] >= 200, (v, why, an, dev))
@@ -483,7 +508,7 @@ MUTANTS = [
     ("the VCM's frame before the page is not looked for", "frames[j][1] == frames[k][1] == VCM", "frames[k][1] == VCM"),
     ("the held batch is not looked for", "== VCM and held\n", "== VCM\n"),
     ("a page after the whole tail has won", "and not (case == \"loses\" and i - 1 - j >= TAIL[case])", ""),
-    ("only the second copy is judged", "enumerate(g[:-1]) if", "enumerate(g[:1]) if"),
+    ("only the second copy is judged", "enumerate(g[:-1]) if", "enumerate(g[:-1][:1]) if"),
     ("pages from outside the window are judged", "if t0 <= frames[g[0]][0] < t1", "if True"),
     ("arms: the slice goes on behind the page", 'if case == "arms" else QUIET_S', 'if False else QUIET_S'),
     ("arms: wrong frames do not fail", "        if bad:\n            fails", "        if False:\n            fails"),
@@ -514,7 +539,12 @@ MUTANTS = [
     ("the limit is still 1 ms", "FREE_US = 1500", "FREE_US = 1000"),
     ("a time from before the case fails it", 'elif free > FREE_US and free == dev["longest_free_us_before"]:', "elif False:"),
     ("a time that rose is taken as one from before", 'free == dev["longest_free_us_before"]:', 'dev["longest_free_us_before"]:'),
-    ("no time on the page is no matter", ' or dev["longest_free_us"] is None:', ":"),
+    ("a spoiled run is not made again", "len(recs) < RUNS and only_left_out(recs[-1])", "False"),
+    ("a spoiled run is made again for ever", "len(recs) < RUNS and", "len(recs) < 4 and"),
+    ("a run with another fault is made again too", 'and len(rec["why"]) == 1 and', "and"),
+    ("a run is made again whatever is wrong", 'return rec["verdict"] == "VOID" and', "return"),
+    ("a spoiled run stays in the verdict", 'if not (only_left_out(c) and', "if not (False and"),
+    ("another case stands for a spoiled run", 'any(d["case"] == c["case"] for d in cases[i + 1:])', "any(cases[i + 1:])"),
     ("T23's count by another name", '"aborts_in_arbitration"', '"in_arbitration"'),
     ("T23's waits by another name", '"waits_ran_out"', '"ran_out"'),
     ("T23's time by another name", '"free_max_us"', '"free_us"'),
@@ -533,12 +563,11 @@ def mutants():
     src = open(os.path.join(HERE, "abort_arb_bench.py"), encoding="utf-8").read()
     base = os.path.join(HERE, "..", "..", "..", "scratch", "gen-inhibit-tests")
     os.makedirs(base, exist_ok=True)
-    bad = 0
-    for name, old, new in MUTANTS:
+
+    def one(m):
+        name, old, new = m
         if src.count(old) != 1:
-            print("ERROR    %s: its text is there %d times" % (name, src.count(old)))
-            bad += 1
-            continue
+            return "ERROR    %s: its text is there %d times" % (name, src.count(old))
         d = tempfile.mkdtemp(prefix="abort_arb_", dir=base)
         try:
             with open(os.path.join(d, "abort_arb_bench.py"), "w", encoding="utf-8") as fh:
@@ -546,11 +575,14 @@ def mutants():
             r = subprocess.run([sys.executable, "-B", os.path.abspath(__file__)], env=dict(os.environ, ABORT_ARB_DIR=d),
                                capture_output=True, text=True)
             hit = [ln for ln in r.stdout.splitlines() if ln.startswith("FAIL")]
-            print("%-8s %s: %s" % ("KILLED" if hit else "SURVIVED" if r.returncode == 0 else "ERROR", name,
-                                   hit[0][:150] if hit else r.stderr[-200:]))
-            bad += not hit
+            return "%-8s %s: %s" % ("KILLED" if hit else "SURVIVED" if r.returncode == 0 else "ERROR", name, hit[0][:150] if hit else r.stderr[-200:])
         finally:
             shutil.rmtree(d)
+    bad = 0
+    with concurrent.futures.ThreadPoolExecutor(6) as pool:
+        for line in pool.map(one, MUTANTS):
+            print(line, flush=True)
+            bad += not line.startswith("KILLED")
     print("%d of %d broken forms fail a check" % (len(MUTANTS) - bad, len(MUTANTS)))
     return bad
 
