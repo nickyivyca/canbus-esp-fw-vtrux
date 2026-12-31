@@ -23,6 +23,8 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
 - The engine monitor module's spec, `gen-inhibit/engine-monitor/SPEC.md`, and
   why each of its requirements is written as it is,
   `gen-inhibit/engine-monitor/VALIDATION.md` (user, 2026-12-29, Q184, Q186).
+  Its diag frames, a published interface: `gen-inhibit/engine-monitor/diag/`,
+  the schema doc and the DBC (user, 2026-12-31, Q204).
 - Published interfaces, which are spec: the diag schema
   `gen-inhibit/diag/wican_diag_schema.md` and its DBC
   `gen-inhibit/diag/vtrux-wican-diag.dbc` (moved from reverse-it 2026-10-24,

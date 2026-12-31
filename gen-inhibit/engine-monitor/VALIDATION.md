@@ -127,7 +127,14 @@ truck. `shared/models/engine/engine.md` says how well it matches the truck.
   is the catalyst is not known (M2).
 - **No upload while armed:** the module transmits torque, so the inhibit's reason holds for it
   too (`gen-inhibit/VALIDATION.md` 9.3).
-- **Status:** validated, except the diag frame's ID: basis pending.
+- **The diag frames** (item 3): user, Q204, 2026-12-31.
+  - A schema of their own: a change to the module's frames must not change the inhibit's
+    frames, its version or an image without the module.
+  - Two frames: the status page's fields that have no copy on the bus do not fit in one.
+  - The IDs are the next two free ones of the allocation table. Nothing on the truck sends in
+    `0x7F0` to `0x7FF` (`gen-inhibit/VALIDATION.md` 10).
+  - No signed signal: shared/diag D6 refuses one. So the torques have an offset.
+- **Status:** validated.
 
 ## M9. Tests
 - **The simulation first, with the old script as its control:** user, Q141, 2026-12-28.

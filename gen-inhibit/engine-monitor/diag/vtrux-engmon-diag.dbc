@@ -1,0 +1,66 @@
+VERSION "engine-monitor-diag schema 1"
+
+NS_ :
+	CM_
+	BA_DEF_
+	BA_
+	VAL_
+	BO_TX_BU_
+	BA_DEF_DEF_
+	VAL_TABLE_
+
+BS_:
+
+BU_: WICAN
+
+BO_ 2042 ENGMON_Status: 8 WICAN
+ SG_ em_schema_ver : 0|8@1+ (1,0) [0|255] "" Vector__XXX
+ SG_ em_mode : 8|8@1+ (1,0) [0|2] "" Vector__XXX
+ SG_ em_run : 16|1@1+ (1,0) [0|1] "" Vector__XXX
+ SG_ em_monitors_live : 17|1@1+ (1,0) [0|1] "" Vector__XXX
+ SG_ em_monitors_done : 18|2@1+ (1,0) [0|3] "" Vector__XXX
+ SG_ em_wait : 24|8@1+ (1,0) [0|6] "" Vector__XXX
+ SG_ em_off_reason : 32|8@1+ (1,0) [0|5] "" Vector__XXX
+ SG_ em_last_end : 40|8@1+ (1,0) [0|3] "" Vector__XXX
+ SG_ em_trip : 48|8@1+ (1,0) [0|10] "" Vector__XXX
+ SG_ em_trip_intercept : 56|8@1+ (1,0) [0|255] "" Vector__XXX
+
+BO_ 2043 ENGMON_Values: 8 WICAN
+ SG_ em_engine_rpm : 0|16@1+ (1,0) [0|65535] "rpm" Vector__XXX
+ SG_ em_torque : 16|16@1+ (0.125,-1000) [-1000|7191.875] "Nm" Vector__XXX
+ SG_ em_cap : 32|8@1+ (0.5,-40) [-40|87.5] "Nm" Vector__XXX
+ SG_ em_cap_zero_rpm : 40|8@1+ (10,0) [0|2550] "rpm" Vector__XXX
+ SG_ em_running : 48|16@1+ (1,0) [0|65535] "s" Vector__XXX
+
+CM_ BO_ 2042 "Engine monitor module, STATUS. 0x7FA, DLC 8, about every 1.2 s, transmitted by the device itself (not a truck ECU), only by an image that contains the module. Source of truth: engmon_diag_schema.md, beside this file. The image is named by 0x7F3 (vtrux-wican-diag.dbc).";
+CM_ BO_ 2043 "Engine monitor module, VALUES. 0x7FB, DLC 8, about every 1.2 s.";
+CM_ SG_ 2042 em_schema_ver "The schema version of this DBC's two frames. It is separate from diag_schema_ver on 0x7F1. A decoder with another version must flag the mismatch and not trust the fields.";
+CM_ SG_ 2042 em_run "1 while a run is on. In a dry run too: em_mode tells them apart.";
+CM_ SG_ 2042 em_monitors_live "1 if the status of the two monitors is live. 0 while a scan tool is connected: the VCM's copy stands still.";
+CM_ SG_ 2042 em_monitors_done "How many of the two monitors are complete. 3: the status frame was not received.";
+CM_ SG_ 2042 em_wait "What a start waits for. 0 while a run is on.";
+CM_ SG_ 2042 em_off_reason "Why the module last went to Off.";
+CM_ SG_ 2042 em_last_end "Why the last run ended by itself. A trip is not one of these.";
+CM_ SG_ 2042 em_trip "The first trip since the module was armed. Append only.";
+CM_ SG_ 2042 em_trip_intercept "With em_trip 10: which of the intercept's trips it was, with the numbers of diag_abort_reason on 0x7F8.";
+CM_ SG_ 2043 em_engine_rpm "The engine speed as the module reads it. Below 0 is sent as 0.";
+CM_ SG_ 2043 em_torque "The torque that the module sends on 0x051, above 0 when the generator drives the engine. In a dry run, the torque that it would send. 0 Nm with no run.";
+CM_ SG_ 2043 em_cap "The torque cap at this engine speed, rounded down to 0.5 Nm.";
+CM_ SG_ 2043 em_cap_zero_rpm "The cap's zero point in this image: 2100 or 2300 rpm.";
+CM_ SG_ 2043 em_running "The running time used since the module was armed.";
+
+BA_DEF_ "DiagSchemaVersion" INT 0 255;
+BA_DEF_ "DiagSchemaHash" STRING ;
+BA_DEF_ SG_ "RenamedFrom" STRING ;
+BA_DEF_DEF_ "DiagSchemaVersion" 0;
+BA_DEF_DEF_ "DiagSchemaHash" "";
+BA_DEF_DEF_ "RenamedFrom" "";
+BA_ "DiagSchemaVersion" 1;
+BA_ "DiagSchemaHash" "422671d920f2932e";
+
+VAL_ 2042 em_mode 0 "off" 1 "dry_run" 2 "until_passed";
+VAL_ 2042 em_monitors_done 0 "none" 1 "one" 2 "both" 3 "not_received";
+VAL_ 2042 em_wait 0 "none" 1 "signals" 2 "vcm_idle" 3 "engine_speed" 4 "road_speed" 5 "hold" 6 "intercept_busy";
+VAL_ 2042 em_off_reason 0 "boot" 1 "request" 2 "key_off" 3 "passed" 4 "time_limit" 5 "bus_lost";
+VAL_ 2042 em_last_end 0 "none" 1 "speed_old" 2 "vcm" 3 "road_speed";
+VAL_ 2042 em_trip 0 "none" 1 "overspeed" 2 "out_of_band" 3 "not_following" 4 "vcm_fault" 5 "lost_051" 6 "lost_054" 7 "lost_471" 8 "lost_5a2" 9 "lost_617" 10 "intercept";
