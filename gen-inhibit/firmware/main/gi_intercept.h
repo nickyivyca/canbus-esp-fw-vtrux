@@ -50,8 +50,8 @@ _Static_assert(GI_ERR_RING <= 255, "err_head and err_n are uint8_t");
  * What a module answers a VCM 0x051 with: a KIND, not a torque. No torque
  * value passes into this layer, and build_inhibit() has the bytes of the one
  * kind there is, so spec 1 goal 2 still holds by the absence of a code path.
- * In an image with the engine monitor module (GI_ENGINE_MONITOR) there is one
- * more way in, gi_ic_answer_module(), for that module's torque and no other's.
+ * In an image with a module that makes its own answers (GM_ANSWERS_BYTES) there
+ * is one more way in, gi_ic_answer_bytes().
  */
 typedef enum
 {
@@ -178,15 +178,17 @@ typedef struct
     /* The last completion of ours: see gi_state_t's diag scheduling. */
     bool    have_tx_done; int64_t last_tx_done;
 
-#if GI_ENGINE_MONITOR
+#if GM_SEVERAL
     /*
      * ONE USER AT A TIME (spec 1 goal 2). `answered`: the 0x051 just taken has
-     * its answer, and a second one is refused (emit_refused). `module_sent`:
-     * the last answer was the engine monitor module's, so what becomes of it,
-     * and any trip of this layer, is reported to that module.
+     * its answer, and a second one is refused (emit_refused). `asking`: the
+     * module that is called now, by its place in gm_list.h. `owner`: the module
+     * whose answer was the last one, so what becomes of it, and any trip of this
+     * layer about it, is reported to that module.
      */
     bool    answered;
-    bool    module_sent;
+    uint8_t asking;
+    uint8_t owner;
 #endif
 
     /*
@@ -274,15 +276,35 @@ void gi_ic_take(gi_intercept_t *ic, const gi_config_t *cfg, uint8_t dlc,
 gi_abort_t gi_ic_answer(gi_intercept_t *ic, gi_mode_t mode,
                         gi_answer_t answer, uint8_t dlc,
                         const uint8_t *data, int64_t now, gi_emit_t *out);
-#if GI_ENGINE_MONITOR
+#if GM_ANSWERS_BYTES
 /*
- * The engine monitor module's answer to the 0x051 just taken: the 6 bytes that
- * em_frame() made for it. False, and nothing sent, if that 0x051 has an answer
- * already.
+ * A module's own answer to the 0x051 just taken: the 6 bytes that it made for
+ * it. False, and nothing sent, if that 0x051 has an answer already.
  */
-bool gi_ic_answer_module(gi_intercept_t *ic, const uint8_t answer[6],
-                         int64_t now, gi_emit_t *out);
+bool gi_ic_answer_bytes(gi_intercept_t *ic, const uint8_t answer[6],
+                        int64_t now, gi_emit_t *out);
 #endif
+
+/* The module that is called now, and the one whose answer was the last one. */
+static inline void gi_ic_set_asking(gi_intercept_t *ic, int module)
+{
+#if GM_SEVERAL
+    ic->asking = (uint8_t)module;
+#else
+    (void)ic;
+    (void)module;
+#endif
+}
+
+static inline int gi_ic_owner(const gi_intercept_t *ic)
+{
+#if GM_SEVERAL
+    return ic->owner;
+#else
+    (void)ic;
+    return 0;
+#endif
+}
 void gi_ic_decided(gi_intercept_t *ic, int64_t t_rx, int64_t t_end);
 
 /* The one way out for every frame the core emits. */

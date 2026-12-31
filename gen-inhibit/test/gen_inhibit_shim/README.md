@@ -110,7 +110,8 @@ time, the bus that the module can own with the inhibit off, the refusals, and
 the page's room for the object (`../../engine-monitor/SPEC.md` M3, M7, M8;
 `../../SPEC.md` 1 goal 2 and 8.1). What the module decides by itself is in
 `../engine_monitor/`. The two HTTP handlers, `main/gi_engmon_web.c`, are not
-compiled on the host. The mutants X01 to X28 are its can-fail. The wire check
+compiled on the host. Its adapter to the shared part, `main/gi_engmon_module.c`
+(`../../SPEC.md` 3.4), is. The mutants X01 to X28 are its can-fail. The wire check
 in `shim_harness.c` allows a `0x051` with B0 `0x0B` in this build only.
 
 **The status page's copy** (spec 11). On the device the page waits for the

@@ -139,7 +139,7 @@ shim_test_forceinh: $(SRC) $(C3) $(HDRS)
 # WITH THE ENGINE MONITOR MODULE (engine-monitor/SPEC.md), as the pro_engmon
 # variant builds it: the WiCAN Pro's two cores and GI_ENGINE_MONITOR=1. It runs
 # only engmon_cases.h.
-EM := $(COREDIR)/gi_engmon.c $(COREDIR)/gi_engmon_page.c
+EM := $(COREDIR)/gi_engmon.c $(COREDIR)/gi_engmon_module.c $(COREDIR)/gi_engmon_page.c
 shim_test_engmon: $(SRC) $(EM) $(S3) $(HDRS) engmon_cases.h
 	$(CC) $(CFLAGS) -Wno-unused-function -DSHIM_TWO_CORES=1 -DSHIM_ENGMON_BUILD=1 -DGI_ENGINE_MONITOR=1 -o $@ $(SRC) $(EM) $(S3) $(LDFLAGS)
 

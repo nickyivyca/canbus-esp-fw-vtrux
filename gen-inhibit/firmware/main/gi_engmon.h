@@ -15,10 +15,10 @@
  * files only with that switch.
  *
  * WHERE THE REST IS. This file is spec M2 to M7. gi_engmon_page.c is M8.2's
- * status, gi_engmon_web.c M8.1's requests. The hook into the intercept is in
- * gen_inhibit_core.c (engmon_frame(), engmon_tick()) and gi_intercept.c
- * (gi_ic_answer_module()); the bus and the request's worker side are in
- * gen_inhibit.c. M8.3's diag frame has no ID yet.
+ * status, gi_engmon_web.c M8.1's requests. gi_engmon_module.c makes it a module
+ * of the shared part (gm_module.h), and gi_ic_answer_bytes() in gi_intercept.c
+ * takes its answers; the bus and the request's worker side are in
+ * gen_inhibit.c. M8.3's diag frames, 0x7FA and 0x7FB, are not in code yet.
  *
  * It is pure, like the rest of the core: no clock, no log, no allocation.
  * Times are int64 microseconds. TORQUE is in mNm, above 0 when the generator

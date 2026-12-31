@@ -30,6 +30,19 @@
 #define GI_ENGINE_MONITOR 0
 #endif
 /*
+ * WHAT THE IMAGE'S MODULES NEED OF THE SHARED FILES (spec 3.4; gm_list.h has the
+ * list). The shared files test these two and no module's name.
+ *
+ * GM_SEVERAL        more than one module, so an answer has an owner to report to;
+ * GM_ANSWERS_BYTES  a module makes its own answers to 0x051, so the intercept has
+ *                   a way in for them, gi_ic_answer_bytes(). In any other image
+ *                   that function does not exist, and no torque but zero can be
+ *                   sent (spec 1 goal 2).
+ */
+#define GM_SEVERAL       GI_ENGINE_MONITOR
+#define GM_ANSWERS_BYTES GI_ENGINE_MONITOR
+
+/*
  * Its two switches for the host simulation stop every firmware build, with the
  * module or without (engine monitor spec M9.1). gi_engmon.h says the same to
  * who compiles the module alone. Here too, because every image reads this file:
@@ -160,16 +173,20 @@ typedef enum
 {
     GI_TX_PROBE = 0,    /* 0x7F0 timing probe, honours due_us */
     GI_TX_INHIBIT,      /* 0x051: our answer to the VCM's. Zero torque, but for
-                         * the engine monitor module's (GI_ENGINE_MONITOR) */
+                         * a module that makes its own (GM_ANSWERS_BYTES) */
     GI_TX_DIAG,         /* 0x7F1-0x7F3 self-telemetry */
 } gi_tx_kind_t;
 
+/*
+ * A frame to send. `port`, `ext` and `owner` are for spec 3.4. They are in bytes
+ * that were padding, so a frame is as long as before.
+ */
 typedef struct
 {
     uint32_t id;
     uint8_t  dlc;
     uint8_t  data[8];
-    uint8_t  kind;      /* gi_tx_kind_t */
+    uint8_t  kind;      /* gi_tx_kind_t: the frame's class */
     /*
      * Send at or after this time. Only GI_TX_PROBE sets it non-zero; the
      * busy-wait that honours it is the caller's, because spinning is a
@@ -177,12 +194,15 @@ typedef struct
      * than due_us != 0, per the sentinel rule in gen_inhibit_core.h.
      */
     bool     have_due;
+    uint8_t  port;      /* the CAN port it goes to: GM_PORT_VEHICLE, 0 */
     int64_t  due_us;
     /*
      * The receive that caused this frame, so the caller can report the
      * RX-to-TX latency back without having to remember it. Zero for diag.
      */
     bool     have_t_rx;
+    bool     ext;       /* a 29-bit ID */
+    uint8_t  owner;     /* the module it is from: its place in gm_list.h */
     int64_t  t_rx;
 } gi_frame_t;
 

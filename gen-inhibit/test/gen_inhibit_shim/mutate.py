@@ -99,6 +99,8 @@ exact defect it was written to catch.
   X01-X28 the engine monitor module's hook, bus and requests (user, 2026-12-30,
       Q188): see their entries. Cases engmon 1 to 20 kill them, in
       shim_test_engmon
+  Y01-Y03 the order in which the shared part calls the modules (user,
+      2026-12-31, spec 3.4): see their entries
   A01-A04 the page's object twai_port in the abort-in-arbitration build (user,
       2026-12-30, Q199): see their entries. Cases arb 1 and arb 2 kill them,
       in shim_test_abortarb, which score() runs too
@@ -228,7 +230,7 @@ MUT = {
  "M4_quiesce_self_off_removed": ("firmware/main/gen_inhibit.c", [(
   "    s_core.self_off = GI_SELF_OFF_QUIESCE;", "    ")]),
  "M5_rx_error_self_off_removed": ("firmware/main/gen_inhibit_core.c", [(
-  "        st->self_off = GI_SELF_OFF_RX_ERRORS;", "        ")]),
+  "    st->self_off = why;\n", "    (void)why;\n")]),
  "M6_passive_builds_frame": ("firmware/main/gi_intercept.c", [(
   "        ic->would_tx++;\n        return GI_ABORT_NONE;", "        ic->would_tx++;")]),
  "M7_no_predrain": ("firmware/main/gen_inhibit.c", [(
@@ -400,7 +402,8 @@ MUT = {
  # merely not-inhibiting; caught by the empty allowed set every teardown
  # declares after the mode change.
  "V09_diag_in_off_mode": ("firmware/main/gen_inhibit_core.c", [(
-  "    if (st->mode == GI_OFF)", "    if (0 && st->mode == GI_OFF)")]),
+  "    if (!gi_bus_wanted(st))\n    {\n        return;\n    }\n    record_errors(", "    record_errors("), (
+  "    if (!pages_wanted(st))\n", "    if (0)\n")]),
 
  # The probe's offset field zeroed. It still waits the right length of time --
  # only its report of that is wrong, which no timing assertion can see. Since
@@ -563,10 +566,10 @@ MUT = {
   "    memset(st, 0, sizeof(*st));\n",
   "    memset(st, 0, sizeof(*st));\n" + _IF_FORCE("    st->inh.force_inhibit = true;\n"))]),
  "E22_force_inhibit_only": ("firmware/main/gen_inhibit_core.c", [(
-  "    gi_inh_take(&st->inh, &st->sig, &st->cfg, id, dlc, data, &news, now, ev);\n",
+  "    gi_inh_take(&st->inh, &st->sig, &st->cfg, rx->id, rx->dlc, rx->data,\n                rx->news, rx->t_us, ev);\n",
   _IF_FORCE("    const bool forced = st->inh.force_inhibit;\n"
             "    st->inh.force_inhibit = forced && st->mode == GI_INHIBIT;\n")
-  + "    gi_inh_take(&st->inh, &st->sig, &st->cfg, id, dlc, data, &news, now, ev);\n"
+  + "    gi_inh_take(&st->inh, &st->sig, &st->cfg, rx->id, rx->dlc, rx->data,\n                rx->news, rx->t_us, ev);\n"
   + _IF_FORCE("    st->inh.force_inhibit = forced;\n"))]),
  # Spec 6.5, "a miss still stands down" (user, 2026-12-13), cases 91 and 92:
  # E23 force-inhibit stops trip 4 (engine turning); E24 it stops trip 1 (the
@@ -788,41 +791,37 @@ MUT = {
  "X03_the_inhibit_answers_after_the_module": ("firmware/main/gi_intercept.c", [(
   "    if (ic->answered)\n    {\n        ic->emit_refused++;\n        return GI_ABORT_NONE;\n    }\n", "")]),
  "X04_the_inhibits_answer_is_the_modules": ("firmware/main/gi_intercept.c", [(
-  "    ic->module_sent = false;\n", "")]),
+  "    ic->owner    = ic->asking;\n#endif\n", "#endif\n")]),
  "X05_the_modules_trips_go_to_the_inhibit": ("firmware/main/gen_inhibit_core.c", [(
-  "    if (!st->ic.module_sent)\n", "    if (1)\n")]),
- "X06_no_trip_6_before_the_answer": ("firmware/main/gen_inhibit_core.c", [(
-  "                           : gi_ic_error_trip(&st->ic, &st->cfg, now);\n    if (why",
-  "                           : GI_ABORT_NONE;\n    if (why")]),
- "X07_no_trip_8": ("firmware/main/gen_inhibit_core.c", [(
-  "    const gi_abort_t why = (dlc < 6)\n", "    const gi_abort_t why = (0)\n")]),
- "X08_no_error_history_with_the_inhibit_off": ("firmware/main/gen_inhibit_core.c", [(
-  "    em_tick(&st->em, now);\n    gi_ic_err_history_tick(&st->ic, &st->cfg, now, bus);\n",
-  "    em_tick(&st->em, now);\n    (void)bus;\n")]),
+  "    GM_LIST[GM_N > 1 ? owner : 0].sent(", "    GM_LIST[GM_N - 1].sent(")]),
+ "X06_no_trip_6_before_the_answer": ("firmware/main/gi_engmon_module.c", [(
+  "                           : gi_ic_error_trip(&st->ic, &st->cfg, rx->t_us);\n",
+  "                           : GI_ABORT_NONE;\n")]),
+ "X07_no_trip_8": ("firmware/main/gi_engmon_module.c", [(
+  "    const gi_abort_t why = (rx->dlc < 6)\n", "    const gi_abort_t why = (0)\n")]),
+ "X08_no_error_history_with_the_inhibit_off": ("firmware/main/gi_engmon_module.c", [(
+  "    return st->em.mode != EM_OFF;\n", "    return false;\n")]),
  "X09_respond_drops_the_history": ("firmware/main/gen_inhibit_core.c", [(
-  "    else if (!gi_module_armed(st))\n    {\n        gi_ic_err_reseed(", "    else\n    {\n        gi_ic_err_reseed(")]),
- "X10_the_module_is_not_told_of_the_inhibit": ("firmware/main/gen_inhibit_core.c", [(
-  "    em_set_busy(&st->em, st->inh.inhibit_live);\n    const bool answers",
+  "        if (GM_LIST[i].records_errors(st))\n",
+  "        if (st->mode != GI_OFF ? gi_mode_decides(st->mode) : GM_LIST[i].records_errors(st))\n")]),
+ "X10_the_module_is_not_told_of_the_inhibit": ("firmware/main/gi_engmon_module.c", [(
+  "    em_set_busy(&st->em, others_answer(st));\n    const bool answers",
   "    const bool answers"), (
-  "    em_set_busy(&st->em, st->inh.inhibit_live);\n    em_tick(", "    em_tick(")]),
+  "    em_set_busy(&st->em, others_answer(st));\n    em_tick(", "    em_tick(")]),
  "X11_off_leaves_the_inhibit_live": ("firmware/main/gen_inhibit_core.c", [(
-  "    else\n    {\n        gi_inh_off(&st->inh);\n    }\n", "")]),
- "X12_the_probe_goes_first": ("firmware/main/gen_inhibit_core.c", [(
-  "     * live, and the inhibit answers only then.\n     */\n    engmon_frame(st, id, dlc, data, now, out);\n",
-  "     * live, and the inhibit answers only then.\n     */\n"), (
-  "        build_probe(st, now, &f);\n        gi_ic_emit(&st->ic, st->mode, out, &f);\n",
-  "        build_probe(st, now, &f);\n        gi_ic_emit(&st->ic, st->mode, out, &f);\n"
-  "#if GI_ENGINE_MONITOR\n        engmon_frame(st, id, dlc, data, now, out);\n#endif\n")]),
- "X13_a_page_any_time_in_a_run": ("firmware/main/gen_inhibit_core.c", [(
-  "    sending = sending || em_sending(&st->em);\n", "")]),
- "X14_a_new_install_keeps_the_error_count": ("firmware/main/gen_inhibit_core.c", [(
+  "    else if (GM_N > 1)\n    {\n        gi_inh_off(&st->inh);\n    }\n", "")]),
+ "X12_the_probe_goes_first": ("firmware/main/gm_list.h", [(
+  "    GM_OPTIONAL_MODULES\n    GM_INHIBIT_MODULE,\n", "    GM_INHIBIT_MODULE,\n    GM_OPTIONAL_MODULES\n")]),
+ "X13_a_page_any_time_in_a_run": ("firmware/main/gi_engmon_module.c", [(
+  "    return em_sending(&st->em);\n", "    return false;\n")]),
+ "X14_a_new_install_keeps_the_error_count": ("firmware/main/gi_engmon_module.c", [(
   "        gi_ic_arm(&st->ic);\n        gi_ic_err_reseed(&st->ic);\n", "        gi_ic_arm(&st->ic);\n")]),
- "X15_a_new_install_keeps_the_counts": ("firmware/main/gen_inhibit_core.c", [(
+ "X15_a_new_install_keeps_the_counts": ("firmware/main/gi_engmon_module.c", [(
   "        gi_ic_arm(&st->ic);\n        gi_ic_err_reseed(&st->ic);\n", "        gi_ic_err_reseed(&st->ic);\n")]),
- "X16_an_arm_keeps_the_last_self_off": ("firmware/main/gen_inhibit_core.c", [(
+ "X16_an_arm_keeps_the_last_self_off": ("firmware/main/gi_engmon_module.c", [(
   "        st->self_off      = GI_SELF_OFF_NONE;\n", "")]),
- "X17_a_run_that_ends_leaves_its_answer": ("firmware/main/gen_inhibit_core.h", [(
-  "    return st->inh.inhibit_live || st->em.run.on;\n", "    return st->inh.inhibit_live;\n")]),
+ "X17_a_run_that_ends_leaves_its_answer": ("firmware/main/gi_engmon_module.c", [(
+  "    return st->em.run.on;\n", "    return false;\n")]),
  "X18_the_inhibits_off_releases_the_bus": ("firmware/main/gen_inhibit.c", [(
   "        if (s_core.mode == GI_OFF && !gi_module_armed(&s_core))\n        {\n            gi_notify_off",
   "        if (s_core.mode == GI_OFF)\n        {\n            gi_notify_off")]),
@@ -836,7 +835,8 @@ MUT = {
  "X22_armed_after_a_failed_reinstall": ("firmware/main/gen_inhibit.c", [(
   "    if (gi_module_armed(&s_core) && !can_is_enabled())\n", "    if (0)\n")]),
  "X23_armed_after_receive_errors": ("firmware/main/gen_inhibit_core.c", [(
-  "        gi_module_bus_lost(st);\n", "")]),
+  "            GM_LIST[i].bus_lost(st, GI_SELF_OFF_RX_ERRORS);\n",
+  "            if (i == GM_N - 1) GM_LIST[i].bus_lost(st, GI_SELF_OFF_RX_ERRORS);\n")]),
  "X24_armed_after_a_forced_quiesce": ("firmware/main/gen_inhibit.c", [(
   "        s_core.mode = GI_OFF;\n        gi_module_bus_lost(&s_core);\n", "        s_core.mode = GI_OFF;\n")]),
  "X25_a_request_during_an_update": ("firmware/main/gen_inhibit.c", [(
@@ -847,6 +847,20 @@ MUT = {
   "        s_release_bus = true;                           /* the OFF branch, next */\n", "        ;\n")]),
  "X28_armed_before_the_boots_flash_writes": ("firmware/main/gen_inhibit.c", [(
   "    if (s_core.boot_writes_pending)\n", "    if (0)\n")]),
+ # The shared part's calls of the modules (spec 3.4; user, 2026-12-31): Y01 the
+ # check comes before the diag page, Y02 a module answers before it has read the
+ # frame, Y03 the inhibit's pages never go out.
+ "Y01_the_check_before_the_page": ("firmware/main/gen_inhibit_core.c", [(
+  "    diag_step(st, now, bus, out);\n    for", "    for"), (
+  "            GM_LIST[i].check(st, now, bus, ev);\n        }\n    }\n",
+  "            GM_LIST[i].check(st, now, bus, ev);\n        }\n    }\n    diag_step(st, now, bus, out);\n")]),
+ "Y02_an_answer_before_the_reading": ("firmware/main/gen_inhibit_core.c", [(
+  "        if (GM_LIST[i].take != NULL)\n", "        if (0)\n"), (
+  "            GM_LIST[i].decide(st, &rx, out, ev);\n",
+  "            GM_LIST[i].decide(st, &rx, out, ev);\n"
+  "            if (GM_LIST[i].take != NULL) GM_LIST[i].take(st, &rx, ev);\n")]),
+ "Y03_no_page_of_the_inhibit": ("firmware/main/gen_inhibit_core.c", [(
+  "        if (GM_LIST[i].diag_pages > 0\n", "        if (GM_LIST[i].diag_pages > 5\n")]),
  # The page's object twai_port (spec 12.4; user, 2026-12-30, Q199), cases arb 1
  # and arb 2 in shim_test_abortarb: A01 two figures change places, A02 the
  # longest time is another figure, A03 the counts are never read, A04 the web
