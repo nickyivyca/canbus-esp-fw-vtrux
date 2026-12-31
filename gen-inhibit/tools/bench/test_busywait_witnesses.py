@@ -870,6 +870,24 @@ def void_cases():
         rec, n = ib(Quiet())
         check("B20 run_case: the witness whole -> no dead-witness VOID (the control)",
               "the witness thread" not in (rec.get("verdict") or ""), rec.get("verdict"))
+
+        # The end page is one read (2026-12-31, run dc15: one read per field made a 5 s tail).
+        # Each stub read puts its own number in every field, so two reads show.
+        class CountLF(TWC.FakeLF):
+            n = 0
+
+            @classmethod
+            def page(cls):
+                cls.n += 1
+                return {k: cls.n for k in IB.PAGE_FIELDS}
+        plain, TWC.FakeLF = TWC.FakeLF, CountLF
+        try:
+            rec, n = ib(Quiet())
+        finally:
+            TWC.FakeLF = plain
+        end = rec.get("page_end") or {}
+        check("B20 run_case: every field of page_end is from one page read",
+              set(end) == set(IB.PAGE_FIELDS) and len(set(end.values())) == 1 and None not in end.values(), end)
     finally:
         gi_paths.remove_tree(ibw)
 
@@ -1113,6 +1131,8 @@ MUTANTS = [
     ("interlock_bench", "void", "B20 run_case judges a dead witness",
      "    proc_void = PW.void_reason(wit, running=False)\n    if proc_void:",
      "    proc_void = PW.void_reason(wit, running=False)\n    if False:"),
+    ("interlock_bench", "void", "B20's page_end one read per field (2026-12-31)",
+     "{k: end.get(k) for k in PAGE_FIELDS}", "{k: (LF.page() or {}).get(k) for k in PAGE_FIELDS}"),
     ("x2_jam_cases", "void", "x2_jam_cases clocked() does not check the witness",
      "        PW.require(self)\n", ""),
     ("x2_jam_cases", "void", "x2_jam_cases run_guarded lets WitnessFailed through as a pass",
@@ -1207,6 +1227,19 @@ MUTANTS = [
 def mutants():
     base = gi_paths.scratch("mutants-busywait-witnesses")
     killed = errors = 0
+    # The control: each case with no mutant. Without it a missing pin fails every case, and
+    # every mutant reads as killed (2026-12-31).
+    env = {k: v for k, v in os.environ.items() if k != "BUSYWAIT_MUTANT"}
+    for case in sorted({m[1] for m in MUTANTS}):
+        r = subprocess.run([sys.executable, "-B", os.path.abspath(__file__), "--case", case],
+                           capture_output=True, text=True, timeout=600, env=env)
+        good = r.returncode == 0 and bool(re.search(r"^PASS, [1-9]\d* ok, 0 FAIL$", r.stdout, re.M))
+        print("%s control, case %s  (exit %d)" % ("PASS    " if good else "FAILED  ", case, r.returncode))
+        sys.stdout.flush()
+        if not good:
+            fl = [ln for ln in r.stdout.splitlines() if ln.startswith("FAIL ")]
+            print("%s\nthe control FAILS: no mutant is judged, so none is killed" % (fl[0][:300] if fl else r.stderr[-300:]))
+            return 1
     for n, (mod, case, name, old, new) in enumerate(MUTANTS, 1):
         src_path = os.path.join(os.path.dirname(HERE) if mod == "suite_judges" else HERE, mod + ".py")
         src = open(src_path, encoding="utf-8", newline="").read()
