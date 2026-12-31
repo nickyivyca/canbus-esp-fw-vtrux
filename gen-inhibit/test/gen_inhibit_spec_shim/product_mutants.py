@@ -15,6 +15,7 @@ mutants of the shipped code, each run through the tester's probe cases.
     python3.13 -B product_mutants.py --page [--only X40] [--keep]      (2026-12-29, page_test.c)
     python3.13 -B product_mutants.py --arm [--only X59] [--keep]       (2026-12-29, arm_test.c, both builds)
     python3.13 -B product_mutants.py --abort [--only X70] [--keep]     (2026-12-30, abort_test.c)
+    SPEC_BOARD=wican_pro python3.13 -B product_mutants.py --engmon [--only X74] [--keep]  (2026-12-30, engmon_test.c)
 SPEC_BOARD in the environment names the board's configuration (build.sh; wican_v3 without it).
 
 --fixbatch (2026-12-09): the can-fail of fixbatch_test.c (the gate review fix batch's
@@ -78,11 +79,10 @@ TESTER_MUT = {
     # the worker state machine row (changed 2026-12-08, Q39): an auto-arm build keeps the
     # stored settings (only the auto-arm build: f3_fixed's manual build is unchanged, so
     # only f3_autoarm can catch it)
-    "X5_autoarm_keeps_stored": ("firmware/main/gen_inhibit.c", [
-        ("     */\n    gi_fixed_bus_settings(false);\n",
+    "X5_autoarm_keeps_stored": ("firmware/main/gen_inhibit.c", [("     */\n    gi_fixed_bus_settings(false);\n",
          "     */\n    if (GEN_INHIBIT_AUTOARM_MODE == GEN_INHIBIT_OFF) gi_fixed_bus_settings(false);\n"),
-        ("            gi_fixed_bus_settings(want_listen_only);\n",
-         "            if (GEN_INHIBIT_AUTOARM_MODE == GEN_INHIBIT_OFF) gi_fixed_bus_settings(want_listen_only);\n")]),
+        ("        gi_fixed_bus_settings(want_listen_only);\n",
+         "        if (GEN_INHIBIT_AUTOARM_MODE == GEN_INHIBIT_OFF) gi_fixed_bus_settings(want_listen_only);\n")]),
 }
 AUTOARM_ARGS = host_env.AUTOARM_ARGS   # fixbatch_test.c's second build, its one case f3_autoarm
 # --trip6ev (2026-12-11, gen-inhibit/main 3638091d): the can-fail of trip6ev_test.c (spec 7 trip 6's
@@ -109,7 +109,10 @@ TRIP6_IMPL = ("E1_window_chained", "E2_no_first_frame_gate", "E3_gate_kept_at_st
               "E28_trip6_threshold_10", "E29_trip6_ring_16", "E30_err_n_search_one_short")
 TRIP6_TESTER_MUT = {
     "X6_page_bus_error_events": ("firmware/main/gen_inhibit.c", [(
-        "(unsigned long)(info->bus_errors - at->bus_errors),", "(unsigned long)errev_since_install(),")]),
+        "(unsigned long)(info->bus_errors - at->bus_errors),",
+        "(unsigned long)({ uint32_t errev_since_install(void); errev_since_install(); }),"),
+        # the page is in a file of its own since 6026b6a6, so the count is let out of the worker's
+        ("static uint32_t errev_since_install(void)\n", "uint32_t errev_since_install(void);\nuint32_t errev_since_install(void)\n")]),
     "X7_w_100ms": ("firmware/main/gi_intercept.h", [(
         "#define GI_ERR_EVENT_W_US 200", "#define GI_ERR_EVENT_W_US 100000")]),
     "X8_w_1ms": ("firmware/main/gi_intercept.h", [(
@@ -283,13 +286,11 @@ PAGE_TESTER_MUT = {
     "X46_reader_copies": (_GI, [(
         "    (void)ctx;\n    worker_wake();\n", "    (void)ctx;\n    (void)state_copy_serve(s_page_copy);\n")]),
     # the worker makes none while OFF (pg_modes off)
-    "X47_no_copy_in_off": (_GI, [(
-        "        if (s_page_copy != NULL)\n        {\n            (void)state_copy_serve(",
-        "        if (s_page_copy != NULL && s_core.mode != GI_OFF)\n        {\n            (void)state_copy_serve(")]),
+    "X47_no_copy_in_off": (_GI, [("    if (s_page_copy != NULL)\n    {\n        (void)state_copy_serve(",
+         "    if (s_page_copy != NULL && s_core.mode != GI_OFF)\n    {\n        (void)state_copy_serve(")]),
     # the worker waits for the page to take its copy (pg_no_wait)
-    "X48_worker_waits": (_GI, [(
-        "            (void)state_copy_serve(s_page_copy);\n",
-        "            if (state_copy_serve(s_page_copy)) vTaskDelay(pdMS_TO_TICKS(2));\n")]),
+    "X48_worker_waits": (_GI, [("        (void)state_copy_serve(s_page_copy);\n",
+         "        if (state_copy_serve(s_page_copy)) vTaskDelay(pdMS_TO_TICKS(2));\n")]),
     # the page gives up too early, and too late (pg_held)
     "X49_page_waits_half": (_GI, [("#define GI_PAGE_WAIT_MS 1000\n", "#define GI_PAGE_WAIT_MS 500\n")]),
     "X50_page_waits_double": (_GI, [("#define GI_PAGE_WAIT_MS 1000\n", "#define GI_PAGE_WAIT_MS 2000\n")]),
@@ -318,20 +319,19 @@ PAGE_TESTER_MUT = {
 _ARM_FAIL = "                s_we_enabled_bus = false;\n                ESP_LOGE(TAG, \"cannot arm: port 0"
 ARM_TESTER_MUT = {
     # the bus is ours only after the bring-up
-    "X59_owned_after_bring_up": (_GI, [
-        ("            s_we_enabled_bus = true;\n            const esp_err_t up = ", "            const esp_err_t up = "),
-        ("                return ESP_ERR_INVALID_STATE;\n            }\n        }\n        /*\n         * Belt and braces",
-         "                return ESP_ERR_INVALID_STATE;\n            }\n            s_we_enabled_bus = true;\n        }\n"
-         "        /*\n         * Belt and braces")]),
+    "X59_owned_after_bring_up": (_GI, [("        s_we_enabled_bus = true;\n        const esp_err_t up = ",
+         "        const esp_err_t up = "),
+        ("            return ESP_ERR_INVALID_STATE;\n        }\n    }\n    /*\n     * Belt and braces",
+         "            return ESP_ERR_INVALID_STATE;\n        }\n        s_we_enabled_bus = true;\n    }\n    /*\n     * Belt and braces")]),
     # ... and stays ours after one that failed
-    "X60_owned_after_failure": (_GI, [(_ARM_FAIL, _ARM_FAIL.split("\n", 1)[1])]),
+    "X60_owned_after_failure": (_GI, [("            s_we_enabled_bus = false;\n            ESP_LOGE(TAG, \"cannot arm: port 0",
+         "            ESP_LOGE(TAG, \"cannot arm: port 0")]),
     # a failed bring-up is answered with OK
-    "X61_failure_replied_ok": (_GI, [(
-        "(int)twai_port_last_step(), esp_err_to_name(up));\n                return ESP_ERR_INVALID_STATE;\n",
-        "(int)twai_port_last_step(), esp_err_to_name(up));\n                return ESP_OK;\n")]),
+    "X61_failure_replied_ok": (_GI, [("(int)twai_port_last_step(), esp_err_to_name(up));\n            return ESP_ERR_INVALID_STATE;\n",
+         "(int)twai_port_last_step(), esp_err_to_name(up));\n            return ESP_OK;\n")]),
     # the owner is the core's mode alone
     "X62_owner_is_the_mode": (_GI, [(
-        "    return s_core.mode != GI_OFF || s_wstate != GI_WORKER_IDLE || s_we_enabled_bus;\n",
+        "    return gi_bus_wanted(&s_core) || s_wstate != GI_WORKER_IDLE || s_we_enabled_bus;\n",
         "    return s_core.mode != GI_OFF;\n")]),
     # the bus is given up before the driver is taken down
     "X63_given_up_before_teardown": (_GI, [(
@@ -343,24 +343,124 @@ ARM_TESTER_MUT = {
         "    const esp_err_t r = apply_mode(mode, offset_us);   /* rows 1, 2, 5, 6 */\n",
         "    const esp_err_t r = apply_mode(mode, offset_us);\n    if (mode == GEN_INHIBIT_OFF) s_release_bus = true;\n")]),
     # the controller is not checked after the install
-    "X65_running_not_checked": (_GI, [("        if (!controller_running())\n", "        if (0)\n")]),
+    "X65_running_not_checked": (_GI, [("    if (!controller_running())\n", "    if (0)\n")]),
     # a refused send is not counted (3.2)
     "X66_refusal_not_counted": (_GI, [("    s_refused_can_send++;\n", "")]),
     # 5.1 item 2: a narrowed filter survives the arm. Both places that force accept-all are taken
     # out: each one alone still forces it.
-    "X67_filter_survives": (_GI, [
-        ("            can_set_filter(0);\n            can_set_mask(0xFFFFFFFF);\n", ""),
-        ("        if (can_filter_narrowed())\n        {\n            ESP_LOGE(TAG, \"cannot arm: acceptance filter",
-         "        if (0)\n        {\n            ESP_LOGE(TAG, \"cannot arm: acceptance filter"),
-        ("        f->acceptance_code = 0;\n        f->acceptance_mask = 0xFFFFFFFF;\n", "")]),
+    "X67_filter_survives": (_GI, [("        can_set_filter(0);\n        can_set_mask(0xFFFFFFFF);\n",
+         ""),
+        ("    if (can_filter_narrowed())\n    {\n        ESP_LOGE(TAG, \"cannot arm: acceptance filter",
+         "    if (0)\n    {\n        ESP_LOGE(TAG, \"cannot arm: acceptance filter"),
+        ("        f->acceptance_code = 0;\n        f->acceptance_mask = 0xFFFFFFFF;\n",
+         "")]),
     # 8.1 row 6 (2026-12-30, user, Q191): the bus released before the reply to OFF
     "X68_released_before_the_reply": (_GI, [(
-        "        s_release_bus = true;\n    }\n    /*\n     * No wake here any more",
-        "        worker_teardown();\n        s_we_enabled_bus = false;\n    }\n    /*\n     * No wake here any more")]),
+        "        s_release_bus = true;\n    }\n    return ESP_OK;\n}\n",
+        "        { void x68_teardown(void); x68_teardown(); }\n        s_we_enabled_bus = false;\n    }\n    return ESP_OK;\n}\n"),
+        # the request is in the inhibit's own file since 6026b6a6, so the teardown is let out of the worker's
+        ("\nesp_err_t port_to(gm_port_mode_t want, int mode)\n{",
+         "\nvoid x68_teardown(void);\nvoid x68_teardown(void) { worker_teardown(); }\nesp_err_t port_to(gm_port_mode_t want, int mode)\n{")]),
     # ... and not in the same pass: the worker sleeps first
     "X69_released_a_pass_later": (_GI, [(
         "            if (s_release_bus)\n            {\n                s_release_bus = false;\n",
         "            static bool seen;\n            if (s_release_bus && !(seen = !seen))\n            {\n                s_release_bus = false;\n")]),
+}
+# --engmon (2026-12-30, engine-monitor SPEC M8, SPEC 8.1 and 9.3; user, Q188): the can-fail of
+# engmon_test.c, the tester's, against the implementor's fbf35787. What the module decides by itself
+# (M2 to M7) has its faults in ../../tools/engine_sim. X70 to X73 and X130 to X132 are --abort's.
+_WEB = "firmware/main/gi_engmon_web.c"
+_PAGE = "firmware/main/gi_engmon_page.c"
+_EM = "firmware/main/gi_engmon.c"
+_CORE = "firmware/main/gen_inhibit_core.c"
+_CORE_H = "firmware/main/gen_inhibit_core.h"
+_DEV = "firmware/main/gi_engmon_dev.c"     # its requests in the worker, since cb7bbfaa
+_MOD = "firmware/main/gi_engmon_module.c"   # the module's adapter, since spec 3.4 (def2ffac)
+ENGMON_TESTER_MUT = {
+    # M8.1, the requests and their answers
+    "X74_arm_is_a_get": (_WEB, [('.uri = "/engine_monitor_arm", .method = HTTP_POST,', '.uri = "/engine_monitor_arm", .method = HTTP_GET,')]),
+    "X75_any_mode_arms": (_WEB, [('        if (strcmp(val, "until_passed") == 0)\n', "        if (val[0])\n")]),
+    "X76_modes_exchanged": (_WEB, [("return apply(req, EM_DRY_RUN);", "return apply(req, EM_UNTIL_PASSED);")]),
+    "X77_no_403": (_WEB, [("    if (err == ESP_ERR_NOT_ALLOWED)\n", "    if (0)\n")]),
+    "X78_refused_is_400": (_WEB, [('"409 Conflict"', '"400 Bad Request"')]),
+    "X79_refused_without_a_reason": (_WEB, [('"409 Conflict", why)', '"409 Conflict", "")')]),
+    "X80_not_taken_is_200": (_WEB, [("    if (err != ESP_OK)      /*", "    if (0)      /*")]),
+    "X81_socket_closed_at_409": (_WEB, [('"409 Conflict", why);\n        return ESP_OK;', '"409 Conflict", why);\n        return ESP_FAIL;')]),
+    "X82_body_is_not_json": (_WEB, [('"application/json"', '"text/html"')]),
+    # M8.1's 403, M8.4, M8.5 and SPEC 8.1, in the worker
+    "X83_arms_during_an_update": (_GI, [(
+        "        return ESP_ERR_NOT_ALLOWED;                     /* spec 8.1 row 12 */\n    }\n    esp_err_t r = ESP_OK;\n",
+        "    }\n    esp_err_t r = ESP_OK;\n")]),
+    "X84_arms_in_observe": (_DEV, [("    if (others == GM_PORT_LISTEN_ONLY)\n", "    if (0)\n")]),
+    "X85_observe_while_armed": (_GI, [("    if (mode == GEN_INHIBIT_OBSERVE && others == GM_PORT_NORMAL)\n",
+         "    if (0)\n")]),
+    "X86_bus_released_while_armed": (_CORE_H, [("        if (GM_LIST[i].port_mode(st, GM_PORT_VEHICLE) != GM_PORT_OFF)\n", "        if (GM_LIST[i].port_mode == gm_inh_port_mode && st->mode != GI_OFF)\n")]),
+    # the one place that asks for the release, since cb7bbfaa
+    "X87_bus_kept_after_disarm": (_GI, [("    if (s_wstate == GI_WORKER_IDLE && s_we_enabled_bus)\n    {\n        s_release_bus = true;\n",
+         "    if (0)\n    {\n        s_release_bus = true;\n")]),
+    "X88_bus_comes_up_listen_only": (_GI, [("    return port_to(GM_PORT_NORMAL, -1);\n",
+         "    return port_to(GM_PORT_LISTEN_ONLY, -1);\n")]),
+    "X89_update_while_armed": (_GI, [("    if (s_wstate != GI_WORKER_IDLE || gm_refused(&s_core, GM_ACT_UPDATE))\n",
+         "    if (s_wstate != GI_WORKER_IDLE && s_core.mode != GI_OFF)\n")]),
+    # M2.3 and M8.6
+    "X90_one_monitor_is_both": (_EM, [("    if (mode == EM_UNTIL_PASSED && em_monitors_complete(&sig)\n", "    if (mode == EM_UNTIL_PASSED && (sig.bit_b5 || sig.bit_b7)\n")]),
+    "X91_arms_when_complete": (_EM, [("        return EM_REFUSED_PASSED;\n", "        (void)0;\n")]),
+    "X92_runs_beside_the_inhibit": (_EM, [("        .busy       = m->busy,\n", "        .busy       = false,\n"), ("    if (busy && m->run.on)\n", "    if (0)\n")]),
+    "X93_dry_run_sends": (_EM, [("    const bool sends = m->mode == EM_UNTIL_PASSED;\n", "    const bool sends = m->mode != EM_OFF;\n")]),
+    # M8.2, the status
+    "X94_no_off_reason": (_PAGE, [('m->mode == EM_OFF ? off_name(m->off_why) : ""', '""')]),
+    "X95_names_exchanged": (_PAGE, [('return "vcm_idle";', 'return "engine_speed";')]),
+    "X96_lost_names_exchanged": (_PAGE, [('return "lost_471";', 'return "lost_5a2";')]),
+    "X97_busy_has_no_name": (_PAGE, [('return "intercept_busy";', 'return "hold";')]),
+    "X98_no_intercept_reason": (_PAGE, [('m->trip == EM_TRIP_INTERCEPT ? ic_trip : ""', '""')]),
+    "X99_one_monitor_reads_2": (_PAGE, [('(s->bit_b5 || s->bit_b7) ? "1" : "0"', '(s->bit_b5 || s->bit_b7) ? "2" : "0"')]),
+    "X100_not_received_reads_0": (_PAGE, [('!s->monitors_seen.have ? "null"', '!s->monitors_seen.have ? "0"')]),
+    "X101_live_with_a_scan_tool": (_PAGE, [("    const bool live = !s->status_frozen && ", "    const bool live = ")]),
+    "X102_time_in_seconds": (_PAGE, [("m->running_us / 1000, done", "m->running_us / 1000000, done")]),
+    "X103_cap_at_a_fixed_speed": (_PAGE, [("NM_ARGS(em_cap_mnm(s->engine_rpm))", "NM_ARGS(em_cap_mnm(1800))")]),
+    "X104_torque_without_its_sign": (_PAGE, [("(int)s->engine_rpm, NM_ARGS(m->torque_mnm),", "(int)s->engine_rpm, NM_ARGS(m->torque_mnm / 2),")]),
+    "X105_time_limit_has_no_name": (_PAGE, [('return "time_limit";', 'return "request";')]),
+    # M3.1 and M3.2, the answer
+    "X106_counter_not_stolen": (_EM, [("    out[5] = (uint8_t)(((rx[5] & 0x0F) + 1) & 0x0F);\n", "    out[5] = rx[5];\n")]),
+    "X107_b0_of_the_inhibit": (_EM, [("    out[0] = rx[0];\n", "    out[0] = 0x08;\n")]),
+    "X108_no_speed_reference": (_EM, [("    out[3] = rx[3];\n", "    out[3] = 0;\n")]),
+    "X109_every_other_frame": (_MOD, [("    else if (answers)\n    {\n        (void)gi_ic_answer_bytes(", "    else if (answers && (rx->data[5] & 1))\n    {\n        (void)gi_ic_answer_bytes(")]),
+    # M7's last row; SPEC 7 trips 6, 7 and 8; M2.7
+    "X110_short_frame_ignored": (_MOD, [("    const gi_abort_t why = (rx->dlc < 6)\n", "    const gi_abort_t why = (0)\n")]),
+    "X111_error_frames_ignored": (_MOD, [
+        ("                           : gi_ic_error_trip(&st->ic, &st->cfg, rx->t_us);\n", "                           : GI_ABORT_NONE;\n"),
+        ("            why = gi_ic_error_trip(&st->ic, &st->cfg, now);\n", "            (void)0;\n")]),
+    "X112_failed_answers_ignored": (_MOD, [("    if (r->trip != GI_ABORT_NONE)\n", "    if (0)\n")]),
+    "X113_trips_with_no_run_on": (_MOD, [("    if (rx->id != GI_VCM_ID || !st->em.run.on)\n    {\n        return;\n    }\n",
+                                           "    if (rx->id != GI_VCM_ID)\n    {\n        return;\n    }\n    if (rx->dlc < 6 && st->em.mode != EM_OFF) { st->em.trip = EM_TRIP_INTERCEPT; }\n"
+                                           "    if (!st->em.run.on) return;\n")]),
+    "X114_dry_run_judges_following": (_EM, [("    if (m->run.on && sends && got == GOT_GEN && not_following(m, now))\n", "    if (m->run.on && got == GOT_GEN && not_following(m, now))\n")]),
+    "X115_dry_run_judges_the_band": (_EM, [("    if (sends)\n    {\n        if (out_of_band(m, now))\n", "    if (!sends && out_of_band(m, now)) { trip(m, EM_TRIP_BAND); return false; }\n    if (sends)\n    {\n        if (out_of_band(m, now))\n")]),
+    # M8.1's other 409s, M8.4's 400, M8.2's null, M2.5
+    "X117_observe_refused_without_its_reason": ("firmware/main/gi_wican.c", [("    if (GM_SEVERAL && serr == ESP_ERR_NOT_SUPPORTED)\n",
+         "    if (0)\n")]),
+    "X118_no_bus_is_200": (_DEV, [("            return GEN_INHIBIT_ERR_EM_BUS;\n",
+         "            return ESP_OK;\n")]),
+    "X119_controller_off_the_bus_arms": (_DEV, [("        if (others != GM_PORT_OFF)\n        {\n            return GEN_INHIBIT_ERR_EM_CONTROLLER;\n        }\n        if (gm_port_up() != ESP_OK)\n",
+         "        if (others == GM_PORT_OFF && gm_port_up() != ESP_OK)\n")]),
+    "X120_a_new_arm_forgets_the_monitors": (_EM, [("    m->sig  = sig;\n", "    m->sig  = sig;\n    m->sig.monitors_seen.have = false;\n")]),
+    "X121_a_release_stops_the_module": (_MOD, [
+        ("    em_set_busy(&st->em, others_answer(st));\n    em_tick(", "    em_set_busy(&st->em, others_answer(st) || st->inh.disabled);\n    em_tick("),
+        ("    em_set_busy(&st->em, others_answer(st));\n    const bool answers", "    em_set_busy(&st->em, others_answer(st) || st->inh.disabled);\n    const bool answers")]),
+    "X122_diag_pages_in_off": (_CORE, [("    if (!pages_wanted(st))\n", "    if (!gi_bus_wanted(st))\n")]),
+    # SPEC 5.1 item 3 and 7 condition 10; M8.2's off_reason bus_lost (Q196), SPEC 8.1 rows 5, 7 and 9
+    "X123_arms_before_the_boot_writes": (_DEV, [("    if (st->boot_writes_pending)\n", "    if (0)\n")]),
+    "X124_receive_errors_leave_it_armed": (_CORE, [("        gm_bus_lost(st, GM_N, GI_SELF_OFF_RX_ERRORS);\n",
+         "        gm_inh_bus_lost(st, GI_SELF_OFF_RX_ERRORS);\n")]),
+    "X125_another_caller_leaves_it_armed": (_GI, [("        gm_bus_lost(&s_core, GM_N, GI_SELF_OFF_QUIESCE);\n",
+         "        gm_inh_bus_lost(&s_core, GI_SELF_OFF_QUIESCE);\n")]),
+    "X126_failed_reinstall_leaves_it_armed": (_GI, [("    if (others != GM_PORT_OFF && !can_is_enabled())\n",
+         "    if (0)\n")]),
+    "X127_bus_lost_has_no_name": (_PAGE, [('return "bus_lost";', 'return "request";')]),
+    "X128_bus_lost_is_a_trip": (_EM, [("        go_off(m, EM_OFF_BUS);\n", "        go_off(m, EM_OFF_BUS);\n        m->trip = EM_TRIP_INTERCEPT;\n")]),
+    "X129_bus_lost_over_an_old_reason": (_EM, [("void em_bus_lost(em_t *m)\n{\n    if (m->mode != EM_OFF)\n", "void em_bus_lost(em_t *m)\n{\n    if (1)\n")]),
+    # SPEC 5.2 item 5: the answer that waits is not given up at a run's end
+    "X116_answer_not_withdrawn": (_MOD, [("bool gm_em_answering(const gi_state_t *st)\n{\n    return st->em.run.on;\n", "bool gm_em_answering(const gi_state_t *st)\n{\n    return st->em.mode != EM_OFF;\n")]),
 }
 # --abort (2026-12-30, spec 5.2 items 4 and 9): the can-fail of abort_test.c, the tester's, against
 # gi_sched.c of gen-inhibit/main 4c947dbe.
@@ -378,6 +478,11 @@ ABORT_TESTER_MUT = {
                                     "     * bound (a withdrawn inhibit), only a free buffer ends this loop.\n     */\n    return true;\n")]),
     # an aborted page is not queued again
     "X73_aborted_page_dropped": (_SC, [("                if (q_push_head(&s->q[c], &sl))\n", "                if (0)\n")]),
+    # 5.2 item 6 (Q198): the page sent again is counted, and goes out once more only
+    "X130_requeue_not_counted": (_SC, [("                    s->st.cls[c].requeued++;\n", "                    (void)0;\n")]),
+    "X131_abort_not_counted": (_SC, [("                sl.deadline_n = s->held_deadline_n;\n                s->st.cls[c].aborted++;\n",
+                                      "                sl.deadline_n = s->held_deadline_n;\n")]),
+    "X132_requeued_two_times": (_SC, [("                if (q_push_head(&s->q[c], &sl))\n", "                if (q_push_head(&s->q[c], &sl) && q_push_head(&s->q[c], &sl))\n")]),
 }
 BOOTSHA_TESTER_MUT = {
     # a failed read is not seen: the page carries the hash of whatever the buffer held (bs_read)
@@ -470,16 +575,40 @@ def make_copy(dst):
             shutil.copy2(os.path.join(shim, n), d)
 
 
+def where(dst, f, old):
+    """The file under dst that holds an edit's text: f, or, when f does not have it, the one other
+    file of firmware/main that does (2026-12-31: spec 3.4 moves code between files, and a moved
+    piece is the same mutant). (file, None), or (None, why): the text must occur exactly once in
+    the file, and in no more than one other file."""
+    main = os.path.join("firmware", "main")
+
+    def count(rel):
+        with open(os.path.join(dst, rel), encoding="utf-8", newline="") as fh:
+            return fh.read().count(old)
+    here = count(f) if os.path.exists(os.path.join(dst, f)) else 0
+    if here == 1:
+        return f, None
+    others = {}
+    if here == 0 and f.startswith("firmware/main/"):
+        others = {n: count(os.path.join(main, n)) for n in sorted(os.listdir(os.path.join(dst, main))) if n.endswith((".c", ".h"))}
+        others = {n: k for n, k in others.items() if k}
+        if list(others.values()) == [1]:
+            return "firmware/main/" + list(others)[0], None
+    return None, "edit matched %d times in %s%s: %r" % (
+        here, f, ", and in %s" % ", ".join("%s x%d" % x for x in others.items()) if others else "", old[:60])
+
+
 def apply(dst, f, edits):
-    """Apply edits to dst/f; returns an error string or None. Each old must occur
-    exactly once."""
-    p = os.path.join(dst, f)
-    src = open(p, encoding="utf-8", newline="").read()
+    """Apply edits to dst/f, each in the file where() names; returns an error string or None."""
     for old, new in edits:
-        if src.count(old) != 1:
-            return "edit matched %d times in %s: %r" % (src.count(old), f, old[:60])
-        src = src.replace(old, new)
-    open(p, "w", encoding="utf-8", newline="").write(src)
+        g, why = where(dst, f, old)
+        if why:
+            return why
+        p = os.path.join(dst, g)
+        with open(p, encoding="utf-8", newline="") as fh:
+            src = fh.read()
+        with open(p, "w", encoding="utf-8", newline="") as fh:
+            fh.write(src.replace(old, new))
     return None
 
 
@@ -513,7 +642,13 @@ def main(argv):
         only = set(argv[argv.index("--only") + 1].split(","))
     fixbatch = "--fixbatch" in argv
     left = []
-    if "--abort" in argv:
+    if "--engmon" in argv:
+        if os.environ.get("SPEC_BOARD") != "wican_pro":
+            print("ERROR    --engmon needs SPEC_BOARD=wican_pro: only the WiCAN Pro has the module; nothing run")
+            return 2
+        muts, skipped = dict(ENGMON_TESTER_MUT), []
+        test, builds = "engmon_test.c", [host_env.ENGMON_BUILD_ARGS]
+    elif "--abort" in argv:
         muts, skipped = dict(ABORT_TESTER_MUT), []
         test, builds = "abort_test.c", [""]
     elif "--arm" in argv:

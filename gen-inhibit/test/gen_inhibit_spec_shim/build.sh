@@ -21,6 +21,15 @@ esac
 LAYER=${SPEC_LAYER:-spec_layer.c}
 TEST=${NN_TEST:-nonode_test.c}
 JUDGE=${NN_JUDGE:-nonode_judge.c}
+# engmon_test.c (2026-12-30) includes the inhibit's request handler, one function taken out of
+# gi_wican.c as shipped: the rest of that file needs the stock web server's headers.
+if [ "$TEST" = engmon_test.c ]; then
+    HANDLER=$(realpath -m "$OUT").set_handler.h
+    trap 'rm -f "$HANDLER"' EXIT
+    sed -n '/^static esp_err_t gen_inhibit_set_handler(/,/^}/p' ../../firmware/main/gi_wican.c > "$HANDLER"
+    [ "$(tail -1 "$HANDLER")" = "}" ] || { echo "build.sh: gen_inhibit_set_handler() is not in gi_wican.c" >&2; exit 2; }
+    set -- "$@" "-DSET_HANDLER=\"$HANDLER\""
+fi
 CC=${CC:-gcc}
 # The stock headers gen_inhibit.c includes (comm_server.h) are vtrux/wican's
 # since port step 1a, and since port step 1b main/can.c is gone: the CAN code is
@@ -63,7 +72,8 @@ $CC -std=c11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-variable $CO
     ../gen_inhibit_shim/shim_harness.c ../gen_inhibit_shim/fake_can.c ../gen_inhibit_shim/fake_port.c \
     ../gen_inhibit_shim/page_copy.c \
     "$FAKE/twai_fake.c" \
-    ../../firmware/main/gen_inhibit.c $CORE_SRC ../../firmware/main/gi_sched.c \
+    ../../firmware/main/gen_inhibit.c ../../firmware/main/gi_page.c ../../firmware/main/gi_inhibit_dev.c \
+    $CORE_SRC ../../firmware/main/gi_sched.c \
     "$SHARED/can_port/can_port.c" "$SHARED/can_port/can_stock.c" \
     "$SHARED/twai_port/twai_port.c" "$SHARED/twai_port/$LL" \
     "$DIAGDIR/diag_build_id.c" $DIAG_ARGS \

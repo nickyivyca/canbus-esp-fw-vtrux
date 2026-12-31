@@ -4,7 +4,8 @@
 the gen-inhibit reviewer's session. Added the same day (user, Q187): M2.7, M2.8, M3.6, M3.7,
 the 0.1 s in M4, M5.6, M7.3, M7.4 and the switches in M9.1. Approved on 2026-12-30: M8's
 requests, status and rules (user, Q188, Q196), and the numbers in M7 and M9.1 and the sudden end
-(user, Q189). Approved on 2026-12-31: M8.3's diag frames (user, Q204). M2 to M7 are in code, and no image has it yet.
+(user, Q189). Approved on 2026-12-31: M8.3's diag frames (user, Q204). In code: M2 to M8,
+without M8.3. The bench build `pro_engmon` has the module. No image for the truck has it.
 
 - **Why** each requirement is written as it is: `VALIDATION.md`, beside this file.
 - **The project's spec,** `gen-inhibit/SPEC.md`, covers the shared `0x051` intercept, the

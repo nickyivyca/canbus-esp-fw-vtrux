@@ -38,7 +38,7 @@ is the kind that gets discounted when it matters.*
 | `test_refusal_pairs_mutants.py` | Mutants of `test_refusal_pairs.py`'s table-rule stage (2026-10-30, known anomaly 8); `test_refusal_tables.py` must fail on each by a check. Each loads the edited module as `test_refusal_pairs` before the test imports it: `build_output.py` puts this folder at the front of `sys.path`, so on the first run every mutant survived, the real module having been imported. The unmutated copy runs first, as the control. 8 of 8 killed (2026-10-30). A ninth (2026-10-31) removes `run()`'s guard for a switch with no row function: the first post-port run crashed on SLCAN's there, before any check; 9 of 9 killed. Two more (2026-12-04) each remove one of twai_port's two `ROWS` entries; 11 of 11 killed. One more (2026-12-13) removes `GI_FORCE_INHIBIT`'s; 12 of 12 killed. Two more (2026-12-30) remove `GI_INSTRUMENT_BENCH`'s and `TWAI_PORT_ABORT_IN_ARBITRATION`'s; 14 of 14 killed. With a child that always fails, it refuses (exit 1, none judged). The stage's loops in `main()` are tested on real images by `refusal_pairs_runs.py`'s negatives. Owned by the gen-inhibit tester. |
 | `test_scratch_only.py` | **Tests that the tests here write only under the worktree's `scratch/`** (port step 0d finding 6, 2026-10-26: five of them made their throwaway trees beside themselves, `_test_*_tmp/`, and now use `scratch/build-checks/<test>/`, as `test_image_rows.py` and `test_prod_record.py` did). Each test runs under an audit hook that records every path opened for writing, made, removed, renamed, copied to or rmtree'd: each exits 0, writes only under `<worktree>/scratch/`, and each test that makes a folder has its writes seen there; the folder's tree is the same after the runs. Controls: planted scripts writing a file, making a folder and rmtree-ing outside a planted `scratch/` are flagged, writes inside it are not, an exit 1 is reported. Not run: `test_refusal_pairs.py` (needs real images) and `test_reference_paths_mutants.py` (its folder is under `scratch/` already). **Since 2026-11-23** a name given relative to a `dir_fd` (`os.mkdir`, `os.remove`, `os.rmdir`) is resolved against that folder (`/proc/self/fd`): on Linux `shutil.rmtree` removes by fd, so on madhouse every removal under `scratch/` had read as a write beside the test, and every test, its own planted control among them, failed. 10 checks fail on the five tests before the move. `--mutants`: 5 of 5 killed (each moved test's folder put back beside it, in a copy of this folder with the project's `firmware/vtrux_checks.json` and `firmware/main/idf_component.yml`, its own `scratch/`, and `WICANDIR` at the pinned `vtrux/wican`). An unmutated copy runs first as the control and must pass for all five, or no mutant is judged: without it, two copies that could not run their test (no manifest pins since port step 1a) were reported as survivors, 3 of 5. **2026-12-04 (the gen-inhibit reviewer's batch of 2026-12-03):** the control had failed since `27fa69a0` (2026-11-23) on `test_diag_table_row.py`, which reads `gi_diag` from `tools/bench`, the generator through `test/diag_host` and HEAD's DBC from git, none of which the copy had, so no mutant was judged. The copy now links the project's `tools/` and `test/diag_host/`, copies the committed diag tables, and the test takes its reference repo from `BUILD_CHECKS_REF_REPO` (this worktree; its HEAD copies are still written under the copy's `scratch/`). Control passes; 5 of 5 killed. |
 | `test_board_rows.py` | Tests `build_output.py`'s rows that differ by board (see "Two boards"), and `elf_checks.py`'s choice of toolchain. Each board's sound image passes. Each planted fault fails its own row: the other board's name, the wrong chip, one byte over the slot, the other board's console, a secondary console, another tick, and each core option or PSRAM the other way. `--mutants`: 20 of 20 caught (2026-12-29). Owned by the gen-inhibit tester. |
-| `test_engmon_row.py` | Tests `build_output.py`'s row **"none of the engine monitor's code"** (spec 1 goal 2, 12.3 item 3; user, 2026-12-29, Q167; see the section "The engine monitor's code"). Made-up symbols and compile records: each reading alone fails the row, ESP-IDF's own `em_base_reg_lut` does not, and what cannot be read is NO REF. Then the real `gi_engmon.c`, compiled by each board's compiler and linked into a small ELF: with the module, with it compiled in and called by nothing, and without it; and, since 2026-12-30, named for it, which passes for the WiCAN Pro and fails for the WiCAN OBD. It needs both ESP-IDF toolchains and fails without them. `--mutants`: 31 of 31 caught (2026-12-30). Owned by the gen-inhibit tester. |
+| `test_engmon_row.py` | Tests `build_output.py`'s row **"none of the engine monitor's code"** (spec 1 goal 2, 12.3 item 3; user, 2026-12-29, Q167; see the section "The engine monitor's code"). Made-up symbols and compile records: each reading alone fails the row, ESP-IDF's own `em_base_reg_lut` does not, and what cannot be read is NO REF. Then the real `gi_engmon.c`, compiled by each board's compiler and linked into a small ELF: with the module, with it compiled in and called by nothing, and without it; and, since 2026-12-30, named for it, which passes for the WiCAN Pro and fails for the WiCAN OBD. It needs both ESP-IDF toolchains and fails without them. Since 2026-12-31 also the rows of the section "The modules (spec 3.4)", on made-up trees and on this tree. `--mutants`: 44 of 44 caught (2026-12-31). Owned by the gen-inhibit tester. |
 
 ## The engine monitor's code
 
@@ -62,15 +62,36 @@ one kind: a WiCAN Pro image that is named for the module (below).
   monitor module, in a WiCAN Pro image named for it". It passes only if the chip in the header
   is the WiCAN Pro's, and `gi_engmon.c` is compiled and linked. So a WiCAN OBD image with that
   name fails (spec 2: "never"), and so does a name that promises a module that is not there.
-  In such an image only, "bus state changed only by gen_inhibit and the OTA handler" also
-  allows `gen_inhibit_apply_engmon()`: the worker brings the bus up for the module and
-  releases it (spec 8.1; engine-monitor SPEC M8.4).
 - **On the real images of the implementor's `fbf35787`** (2026-12-30): `pro_engmon` passes the
   second row and `pro_man` the first, and each passes every other row that has a reference.
 - **On whole images** (2026-12-29, a throwaway worktree at `bb5b7f1b`): `man` and
   `pro_man` pass the row. With `gi_engmon.c` added to the sources in
   `main/CMakeLists.txt`, both fail it by the build's record. With `-u em_frame` on
   the link too, both fail it by the ELF alone as well.
+
+## The modules (spec 3.4)
+
+Added 2026-12-31 (user, Q205). `build_output.py` has one table, `MODULES`, with an entry for the
+engine monitor and one for the inhibit.
+
+- **An image contains only the modules that it is built with.** The rows of the section above are
+  now made from the table, for each module. The inhibit is in every image, so its row wants
+  `gi_inhibit.c` compiled and linked.
+- **A module only decides.** The row "a module only decides: no board, driver, clock, web or flash
+  header" reads the files that `DECIDES` names, and every file that they include. They may include
+  the core's files, the C headers of `C_HEADERS` and shared/diag's packer. Any other header fails
+  the row. Each `#include` counts, in every `#if` branch.
+  `gi_signals.c` and `gi_intercept.c`, which the modules decide with, are held to the same.
+- **The device side of a module's requests,** `*_web.*` and `*_dev.*`, is on the shared part's side
+  (gen-inhibit reviewer, 2026-12-31). The row does not hold those files. It fails if a file that
+  decides includes one of their headers.
+- **Every module of the image's list has its rows.** A name in `main/gm_image.h`'s `GM_MODULES(X)`
+  that is not in `MODULES` and `DECIDES` fails the third row.
+- **One way to the port.** Since step 2 (`cb7bbfaa`) only `port_to()` brings the port up or changes its
+  mode, for every module. "bus state changed only by gen_inhibit and the OTA handler" allows no other
+  function of a module, in any image.
+- **On the real images of the implementor's `85acbfd9`** (2026-12-31): `man`, `pro_man` and `pro_engmon`
+  pass every row that has a reference.
 
 ## Two boards
 

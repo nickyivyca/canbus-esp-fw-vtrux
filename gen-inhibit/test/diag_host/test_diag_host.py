@@ -130,10 +130,10 @@ def core_copy(name, plant=False):
     for f in glob.glob(os.path.join(DH.MAIN, "*.h")) + DH.core_sources() + [DH.TABLE_C]:
         shutil.copy(f, d)
     if plant:
-        p = os.path.join(d, "gen_inhibit_core.c")
-        t = open(p, encoding="utf-8").read()
-        if t.count(PLANT_FROM) != 1:
+        found = [(p, t) for p in DH.core_sources(d) for t in [open(p, encoding="utf-8").read()] if PLANT_FROM in t]
+        if len(found) != 1 or found[0][1].count(PLANT_FROM) != 1:
             raise SystemExit("the plant's anchor is not in the core once: %r" % PLANT_FROM)
+        p, t = found[0]
         open(p, "w", encoding="utf-8").write(t.replace(PLANT_FROM, PLANT_TO))
     return d
 
@@ -212,6 +212,8 @@ def part5():
             todo += re.findall(r'^\s*#include "([^"]+)"', f.read(), re.M)
         todo.append(os.path.splitext(n)[0] + ".c")       # a layer's header brings its source
     reached -= {"gi_diag_table.h", "gi_diag_table.c"}
+    # the engine monitor module's, which the core's headers include only in its images (spec 1 goal 2)
+    reached = {n for n in reached if not n.startswith("gi_engmon")}
     check("5 CORE_C and CORE_H are the files the core's #includes reach (%d)" % len(reached),
           len(reached) > 2 and reached == set(DH.CORE_C + DH.CORE_H), sorted(reached ^ set(DH.CORE_C + DH.CORE_H)))
     tool = [sys.executable, "-B", os.path.join(HERE, "diag_host.py"), "core"]

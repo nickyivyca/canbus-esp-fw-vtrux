@@ -11,9 +11,9 @@ host_runner prints; this pins everything the core gives, and its whole state.
     python3.13 -B core_diff.py --selftest
 
 HOW. The old core is the core's files at REF, taken from git and built into a shared object
-that shows one symbol. REF is the last commit that changed the core's behaviour on purpose:
-d4f205fd (the first trip's reason stays; spec 7, Q148). Before it, REF was 53a40d85, the last
-commit before the split. The core under test (firmware/main, or DIR) is linked into
+that shows one symbol. REF is 1224d067 since 2026-12-31, the last commit before spec 3.4's
+modules, which change no behaviour of the inhibit. Before it, REF was d4f205fd (the first
+trip's reason stays; spec 7, Q148), and first 53a40d85, the last commit before the split. The core under test (firmware/main, or DIR) is linked into
 host_runner and into core_diff_fuzz, and each call of its public functions goes through
 core_diff_twin.c, which makes the same call on the old core and compares: the frames, the
 events, the return value, and every field of the state (live, arm_block, latches and
@@ -36,6 +36,11 @@ error, so a new one cannot go uncompared. One exception, since the core is one f
 layer (cc27655b): a function that a layer's header declares for the other layers may be
 missing, as long as no file of firmware/main outside the core calls it.
 
+THE OTHER MODULE (2026-12-31). Every build here is an image with the inhibit alone. What a
+header has only for an image with the engine monitor (OFF names the switches) is not in these
+builds and is not compared; core_diff_side.c refuses a build in which a switch is not 0. A
+frame's port, ext and owner (spec 3.4), which the old core has not, must all be 0.
+
 WHAT IT DOES NOT SHOW. That either core is right: a rule wrong in both is equal in both.
 gen_inhibit.c, gi_sched.c and the hardware are not here; the shims and the bench have them.
 
@@ -43,7 +48,9 @@ gen_inhibit.c, gi_sched.c and the hardware are not here; the shims and the bench
 ../gen_inhibit_shim/mutate.py and the tester's tables hold, applied to a copy of the core
 under test. Each must be seen as a difference (or refused: a type of another size), but for
 EQUAL below, which gives for each why the core's public functions cannot show it; one of
-those that is seen is an error too.
+those that is seen is an error too. A mutant that is not seen and of which the compiler makes the
+same code, in both builds, is a fault of another image (the engine monitor's): it is named NOT
+HERE and counted, and the shim's own tests must catch it.
 
 --rule first-reason, with a --ref from before spec 7's "the first trip's reason stays until
 its latch is cleared" (user, 2026-12-28, Q148; d4f205fd): the reason is the one thing that
@@ -67,7 +74,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 WORKTREE = os.path.dirname(PROJECT)
-REF = "d4f205fd"
+REF = "1224d067"
 SCN = os.path.join(HERE, "scenarios")
 GOLD = os.path.join(HERE, "golden")
 REL_MAIN = "gen-inhibit/firmware/main"
@@ -85,6 +92,8 @@ WANT = {"modes": range(0, 5), "blocks": range(0, 20), "aborts": [a for a in rang
 EQUAL = {
     "K21_soc_recovery_unlatches": "it clears the latch where a SoC reading recovers, but once a release has latched, "
                                   "the function returns before it reads one",
+    "X09_respond_drops_the_history": "with the inhibit alone both conditions are gi_mode_decides(st->mode): it is the "
+                                     "inhibit's own records_errors(), and false in OFF",
 }
 
 
@@ -185,10 +194,42 @@ def strip_c(s):
     return re.sub(r"//[^\n]*", " ", s)
 
 
+# The switches that are 0 in every build of this file: the engine monitor module (spec 1 goal 2; its own
+# tests have it), and from spec 3.4 on what an image with it needs. core_diff_side.c refuses a build in
+# which one is not 0. So what a header has only for them is in no build here, and is not compared.
+OFF = ("GI_ENGINE_MONITOR", "GM_SEVERAL", "GM_ANSWERS_BYTES")
+# The files that only such an image compiles.
+OFF_FILES = "gi_engmon"
+
+
+def compiled(text):
+    """A header's text without what `#if <one of OFF>` holds; its #else part stays."""
+    out, stack = [], []                         # stack: None for another #if, else whether we are in the dead part
+    for ln in text.splitlines():
+        s = ln.strip()
+        if re.match(r"#\s*if", s):
+            m = re.match(r"#\s*if\s+(\w+)\s*(?:/\*.*)?$", s)
+            stack.append(True if m and m.group(1) in OFF else None)
+        elif re.match(r"#\s*else", s) and stack and stack[-1] is not None:
+            stack[-1] = not stack[-1]
+            continue
+        elif re.match(r"#\s*elif", s) and stack and stack[-1] is not None:
+            raise Refused("an #elif after #if <a switch that is 0 here>: %s" % s)
+        elif re.match(r"#\s*endif", s) and stack:
+            if stack.pop() is not None:
+                continue
+        if True not in stack:
+            out.append(ln)
+    return "\n".join(out)
+
+
 def prototypes(header):
-    """The functions a header declares (a static inline one has a body, and is not one)."""
-    s = re.sub(r"^\s*#.*$", "", strip_c(header), flags=re.M)
-    return set(re.findall(r"\b(gi_\w+)\s*\([^;{}]*\)\s*;", s))
+    """The functions a header declares (a static inline one has a body, and is not one, nor is
+    a function that such a body calls)."""
+    s, was = re.sub(r'extern\s+"C"\s*\{', "", re.sub(r"^\s*#.*$", "", strip_c(header), flags=re.M)), None
+    while s != was:
+        was, s = s, re.sub(r"\{[^{}]*\}", " @ ", s)         # innermost braces first; @ is in no declaration
+    return set(re.findall(r"\b(gi_\w+)\s*\([^;{}@]*\)\s*;", s))
 
 
 def struct_fields(header, name):
@@ -208,7 +249,7 @@ def struct_fields(header, name):
 
 def constants(header):
     """The names a header gives a value (not a macro with arguments, nor an include guard)."""
-    return set(re.findall(r"^#define[ \t]+(GI_\w+)[ \t]+\S", strip_c(header), re.M))
+    return set(re.findall(r"^#define[ \t]+(GI_\w+)[ \t]+\S", strip_c(header), re.M)) - set(OFF)
 
 
 def listed():
@@ -232,6 +273,7 @@ def lists_whole(which, header, layers="", device=""):
     the headers but gen_inhibit_core.h; a function they declare may be unlisted if device,
     the code outside the core, does not call it."""
     funcs, fields, consts = listed()
+    header, layers = compiled(header), compiled(layers)
     outside = strip_c(device)
     between = {f for f in prototypes(layers) - funcs if not re.search(r"\b%s\b" % f, outside)}
     bad = []
@@ -256,7 +298,7 @@ def device_text(d):
     """The text of d's .c and .h files outside the core ("" for a folder with the core only)."""
     out = []
     for n in sorted(os.listdir(d)):
-        if n.endswith((".c", ".h")) and n not in CORE_FILES:
+        if n.endswith((".c", ".h")) and n not in CORE_FILES and not n.startswith(OFF_FILES):
             with open(os.path.join(d, n), encoding="utf-8") as f:
                 out.append(f.read())
     return "\n".join(out)
@@ -423,6 +465,20 @@ def core_mutants():
     return {k: (os.path.basename(f), e) for k, (f, e) in sorted(every.items()) if os.path.basename(f) in CORE_FILES}
 
 
+def code(coredir, dst, extra=()):
+    """{object: its bytes} of everything build_new() compiles for both programs on coredir, with no debug
+    information: what this build is made of. Two cores with the same objects are the same program."""
+    out = {}
+    for prog in ("core_diff_fuzz.c", "host_runner.c"):
+        others, core, flags = new_args(coredir, prog, extra)
+        for src in core + others:
+            o = os.path.join(dst, "%s_%d.o" % (os.path.basename(src)[:-2], len(extra)))
+            cc(["-g0", "-ffile-prefix-map=%s=." % coredir, "-c", src] + [x for x in flags if not x.startswith("-Wl,")], o)
+            with open(o, "rb") as fh:
+                out[os.path.basename(o)] = fh.read()
+    return out
+
+
 def mutants(a, tmp):
     muts = core_mutants()
     if a.only_mutant:
@@ -442,18 +498,23 @@ def mutants(a, tmp):
         """(name, verdict, how) of one mutant: the fuzz of both builds, then the scenarios."""
         name, (f, edits) = item
         d = copy_core(a.core, os.path.join(tmp, "m_" + name))
+        header = False
         try:
-            p = os.path.join(d, f)
-            with open(p, encoding="utf-8", newline="") as fh:
-                src = fh.read()
             for o, n in edits:
-                if src.count(o) != 1:
-                    return name, "ERROR", "an edit matches %d times" % src.count(o)
-                src = src.replace(o, n)
-            with open(p, "w", encoding="utf-8", newline="") as fh:
-                fh.write(src)
+                # in its file, or, when spec 3.4 moved the piece, in the one other file of the core that has it
+                texts = {}
+                for g in os.listdir(d):
+                    if g in CORE_FILES:
+                        with open(os.path.join(d, g), encoding="utf-8", newline="") as fh:
+                            texts[g] = fh.read()
+                g = f if o in texts[f] else next(iter([k for k, t in texts.items() if o in t]), f)
+                if sum(t.count(o) for k, t in texts.items() if k == g or g != f) != 1:
+                    return name, "ERROR", "an edit matches %d times" % sum(t.count(o) for t in texts.values())
+                header = header or g.endswith(".h")
+                with open(os.path.join(d, g), "w", encoding="utf-8", newline="") as fh:
+                    fh.write(texts[g].replace(o, n))
             # a mutant of a header changes every object
-            use = (lambda prog, extra: None if f.endswith(".h") else objs[(prog, extra)])
+            use = (lambda prog, extra: None if header else objs[(prog, extra)])
             for extra in ((), (FORCE,)):
                 exe = build_new(d, os.path.join(d, "fuzz" + str(len(extra))), "core_diff_fuzz.c", extra,
                                 use("core_diff_fuzz.c", extra))
@@ -467,6 +528,12 @@ def mutants(a, tmp):
                 v, detail, _g = run(exe, libs[()], text)
                 if v != "SAME":
                     return name, {"DIFF": "SEEN", "SETUP": "REFUSED"}.get(v, v), "%s: %s" % (sname, detail)
+            # nothing seen: is there anything to see? The engine monitor's faults (2026-12-31) are in code that an image
+            # with the inhibit alone does not compile, or compiles to nothing. The objects say so; the shim has them
+            c = os.path.join(d, "code")
+            os.makedirs(c)
+            if all(code(d, c, x) == plain[x] for x in ((), (FORCE,))):
+                return name, "NOT HERE", "the compiler makes the same code of it, in both builds: the fault is in another image"
             return name, "SAME", ""
         except Refused as e:
             return name, "ERROR", str(e)
@@ -474,22 +541,26 @@ def mutants(a, tmp):
             _rm(d)
 
     d0 = copy_core(a.core, os.path.join(tmp, "control"))
+    c0 = os.path.join(tmp, "code")
+    os.makedirs(c0)
+    plain = {x: code(d0, c0, x) for x in ((), (FORCE,))}
     v, detail, _g = run(build_new(d0, os.path.join(d0, "fuzz"), "core_diff_fuzz.c", (),
                                   objs[("core_diff_fuzz.c", ())]), libs[()],
                         args=(1, FUZZ_SEQ, FUZZ_STEPS))
     print("%s control: the core under test, unchanged: %s %s" % ("ok      " if v == "SAME" else "ERROR   ", v, detail))
     if v != "SAME":
         return 1
-    good = 0
+    good = other = 0
     for name, verdict, how in pool(a.jobs, one, list(muts.items())):
         want_same = name in EQUAL
-        ok = verdict == "SAME" if want_same else verdict in ("SEEN", "REFUSED")
+        ok = verdict in ("SAME", "NOT HERE") if want_same else verdict in ("SEEN", "REFUSED", "NOT HERE")
+        other += verdict == "NOT HERE"
         good += ok
         word = "EQUAL" if ok and want_same else verdict if ok else \
             "WRONG" if want_same and verdict != "ERROR" else "SURVIVED" if verdict == "SAME" else verdict
         print("%-8s %s  (%s)" % (word, name, (EQUAL[name] if ok and want_same else how)[:230]))
-    print("\n%d of %d mutants as they must be (%d of them equal in the core, each with why)"
-          % (good, len(muts), sum(k in EQUAL for k in muts)))
+    print("\n%d of %d mutants as they must be (%d of them equal in the core, each with why; %d not in this build, by its code)"
+          % (good, len(muts), sum(k in EQUAL for k in muts), other))
     return 0 if good == len(muts) else 1
 
 
@@ -520,6 +591,17 @@ def selftest():
     chk("a layer's function that the device names in a comment is not named",
         whole(h + new, lay + new, dev + "\n/* gi_new(3) */\n") == [])
     chk("a new constant is named", "GI_NEW_ONE" in str(whole(h + "\n#define GI_NEW_ONE 3\n")))
+    chk("a function that an inline one calls is not a declared one",
+        whole(h + "\nstatic inline int gi_a(int a)\n{\n    if (a) { return 1; }\n    return a + gi_other(a);\n}\n") == [])
+    mod = "\n#if %s  /* why */\nbool gi_of_it(int a);\n#ifdef X\nint gi_of_it2(void);\n#endif\n#else\nint gi_else(int a);\n#endif\nint gi_past(int a);\n"
+    for sw in OFF:
+        got = compiled(mod % sw)
+        chk("#if %s: what it holds is out, its #else and what follows stay" % sw,
+            prototypes(got) == {"gi_else", "gi_past"}, prototypes(got))
+    chk("any other #if stays whole", prototypes(compiled(mod % "GI_FORCE_INHIBIT")) == {"gi_of_it", "gi_of_it2", "gi_else", "gi_past"})
+    chk("a field that only the module's images have is not named, and one beside it is",
+        whole(h.replace("} gi_state_t;", "#if GI_ENGINE_MONITOR\n    int em;\n#endif\n} gi_state_t;")) == []
+        and "gi_y" in str(whole(h.replace("} gi_state_t;", "#if GI_ENGINE_MONITOR\n    int em;\n#endif\n    int gi_y;\n} gi_state_t;"))))
     chk("a function in a comment is not one", whole(h + "\n/* int gi_new(int a); */\n") == [])
     for t in ("gi_state_t", "gi_signals_t", "gi_config_t"):
         two = re.sub(r"\}\s*%s;" % t, "    bool new_one, *new_two;\n} %s;" % t, h)
