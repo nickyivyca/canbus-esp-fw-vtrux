@@ -599,3 +599,20 @@ verification"; charge-interposer reviewer, 2026-10-31).
 - **Both projects' own installs** are on their CAN task. The X2's bridge
   passes the check by reading (charge-interposer reviewer, 2026-12-29).
 - **Status:** validated.
+
+### T23. An abort in the arbitration field, for measurement
+- **Basis:** user, Q199, 2026-12-30, in the gen-inhibit reviewer's session.
+  The user asked for a test that proves gen-inhibit's abort loop (its spec 5.2
+  item 4) on the hardware, for the two reactions of the chips.
+- **Why a switch:** T8 reads the state and issues the abort in one critical
+  section. So the controller has almost no time to enter arbitration between
+  the two, and normal traffic seldom shows this case.
+- **What T13 shows, and what it does not:** its probe has its own loop, and
+  its first abort ignores TS. On the WiCAN Pro, 11 of the 78 first aborts of
+  that loop landed at TS = 1, and each removed the frame (2026-12-29). The
+  probe does not run the project's scheduler, its queue or its counts.
+- **Only the first abort for each frame:** on the C3 an abort in the
+  arbitration field had no effect in 7 of 8 trials. If each abort waited for
+  TS = 1, the loop could not free the buffer, and its second abort is what the
+  test must show.
+- **Status:** validated.

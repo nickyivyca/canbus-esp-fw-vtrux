@@ -19,6 +19,9 @@ day by the gen-inhibit reviewer, after the charge-interposer reviewer's read.
 T4's order of the transceiver and the controller approved by the user on
 2026-12-30 (Q192), in the gen-inhibit reviewer's session, and drafted that day
 by the gen-inhibit reviewer, after the charge-interposer reviewer's read.
+T23 approved by the user on 2026-12-30 (Q199), in the gen-inhibit reviewer's
+session, and drafted that day by the gen-inhibit reviewer, for the
+charge-interposer reviewer's read.
 
 - **Why** each requirement is written as it is: `VALIDATION.md`, beside
   this file.
@@ -30,7 +33,7 @@ by the gen-inhibit reviewer, after the charge-interposer reviewer's read.
   split"), `shared/can_port/SPEC.md` and
   `shared/boards/SPEC.md`.
 
-Requirements are numbered T1 to T22. The numbers are stable.
+Requirements are numbered T1 to T23. The numbers are stable.
 
 - **T1. One component.** `shared/twai_port/` is one ESP-IDF component,
   `vtrux/twai_port`, in C on ESP-IDF APIs only (port plan goal 15). It is
@@ -313,3 +316,21 @@ Requirements are numbered T1 to T22. The numbers are stable.
     whichever core asks (v5.4.2, `esp_intr_free()`).
 
   With no core named, and in an image with one core, there is no check.
+- **T23. An abort in the arbitration field, for measurement** (*added
+  2026-12-30, user, Q199*). If its build switch
+  `TWAI_PORT_ABORT_IN_ARBITRATION` is set, the project's abort-if-awaiting
+  (T8) puts its abort command into our own frame's arbitration field:
+  - It applies to the first abort after each frame that the port hands to
+    the driver. Every later abort for the same frame is T8's, unchanged.
+  - After the read says "awaiting", the call waits until TS reads 1. Then it
+    issues the abort at once. The read, the wait and the command are one
+    critical section.
+  - The wait is at most 1 ms. If it runs out, the call issues the abort as T8
+    does.
+  - The port counts the aborts issued at TS = 1 and, apart from them, the
+    waits that ran out. It also gives the longest time from the first abort
+    of a frame to a free buffer.
+
+  The aborts of the restart stop (T12) and of the kept-driver switch (T17)
+  do not change. The code is compiled in only when the build switch is set,
+  and never into a release image (`shared/tools` R20).
