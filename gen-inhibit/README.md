@@ -62,7 +62,8 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
     trips 2, 6, 7 and 8.
   - `gi_inhibit.c`/`.h`: the inhibit module: the arm gate, trips 1, 3, 4 and
     5, section 6, the hold, force and the key rules.
-- The engine monitor module, `gen-inhibit/firmware/main/gi_engmon.c`/`.h`
+- The engine monitor module, `gen-inhibit/firmware/main/gi_engmon.c`/`.h`, its
+  status page `gi_engmon_page.c` and its requests `gi_engmon_web.c`/`.h`
   (`gen-inhibit/engine-monitor/SPEC.md`), for WiCAN Pro images with the module
   only. Its unit tests are `gen-inhibit/test/engine_monitor/`.
 - The diag frame table, generated from `gen-inhibit/diag/vtrux-wican-diag.dbc`
