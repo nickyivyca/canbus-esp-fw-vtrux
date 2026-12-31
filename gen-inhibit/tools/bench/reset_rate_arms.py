@@ -18,7 +18,7 @@ console_capture.py, which reopens the port if it drops.
 A RESET IS COUNTED ONLY FROM POST-STATE (reviewer, 2026-10-07): while the
 harness has the device armed, a page reading mode 0, or tx_ok lower than an
 earlier reading, or drv null. A page that merely fails to answer is an HTTP
-stall (the CAN worker and lwIP share priority 18) and is counted separately,
+stall (web traffic runs below the CAN worker) and is counted separately,
 never as a reset. A quiet console is no evidence either way.
 
 What the console self-test showed (runs/console_selftest_20261008T000900.json):
