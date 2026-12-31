@@ -849,7 +849,7 @@ MUT = {
   "    if (st->boot_writes_pending)\n", "    if (0)\n")]),
  # The module's diag frames (engine monitor spec M8.3), cases engmon 22 and 23.
  "X29_five_pages_times_for_seven": ("firmware/main/gen_inhibit_core.c", [(
-  "    c->diag_period_ms = GI_DIAG_ROTATION_MS / (uint32_t)page_count();\n", "    c->diag_period_ms = 240;\n")]),
+  "    c->diag_period_ms = GM_DIAG_ROTATION_MS / (uint32_t)page_count();\n", "    c->diag_period_ms = 240;\n")]),
  "X30_no_pages_of_the_module": ("firmware/main/gi_engmon_module.h", [(
   "        .diag_pages = GM_EM_DIAG_PAGES, ", "        .diag_pages = 0, ")]),
  "X31_the_two_frames_swapped": ("firmware/main/gi_engmon_diag.c", [(

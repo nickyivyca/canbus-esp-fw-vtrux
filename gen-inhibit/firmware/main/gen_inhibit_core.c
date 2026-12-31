@@ -109,7 +109,7 @@ void gi_config_defaults(gi_config_t *c)
      * coverage: a reason that clears before 0x7F8's turn never reaches the wire.
      * With the engine monitor there are seven, at 171 ms (its spec, M8.3).
      */
-    c->diag_period_ms = GI_DIAG_ROTATION_MS / (uint32_t)page_count();
+    c->diag_period_ms = GM_DIAG_ROTATION_MS / (uint32_t)page_count();
 
     /*
      * A run of hard receive errors means the driver is gone underneath us --

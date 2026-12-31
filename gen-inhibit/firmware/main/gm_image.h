@@ -74,6 +74,10 @@
  */
 #define GM_TICK_MS 200
 
+/* All the image's diag pages go out once in this time (spec 10; engine monitor
+ * spec M8.3), so more pages means a shorter time between two. */
+#define GM_DIAG_ROTATION_MS 1200
+
 /* Each module's place in the list, and how many there are. */
 #define GM_PLACE(name) GM_##name,
 enum { GM_MODULES(GM_PLACE) GM_N };

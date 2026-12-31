@@ -274,8 +274,9 @@ set(PRJ_BIN "${PROJECT_PREF}_${HW_PREF}${GI_ARM_SUFFIX}${GI_EM_SUFFIX}${GI_CORE_
 # The name holds no commit (spec 12.3 item 3), so nothing in a build's tree
 # changes its length: the longest today is "wican-fw_pro" (12) with "_auto",
 # "_em", "_uni", "_flt" and "_rt", 31. With "_arb" too it would be 35, and with
-# "_z23" the same, mixes that no variant has. The check is kept for a mix that takes the name over 31, which
-# should produce this message instead of a static assert about a struct field.
+# "_z23" the same, mixes that no variant has. The check is kept for a mix that
+# takes the name over 31, which should produce this message instead of a static
+# assert about a struct field.
 #
 string(LENGTH "${PRJ_BIN}" PRJ_BIN_LEN)
 if(PRJ_BIN_LEN GREATER 31)
