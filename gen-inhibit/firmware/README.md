@@ -202,12 +202,18 @@ Not from upstream:
   C3 images for the refusal proof of
   `vtrux/twai_port`'s two other test-only switches (spec 12.3, from
   2026-12-04), `s3probe` `TWAI_PORT_S3_PROBE=1` and `forcefb`
-  `TWAI_PORT_FORCE_FALLBACK=1`. The release build, `wican_prod`, is not a
+  `TWAI_PORT_FORCE_FALLBACK=1`. `abortarb` (from 2026-12-30)
+  `TWAI_PORT_ABORT_IN_ARBITRATION=1` is the test image for an abort in the
+  arbitration field (spec 12.4, Q199; `vtrux/twai_port` T23). The first abort
+  of each frame waits, at most 1 ms with interrupts off, until the frame is in
+  its arbitration field. The status page then has the object `twai_port`, with
+  `aborts_in_arbitration`, `waits_ran_out` and `free_max_us`. The image name
+  ends `_arb`. Never for the truck. The release build, `wican_prod`, is not a
   variant.
 
   The WiCAN Pro's (from 2026-12-29), each with `GI_BOARD=wican_pro`: `pro_man`,
   `pro_rt`, `pro_rxq`, `pro_errtime`, `pro_flt`, `pro_autoarm`,
-  `pro_forceinh` and `pro_abortwin`, each with
+  `pro_forceinh`, `pro_abortwin` and `pro_abortarb`, each with
   the option of the OBD's variant of that name; and with one core,
   `GI_ONE_CORE=1`, `pro_uni` and `pro_uni_rxq`, to compare with `pro_man` and
   `pro_rxq` (spec 12.4, "the network does not delay the worker"), and
