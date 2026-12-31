@@ -15748,8 +15748,9 @@ decisions. The last column is the count up to 50 / 100 / 200 / 400 / 800 / 1600 
   - "Shortest truck gaps" and "the first trip's reason" are host rows.
   - The figures are from one unit, and each restart was made once.
 - **A limit that was broken:** the rollback rehearsal captured the WiCAN's console into three log files,
-  against the user's limit for this board. Nobody has opened them, and nothing here rests on them. From
-  `a6c00a7e` on, the harness refuses such a capture.
+  against the user's limit for this board. Nobody has opened them, and nothing here rests on them. The
+  tester deleted all three, unopened, on 2026-12-31 (user, Q207). From `a6c00a7e` on, the harness refuses
+  such a capture.
 - **Run files:** `runs/obd_new_structure_1224d067/` (README). The rehearsal's own records are
   `runs/rollback_control_20261231_024654.json`, `runs/rollback_fault_20261231_025210.json` and
   `runs/rollback_restore_20261231_025938.json`.
@@ -15764,7 +15765,8 @@ AS SPECIFIED: it passes the row's own test, but a disarm cuts a frame when a dia
 - **The code:** `man` ELF `669701f1...`, code hash `0fefc1bee448`; `abortarb` ELF `ec9107ca...`, code hash `1ab1eb51d8bb`; `rt`
   `f38afbf3`, `rxq` `bfb197fe`. The gen-inhibit reviewer built main `fac84b86` with the same twai_port: `man` has the same code
   hash, so these passes carry to that code.
-- **The unit and the harness:** as in the entry above. The harness was at `8f867067`, at `ddb3abd0` from 06:28, and at commits of `disarm-page-2026.12.31` for the last point.
+- **The unit and the harness:** as in the entry above. The harness was at `8f867067`, at `ddb3abd0` from 06:28, and from 06:59 at the commits of the disarm
+  test that are named below.
 
 **An abort in the arbitration field (12.4, 5.2 items 4 and 9): the fault of `885ec416` is gone.** Test build, 200 s each:
 
@@ -15822,6 +15824,8 @@ AS SPECIFIED: it passes the row's own test, but a disarm cuts a frame when a dia
   79 % of its answers in a later run of 20 disarms, 2 of them with an error.
 - **Two earlier forms of the test** failed too, 2 of 150 and 4 of 300. In them, every clear gap on the full bus lay where a waiting frame of the
   board can start, in the first cycle after its last answer.
+- **The commit of `disarm_page_bench.py` in each run:** `8f503eab` for the 150 disarms, `db3f66d8` for the first 300, `869c8ce9` for the
+  300 with 18 errors, `8888d85b` for the 20. The measurement of the moment ran `driver/phase_arms.py` of the run folder on `db3f66d8`.
 - **Which frame is cut** cannot be read. A page fits: in two of five cases the last page was 279 and 1059 ms back, and one is due every
   240 ms. The implementor found the cause in the code, and says that main has it too.
 - On the row's own stimulus, the replay, it is 0 of 500.
@@ -15841,6 +15845,77 @@ frame can complete in time but be seen after the VCM's next `0x051` (the gen-inh
   repaired one passes. On hardware, this image is the can-fail for the repair.
 - **What it does not show:** nothing is from the WiCAN Pro. `man` of main without the fix was not run on the disarm test.
 - **Run files:** `runs/obd_modules_q201_a309c337/` and `runs/obd_disarm_arms_a309c337/` (a README in each).
+
+### The combined candidate, on the WiCAN OBD (tester, 2026-12-31, `60d6cfdb`)
+
+**`man` of `60d6cfdb` and its test build `abortarb`, on the WiCAN OBD -- tester, 2026-12-31, 08:14 to 11:44. The code is that of
+`a309c337` (the entry above) with two changes: a disarm also removes a waiting frame (Q209), and the CAN worker has priority 21 (Q208).
+Result: AS SPECIFIED in every row of this round. The page's copy in INHIBIT has 1 us of room.**
+
+- **The code:** `man` ELF `397b3706...`, code hash `0f976c97dd88`; `abortarb` ELF `5a598864...`, code hash `1e8fc7bf7dcb`. twai_port is at
+  `34d30c73`.
+- **The unit** is as in the entry above. **The harness** was at `8888d85b` where nothing else is named.
+- **It is a short round, not the full suite.**
+
+**The two points that `a309c337` failed:**
+
+| What | Spec | `a309c337` | `60d6cfdb` |
+|---|---|---|---|
+| longest `decide`, no page reads, three replays of 90 s | 12.3, at most 1600 us | 254, 244, 144 us | 140, 508, 210 us |
+| longest `decide`, page reads all the time, three replays | 12.3 | 1538, 1578, 1539 us | 490, 624, 604 us |
+| longest `decide`, "wins" for 200 s with page reads back to back | 12.3 | **1604, then 1793 us** | 602 us |
+| a disarm while a diag page waits in the controller | 8.1 rows 5 and 6 | **18 of 300 disarms with an error frame** | AS SPECIFIED: 0 of 600 |
+
+- **The disarm test ran twice on `60d6cfdb`,** both times with `disarm_page_bench.py` at `8888d85b`:
+  - 08:46, 300 disarms: 0 error frames, but VOID. A disarm counts only when its stop falls between the two VCM frames of an event. 63 did, and
+    the test wants 100. That minimum was set before the run. On `a309c337` 105 of 300 did.
+  - 09:49, 600 disarms: PASS. 0 error frames, 142 stops between the two frames, and the board had taken back a waiting page for 78 % of its
+    answers.
+  - All 18 errors of `a309c337` were in its 105 disarms that count. At that rate, 0 in 142 has a chance of about 3 in 10^12.
+
+**`man`, the rest of the round:**
+
+| What | Spec | Result |
+|---|---|---|
+| the update from the truck's image `59852ead`, by OTA | 9 | AS SPECIFIED: mode 0, nothing latched, the offset still 500 us |
+| "No error frame at an arm" | 12.4 | AS SPECIFIED: 0 in 500 arms from OFF |
+| "A disarm waits for the frame on the wire", the row's own test | 8.1, 12.4 | AS SPECIFIED: 0 error frames in 500 disarms from live |
+| the full replay in INHIBIT, six times 90 s | 5, 12.4 | AS SPECIFIED: 8842 answers each, none lost, late or skipped, 0 error frames |
+| "wins" for 200 s with page reads back to back | 5 | 20062 of 20062 answered, the longest delay 1.96 ms, 0 error frames, no foreign `0x051` |
+| 25 short arms on the extreme stimulus | 5, 8.1 | 7720 answers, none lost, 0 foreign, 0 error frames, also at the disarms, 0 latched |
+| the page's copy, median of 200 | 11 | AS SPECIFIED: 37 us in OFF, 49 us in INHIBIT during a replay; at most 50 us is allowed |
+
+- **The board counted 2 skips in "wins" for answers that were in time.** That is AS SPECIFIED (7, trip 7; the entry above). The bus was silent
+  for about 9.6 ms after each of them.
+- **The reply time** by the device, with page reads all the time: mean 636 to 639 us, longest 4764 us. Without: 576 to 578 and 1812 us.
+
+**An abort in the arbitration field, and "every `0x051` of the device is the expected answer, byte for byte" (12.4, 5.2 items 3 to 6),**
+the test build, by the rules of 2026-12-31 (user, Q201, Q202), with no web traffic in a run:
+
+| | "loses", 200 s | "wins", 200 s | 25 short arms, nothing between a page and the VCM's next `0x051` |
+|---|---|---|---|
+| verdict | PASS | PASS | PASS |
+| VCM frames, answers lost, skips | 20006, 0, 0 | 20006, 0, 0 | 6945 answers, 0, not judged |
+| aborts in arbitration | 407 | 703 | 5028 |
+| longest time to an empty buffer, at most 1.5 ms | 318 us | 1275 us | not judged |
+| `0x051` that is not the expected answer, bus-error frames | 0, 0 | 0, 0 | 0, 0 |
+| a page went out at most; copies that no won cycle explains | once, 0 | 4 times, 0 | not judged |
+
+- **The harness:** `abort_arb_bench.py`, at `4096a241` for "loses" and the arms (11:12), at `a358ef10` for "wins" (11:40).
+- **Three more runs of "wins",** in all of them no answer lost, no skip, no wrong `0x051`, no error frame and no copy too many:
+  - 09:43 and 11:15: VOID, because the test's own sender had left out 2 VCM frames in each. Longest time to an empty buffer 1266 and 1374 us.
+  - 11:02: PASS, 1280 us. It was started by the private `driver/wins_quiet.py`. The new judge read its record afterwards.
+- **In the arms** the same page waits at nearly every VCM frame, so there are far more aborts than arms.
+- **Can-fail of the arms and the bytes:** the test build of `885ec416`, ELF `237d0bfe...`, the same tool: FAIL, 23 `0x051` that are not the expected
+  answer and 86 bus-error frames.
+- **The short arms on `man`** in the table above were made with the private driver `driver/disarm_arms.py`.
+
+- **Can-fail of the disarm test:** it fails `a309c337`, and its own test catches 20 of 20 planted faults.
+- **The machine:** the resource record is clean over the 500 arms, both disarm tests and the replays. Host tests ran
+  beside the runs from 10:56 on. In those the CPU pressure on `bench.slice` was 1.0 % at most, and it had no memory pressure.
+- **What it does not show:** nothing is from the WiCAN Pro. `rt` and `rxq` were not built for this commit. The code hash
+  is not that of `a309c337`, so the restart with traffic and the receive backlog are not shown for this code. They are left to the full suite.
+- **Run files:** `runs/obd_candidate_60d6cfdb/` (README).
 
 ## 13 Known not to be implemented
 
