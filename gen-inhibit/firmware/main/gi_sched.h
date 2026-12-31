@@ -300,8 +300,8 @@ typedef struct
      * D6. A telemetry frame that COMPLETES GENUINELY while an abort is in
      * progress -- the measured no-op at TS = 1 -- is indistinguishable from one
      * the abort removed, because the driver reports both as TX_SUCCESS with
-     * msgs_to_tx falling to 0. The scheduler requeues it, so the page goes out
-     * twice. Harmless for a diag page and NOT harmless for the statistics, so
+     * msgs_to_tx falling to 0. The scheduler requeues it: the page goes out
+     * once more each time (Q202). Harmless for it, NOT for the statistics, so
      * this counts every departure whose cause could not be determined:
      * `aborted` and `requeued` may each include up to this many double-sends.
      * A number that states what it does not know beats one that implies

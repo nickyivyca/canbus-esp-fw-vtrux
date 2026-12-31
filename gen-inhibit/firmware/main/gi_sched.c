@@ -71,9 +71,9 @@ static uint8_t cap_for(gs_class_t c)
 
 /*
  * MAY A FRAME OF THIS CLASS BE ABORTED to let an answer to 0x051 go first (spec
- * 5.2 item 3)? An aborted frame is sent again and can so go out twice (user,
- * 2026-12-30, Q198), which our own frames may. A class whose frames must go out
- * exactly once, such as a bridge's, says no here.
+ * 5.2 item 3)? It is queued again, and goes out once more for each time it wins
+ * the bus during an abort (user, 2026-12-31, Q202). Our own frames may. A class
+ * whose frames must go out exactly once, such as a bridge's, says no here.
  */
 static bool may_abort(gs_class_t c)
 {
@@ -810,7 +810,7 @@ void gs_tick(gs_t *s, int64_t now)
              * D6. The frame left during an abort, and the device CANNOT tell
              * whether the abort removed it or it completed on the wire -- the
              * driver reports both as TX_SUCCESS with msgs_to_tx 0. Requeueing is
-             * the safe choice for telemetry (a page sent twice is harmless; one
+             * the safe choice for telemetry (a page sent again is harmless; one
              * silently lost is not), but it means `aborted` and `requeued` may
              * include double-sends, bounded by this counter.
              */
