@@ -66,6 +66,7 @@ static void reset(void)
     s_tx_failed_skip = 0;
     s_ev_pending = 0;
     memset(&s_switch, 0, sizeof(s_switch));
+    s_trial_ts_off = false;             /* TRIAL */
     stub_reset();
     s_hook_calls = s_teardown_calls = 0;
     s_hook_saw = NULL;
@@ -938,6 +939,8 @@ static void case_build_marks(void)
 #endif
 }
 
+#include "trial_ts_cases.h"              /* TRIAL */
+
 int main(void)
 {
     static const struct { const char *name; void (*fn)(void); } cases[] = {
@@ -970,6 +973,7 @@ int main(void)
         { "restart_stop_aborts_every_poll", case_restart_stop_aborts_every_poll },
         { "build_marks", case_build_marks },
         ARB_CASES
+        TRIAL_TS_CASES
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
     {

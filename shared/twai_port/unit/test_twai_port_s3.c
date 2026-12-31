@@ -1689,6 +1689,8 @@ static void case_t22_one_core(void)
 #include "arb_cases.h"
 #endif
 
+#include "trial_ts_cases.h"              /* TRIAL */
+
 int main(void)
 {
     static const struct { const char *name; void (*fn)(void); } cases[] = {
@@ -1722,6 +1724,7 @@ int main(void)
         { "ring_wraps", case_ring_wraps },
         { "s3_abort", case_s3_abort },
         { "s3_restart_stop", case_s3_restart_stop },
+        TRIAL_TS_CASES
 #if TWAI_PORT_S3_PROBE
         { "s3_stall_record", case_s3_stall_record },
         { "s3_probe_mark", case_s3_probe_mark },

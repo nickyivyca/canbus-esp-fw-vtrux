@@ -107,6 +107,7 @@ static IRAM_ATTR twai_port_buf_t buf_from_status(uint32_t st)
 }
 
 #include "twai_port_ll_arb.h"           /* T23, test only: ARB_, else empty */
+#include "twai_port_ll_trial_ts.h"      /* TRIAL, never merged */
 
 /* The read and the abort, with no lock: the caller makes it indivisible. */
 static IRAM_ATTR twai_port_buf_t abort_if_awaiting_raw(twai_dev_t *hw)
@@ -128,6 +129,10 @@ twai_port_buf_t twai_port_buf_state(void)
     }
     const twai_port_buf_t seen = buf_from_status(twai_ll_get_status(TWAI_LL_GET_HW(0)));
     ARB_STATE_READ(seen);
+    if (seen == TWAI_PORT_BUF_EMPTY)
+    {
+        trial_wait_ts(TWAI_LL_GET_HW(0));           /* TRIAL */
+    }
     return seen;
 }
 
@@ -147,6 +152,10 @@ IRAM_ATTR twai_port_buf_t twai_port_abort_if_awaiting(void)
     taskENTER_CRITICAL(&s_abort_lock);
     const twai_port_buf_t seen = abort_if_awaiting_raw(hw);
     taskEXIT_CRITICAL(&s_abort_lock);
+    if (seen == TWAI_PORT_BUF_EMPTY)
+    {
+        trial_wait_ts(hw);                          /* TRIAL */
+    }
     return seen;
 }
 

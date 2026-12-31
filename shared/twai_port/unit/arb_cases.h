@@ -191,7 +191,8 @@ static void case_arb_new_read_after_wait(void)
         stub_twai_dev.change_at_read = 4;
         stub_twai_dev.change_to = c[i].status;
         CHECK(twai_port_abort_if_awaiting() == c[i].ret);
-        CHECK(stub_twai_dev.status_reads == 4);
+        /* TRIAL: one more read, of TS, before EMPTY is returned. */
+        CHECK(stub_twai_dev.status_reads == (c[i].ret == TWAI_PORT_BUF_EMPTY ? 5 : 4));
         CHECK(stub_twai_dev.abort_cmds == 0);
         CHECK(arb_counts().waits_ran_out == 1 && arb_counts().aborts_in_arbitration == 0);
     }
