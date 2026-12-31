@@ -48,7 +48,9 @@ gen_inhibit.c, gi_sched.c and the hardware are not here; the shims and the bench
 ../gen_inhibit_shim/mutate.py and the tester's tables hold, applied to a copy of the core
 under test. Each must be seen as a difference (or refused: a type of another size), but for
 EQUAL below, which gives for each why the core's public functions cannot show it; one of
-those that is seen is an error too.
+those that is seen is an error too. A mutant that is not seen and of which the compiler makes the
+same code, in both builds, is a fault of another image (the engine monitor's): it is named NOT
+HERE and counted, and the shim's own tests must catch it.
 
 --rule first-reason, with a --ref from before spec 7's "the first trip's reason stays until
 its latch is cleared" (user, 2026-12-28, Q148; d4f205fd): the reason is the one thing that
@@ -461,6 +463,20 @@ def core_mutants():
     return {k: (os.path.basename(f), e) for k, (f, e) in sorted(every.items()) if os.path.basename(f) in CORE_FILES}
 
 
+def code(coredir, dst, extra=()):
+    """{object: its bytes} of everything build_new() compiles for both programs on coredir, with no debug
+    information: what this build is made of. Two cores with the same objects are the same program."""
+    out = {}
+    for prog in ("core_diff_fuzz.c", "host_runner.c"):
+        others, core, flags = new_args(coredir, prog, extra)
+        for src in core + others:
+            o = os.path.join(dst, "%s_%d.o" % (os.path.basename(src)[:-2], len(extra)))
+            cc(["-g0", "-ffile-prefix-map=%s=." % coredir, "-c", src] + [x for x in flags if not x.startswith("-Wl,")], o)
+            with open(o, "rb") as fh:
+                out[os.path.basename(o)] = fh.read()
+    return out
+
+
 def mutants(a, tmp):
     muts = core_mutants()
     if a.only_mutant:
@@ -505,6 +521,12 @@ def mutants(a, tmp):
                 v, detail, _g = run(exe, libs[()], text)
                 if v != "SAME":
                     return name, {"DIFF": "SEEN", "SETUP": "REFUSED"}.get(v, v), "%s: %s" % (sname, detail)
+            # nothing seen: is there anything to see? The engine monitor's faults (2026-12-31) are in code that an image
+            # with the inhibit alone does not compile, or compiles to nothing. The objects say so; the shim has them
+            c = os.path.join(d, "code")
+            os.makedirs(c)
+            if all(code(d, c, x) == plain[x] for x in ((), (FORCE,))):
+                return name, "NOT HERE", "the compiler makes the same code of it, in both builds: the fault is in another image"
             return name, "SAME", ""
         except Refused as e:
             return name, "ERROR", str(e)
@@ -512,22 +534,26 @@ def mutants(a, tmp):
             _rm(d)
 
     d0 = copy_core(a.core, os.path.join(tmp, "control"))
+    c0 = os.path.join(tmp, "code")
+    os.makedirs(c0)
+    plain = {x: code(d0, c0, x) for x in ((), (FORCE,))}
     v, detail, _g = run(build_new(d0, os.path.join(d0, "fuzz"), "core_diff_fuzz.c", (),
                                   objs[("core_diff_fuzz.c", ())]), libs[()],
                         args=(1, FUZZ_SEQ, FUZZ_STEPS))
     print("%s control: the core under test, unchanged: %s %s" % ("ok      " if v == "SAME" else "ERROR   ", v, detail))
     if v != "SAME":
         return 1
-    good = 0
+    good = other = 0
     for name, verdict, how in pool(a.jobs, one, list(muts.items())):
         want_same = name in EQUAL
-        ok = verdict == "SAME" if want_same else verdict in ("SEEN", "REFUSED")
+        ok = verdict == "SAME" if want_same else verdict in ("SEEN", "REFUSED", "NOT HERE")
+        other += verdict == "NOT HERE"
         good += ok
         word = "EQUAL" if ok and want_same else verdict if ok else \
             "WRONG" if want_same and verdict != "ERROR" else "SURVIVED" if verdict == "SAME" else verdict
         print("%-8s %s  (%s)" % (word, name, (EQUAL[name] if ok and want_same else how)[:230]))
-    print("\n%d of %d mutants as they must be (%d of them equal in the core, each with why)"
-          % (good, len(muts), sum(k in EQUAL for k in muts)))
+    print("\n%d of %d mutants as they must be (%d of them equal in the core, each with why; %d not in this build, by its code)"
+          % (good, len(muts), sum(k in EQUAL for k in muts), other))
     return 0 if good == len(muts) else 1
 
 
