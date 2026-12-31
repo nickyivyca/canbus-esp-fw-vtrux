@@ -60,7 +60,8 @@ endif()
 # it: its sources are in the component only here, and gm_image.h, the image's
 # list of modules (spec 3.4), has it only under the same switch.
 if(GI_ENGINE_MONITOR)
-    list(APPEND srcs "gi_engmon.c" "gi_engmon_dev.c" "gi_engmon_module.c" "gi_engmon_page.c" "gi_engmon_web.c")
+    list(APPEND srcs "gi_engmon.c" "gi_engmon_dev.c" "gi_engmon_module.c" "gi_engmon_page.c" "gi_engmon_web.c"
+                     "gi_engmon_diag.c" "gi_engmon_diag_table.c")
 endif()
 # hal and soc: the restart step's register reads are twai_port's now (T12),
 # and the abort command with them (T8), which E3 confines to its one site;

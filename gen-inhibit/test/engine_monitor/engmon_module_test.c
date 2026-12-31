@@ -180,6 +180,7 @@ void case_modes(void)
     truck_t k;
 
     running(&k, EM_DRY_RUN);
+    ck_eq(k.m.off_why, EM_OFF_BOOT, "it has not gone to Off since the start");
     ck_eq(k.sent, 0, "a dry run sends nothing");
     k.rpm = 1700;
     rounds(&k, 10);
@@ -196,6 +197,7 @@ void case_modes(void)
     ck_eq(em_arm(&k.m, EM_UNTIL_PASSED, k.t), EM_REFUSED_PASSED, "refused: complete already");
     ck_eq(k.m.mode, EM_OFF, "a refusal arms nothing");
     ck_eq(em_arm(&k.m, EM_DRY_RUN, k.t), EM_ARMED, "a dry run is not refused");
+    ck_eq(k.m.off_why, EM_OFF_REQUEST, "an arm keeps the last Off's reason (M8.3)");
     ck_eq(em_arm(&k.m, EM_OFF, k.t), EM_REFUSED_MODE, "Off is not armed");
     ck_eq(k.m.mode, EM_DRY_RUN, "and that changes nothing");
     em_disarm(&k.m);

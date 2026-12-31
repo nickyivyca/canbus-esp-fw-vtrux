@@ -114,7 +114,7 @@ do at once.
 
 `shim_test_engmon` is the same sources and the engine monitor module's, with
 `GI_ENGINE_MONITOR=1` and the Pro's two cores, as the `pro_engmon` variant
-builds them. It runs only `engmon_cases.h`, 21 cases of its own: the hook
+builds them. It runs only `engmon_cases.h`, 23 cases of its own: the hook
 into the `0x051` intercept with its trips passed to the module, one user at a
 time, the bus that the module can own with the inhibit off, the refusals, and
 the page's room for the object (`../../engine-monitor/SPEC.md` M3, M7, M8;
@@ -123,7 +123,8 @@ the page's room for the object (`../../engine-monitor/SPEC.md` M3, M7, M8;
 compiled on the host. Its two halves of the shared part, `main/gi_engmon_module.c`
 and `main/gi_engmon_dev.c` (`../../SPEC.md` 3.4), are. Case 21 is the withdrawal by
 module, on the scheduler alone; the mutants Y01 to Y07 are for the shared part's
-list of modules. The mutants X01 to X28 are its can-fail. The wire check
+list of modules. Cases 22 and 23 are the diag frames, `0x7FA` and `0x7FB` (M8.3): when
+the seven pages go out, and the bytes. The mutants X01 to X38 are its can-fail. The wire check
 in `shim_harness.c` allows a `0x051` with B0 `0x0B` in this build only.
 
 **The status page's copy** (spec 11). On the device the page waits for the

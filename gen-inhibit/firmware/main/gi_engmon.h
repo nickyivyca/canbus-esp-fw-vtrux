@@ -15,10 +15,10 @@
  * files only with that switch.
  *
  * WHERE THE REST IS. This file is spec M2 to M7. gi_engmon_page.c is M8.2's
- * status, gi_engmon_web.c M8.1's requests. gi_engmon_module.c makes it a module
- * of the shared part (gm_module.h), and gi_ic_answer_bytes() in gi_intercept.c
- * takes its answers; the bus and the request's worker side are in
- * gen_inhibit.c. M8.3's diag frames, 0x7FA and 0x7FB, are not in code yet.
+ * status, gi_engmon_diag.c M8.3's diag frames, gi_engmon_web.c M8.1's requests.
+ * gi_engmon_module.c makes it a module of the shared part (gm_module.h), and
+ * gi_ic_answer_bytes() in gi_intercept.c takes its answers; the bus and the
+ * request's worker side are in gen_inhibit.c.
  *
  * It is pure, like the rest of the core: no clock, no log, no allocation.
  * Times are int64 microseconds. TORQUE is in mNm, above 0 when the generator
@@ -200,6 +200,12 @@ int32_t em_ctl_want(const em_ctl_t *ctl, int32_t rpm);
 /* What was sent for this frame, at the speed that em_ctl_want() was given. */
 void em_ctl_sent(em_ctl_t *ctl, int32_t rpm, int32_t sent_mnm);
 
+/*
+ * THE NUMBERS OF em_wait_t, em_end_t, em_mode_t, em_off_t AND em_trip_t GO OUT ON
+ * 0x7FA (spec M8.3, diag/engmon_diag_schema.md). A new value goes at the end, and
+ * the schema and its DBC change with it.
+ */
+
 /* ------------------------------------------------- a run's start and end -- */
 
 /* What a start waits for (spec M8.2): the first of these that does not hold. */
@@ -265,10 +271,10 @@ typedef enum
     EM_UNTIL_PASSED,
 } em_mode_t;
 
-/* Why the module went to Off. */
+/* Why the module last went to Off. An arm keeps it. */
 typedef enum
 {
-    EM_OFF_BOOT = 0,        /* not armed since the start */
+    EM_OFF_BOOT = 0,        /* it has not gone to Off since the start */
     EM_OFF_REQUEST,
     EM_OFF_KEY,             /* a key-off (M3.6) */
     EM_OFF_PASSED,          /* both monitors are complete (M2.2) */
@@ -401,6 +407,19 @@ void em_intercept_trip(em_t *m, uint8_t reason);
 bool em_monitors_complete(const em_signals_t *sig);
 
 /* -------------------------------------------------------- gi_engmon_page.c -- */
+
+/*
+ * What the status page (M8.2) and the diag frames (M8.3) both say.
+ *
+ * em_shown_wait()     what a start waits for: nothing in Off, after a trip or in
+ *                     a run.
+ * em_monitors_live()  M2.4.
+ * em_monitors_done()  0, 1 or 2 of the two, or EM_MONITORS_NOT_RECEIVED.
+ */
+#define EM_MONITORS_NOT_RECEIVED 3
+em_wait_t em_shown_wait(const em_t *m);
+bool em_monitors_live(const em_signals_t *sig, int64_t now);
+uint8_t em_monitors_done(const em_signals_t *sig);
 
 /*
  * Spec M8.2: `"engine_monitor":{...}`, with no comma at either end. Returns

@@ -31,6 +31,11 @@ bool gm_em_refuses(const gi_state_t *st, gm_act_t act);
 int gm_em_status_json(const gi_state_t *st, int64_t now, char *buf,
                       size_t buflen);
 
+/* gi_engmon_diag.c: ENGMON_Status, ENGMON_Values, 0x7FA and 0x7FB (M8.3). */
+#define GM_EM_DIAG_PAGES 2
+void gm_em_diag_page(const gi_state_t *st, const gi_bus_t *bus, int64_t now,
+                     uint8_t n, gi_frame_t *f);
+
 #define GM_ENGMON_STATE em_t em;
 
 /* The module's entry in gm_list.h. It reads a frame and answers it in one call. */
@@ -47,6 +52,8 @@ int gm_em_status_json(const gi_state_t *st, int64_t now, char *buf,
         .records_errors = gm_em_records_errors,                                \
         .refuses = gm_em_refuses,                                              \
         .status_json = gm_em_status_json,                                      \
+        .diag_pages = GM_EM_DIAG_PAGES,                                        \
+        .diag_page = gm_em_diag_page,                                          \
     }
 
 /*

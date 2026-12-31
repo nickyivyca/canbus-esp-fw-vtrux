@@ -99,6 +99,8 @@ exact defect it was written to catch.
   X01-X28 the engine monitor module's hook, bus and requests (user, 2026-12-30,
       Q188): see their entries. Cases engmon 1 to 20 kill them, in
       shim_test_engmon
+  X29-X38 the module's diag frames (engine monitor spec M8.3; user, 2026-12-31,
+      Q204): see their entries. Cases engmon 22 and 23 kill them
   Y01-Y07 the shared part and the image's list of modules (user, 2026-12-31,
       spec 3.4): see their entries
   A01-A04 the page's object twai_port in the abort-in-arbitration build (user,
@@ -836,6 +838,27 @@ MUT = {
   "    if (s_wstate == GI_WORKER_IDLE && s_we_enabled_bus)\n    {\n        s_release_bus = true;\n    }\n}\n", "}\n")]),
  "X28_armed_before_the_boots_flash_writes": ("firmware/main/gi_engmon_dev.c", [(
   "    if (st->boot_writes_pending)\n", "    if (0)\n")]),
+ # The module's diag frames (engine monitor spec M8.3), cases engmon 22 and 23.
+ "X29_five_pages_times_for_seven": ("firmware/main/gen_inhibit_core.c", [(
+  "    c->diag_period_ms = GM_DIAG_ROTATION_MS / (uint32_t)page_count();\n", "    c->diag_period_ms = 240;\n")]),
+ "X30_no_pages_of_the_module": ("firmware/main/gi_engmon_module.h", [(
+  "        .diag_pages = GM_EM_DIAG_PAGES, ", "        .diag_pages = 0, ")]),
+ "X31_the_two_frames_swapped": ("firmware/main/gi_engmon_diag.c", [(
+  "&em_dbc_messages[n];", "&em_dbc_messages[1 - n];")]),
+ "X32_a_wait_shown_in_a_run": ("firmware/main/gi_engmon_diag.c", [(
+  "(uint32_t)em_shown_wait(m)", "(uint32_t)m->run.wait")]),
+ "X33_the_intercepts_number_with_any_trip": ("firmware/main/gi_engmon_diag.c", [(
+  "m->trip == EM_TRIP_INTERCEPT ? m->ic_reason : 0", "m->ic_reason")]),
+ "X34_a_speed_below_0_sent_as_the_largest": ("firmware/main/gi_engmon_diag.c", [(
+  "from_zero(m->sig.engine_rpm)", "(uint32_t)m->sig.engine_rpm")]),
+ "X35_the_torque_with_no_offset": ("firmware/main/gi_engmon_diag.c", [(
+  "(m->torque_mnm + TORQUE_OFFSET_MNM)", "(m->torque_mnm)")]),
+ "X36_the_cap_rounded_up": ("firmware/main/gi_engmon_diag.c", [(
+  "(cap + CAP_OFFSET_MNM)", "(cap + CAP_OFFSET_MNM + CAP_COUNT_MNM - 1)")]),
+ "X37_the_running_time_in_ms": ("firmware/main/gi_engmon_diag.c", [(
+  "m->running_us / 1000000", "m->running_us / 1000")]),
+ "X38_monitors_not_received_shown_as_none": ("firmware/main/gi_engmon_page.c", [(
+  "        return EM_MONITORS_NOT_RECEIVED;\n", "        return 0;\n")]),
  # The shared part's calls of the modules (spec 3.4; user, 2026-12-31): Y01 the
  # check comes before the diag page, Y02 a module answers before it has read the
  # frame, Y03 the inhibit's pages never go out.
