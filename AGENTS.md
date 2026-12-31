@@ -717,6 +717,11 @@ bench per set of ports"). Contention for CPU, memory and disk is handled by
 where work runs (point 1), and a failure contention could explain is triaged
 (point 2).
 
+**Builds and tests need no approval** (user, 2026-12-30). A session starts a
+build or a test run when its work needs one, and does not ask the user first.
+If a run is stopped, for example for low memory, the session finds the cause
+and starts the run again in its slice.
+
 **Wall-clock tests** are tests whose stimulus is sent by the wall clock on
 the shared machine: the interposer's simulator scenarios and gen-inhibit's
 bench runs. Emulated-time suites are not.
