@@ -65,6 +65,7 @@ for sub in ("canre", "projects"):
     os.makedirs(os.path.join(ROOT, sub), exist_ok=True)
 os.environ["REVERSE_IT_DIR"] = ROOT                 # a made-up root: the modules resolve runs/ at import
 os.environ.pop("GI_RUNS_DIR", None)
+os.environ["GI_WICAN_BOARD"] = "wican_pro"         # made up: the OBD's console is refused (wican_console.py)
 
 import gi_serial as GS                              # noqa: E402
 import x2_jammer                                    # noqa: E402

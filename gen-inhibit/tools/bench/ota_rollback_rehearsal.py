@@ -408,6 +408,9 @@ def judge_images(good, faulty):
 def start_serial(out_name, seconds):
     """Spawn serial_boot_log.py. It attaches WITHOUT resetting the chip.
 
+    --filtered (gen-inhibit reviewer, 2026-12-31): the log gets only the parts of lines that a
+    phase is judged by, from wican_console.py's fixed list, and the count of the others.
+
     A separate process rather than inline pyserial, deliberately: there is one
     implementation of the no-reset attach in this folder and it is that script.
     On the ESP32-C3 the console is USB-serial/JTAG with DTR and RTS wired to
@@ -421,7 +424,7 @@ def start_serial(out_name, seconds):
         os.rename(out, out + ".prev")
     wican_port()    # refused here, before the OTA, if the WiCAN's IDs match no one device
     cmd = [sys.executable, os.path.join(HERE, "serial_boot_log.py"),
-           "--board", "wican", "--out", out, "--seconds", "%.0f" % seconds]
+           "--board", "wican", "--filtered", "--out", out, "--seconds", "%.0f" % seconds]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True)
     # Give it time to open the port and write its header; if it cannot get

@@ -22,6 +22,10 @@ GI_WICAN_DEVICE (the default) or GI_X2_DEVICE, resolved through gi_serial and th
 serial_dev to its /dev/serial/by-id/ path; none, or not exactly one, refuses (exit 2,
 nothing opened). The log's header keeps what was matched (S3). Linux only.
 
+--filtered (2026-12-31): only the parts of lines on wican_console.KEEP's fixed list are written, with their times, and
+at the end the count of the other lines, which reach no file and no screen. Without it, the WiCAN OBD's console is
+refused, exit 2, unless the user has lifted the limit (wican_console.py).
+
 --reset IS OPT-IN, AND THE DEFAULT STAYS OFF. Everything above is why. But after a
 flash the device has already booted -- the flash's own hard reset happens before any
 logger can attach, and the port can only be held by one process, so esptool cannot reset the
@@ -45,6 +49,7 @@ import time
 
 # Same directory, so the script dir that Python already put on sys.path finds it.
 from redact_secrets import redact
+import wican_console
 import gi_paths  # noqa: E402  SeaDrive paths (goal-20 move, 2026-10-22)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -73,7 +78,11 @@ def main():
                     help="pulse RTS after the capture starts, to provoke a "
                          "boot that has already happened (e.g. after a flash). "
                          "Off by default: see the module docstring.")
+    ap.add_argument("--filtered", action="store_true",
+                    help="write only the parts of lines on wican_console's fixed list, and count the others")
     args = ap.parse_args()
+    if not args.filtered:
+        wican_console.check_raw(args.board)
     import gi_serial as GS
     try:
         dev = GS.resolve(args.board)   # the port by the board's USB IDs (S1, 2026-11-12)
@@ -118,7 +127,8 @@ def main():
         sys.stdout.flush()
 
     pending = b""
-    lines = 0
+    lines = dropped = 0
+    keep = (lambda text: wican_console.kept(text)) if args.filtered else redact
     try:
         while time.time() - t0 < args.seconds:
             chunk = ser.read(4096)
@@ -136,7 +146,11 @@ def main():
                 # it up later only shortens the exposure. Applied per line, which is
                 # safe because both shapes the firmware emits are single-line.
                 #
-                fh.write("[%8.3f] %s\n" % (time.time() - t0, redact(txt)))
+                txt = keep(txt)
+                if txt is None:
+                    dropped += 1
+                    continue
+                fh.write("[%8.3f] %s\n" % (time.time() - t0, txt))
                 lines += 1
             fh.flush()
     except KeyboardInterrupt:
@@ -145,9 +159,13 @@ def main():
         if pending:
             # The trailing partial line gets the same treatment; a capture that
             # ends mid-config-dump is exactly when it matters.
-            fh.write("[%8.3f] %s\n"
-                     % (time.time() - t0, redact(pending.decode("latin-1"))))
-        fh.write("# end, %.1f s elapsed, %d lines\n" % (time.time() - t0, lines))
+            txt = keep(pending.decode("latin-1"))
+            if txt is None:
+                dropped += 1
+            else:
+                fh.write("[%8.3f] %s\n" % (time.time() - t0, txt))
+        fh.write("# end, %.1f s elapsed, %d lines%s\n"
+                 % (time.time() - t0, lines, ", %d others not written" % dropped if args.filtered else ""))
         fh.close()
         ser.close()
     print("captured %d lines" % lines)

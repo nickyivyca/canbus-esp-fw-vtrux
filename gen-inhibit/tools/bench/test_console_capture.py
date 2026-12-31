@@ -91,6 +91,7 @@ def run_checks(cc_path):
         os.makedirs(os.path.join(root, sub), exist_ok=True)
     os.environ["REVERSE_IT_DIR"] = root        # a made-up root: the module resolves runs/ at import
     os.environ.pop("GI_RUNS_DIR", None)
+    os.environ["GI_WICAN_BOARD"] = "wican_pro"  # made up: the OBD's console is refused (wican_console.py)
     try:
         _checks(cc_path)
     finally:
