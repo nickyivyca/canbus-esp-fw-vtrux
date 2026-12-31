@@ -616,8 +616,20 @@ verification"; charge-interposer reviewer, 2026-10-31).
   the timing that the test measures. The error is on the safe side for a
   limit. The stimulus must keep the bus busy after the abort, so that the
   project's next call comes soon.
-- **Only the first abort for each frame:** on the C3 an abort in the
-  arbitration field had no effect in 7 of 8 trials. If each abort waited for
-  TS = 1, the loop could not free the buffer, and its second abort is what the
-  test must show.
+- **The reactions are not one per chip:** an abort at TS = 1 had no effect in
+  7 of 8 trials on the C3. On the ESP32-S3 both reactions were seen: on the
+  WiCAN Pro it removed the frame in 11 of 11, and on the X2 it had no effect
+  in 6 of 78 and 8 of 78 trials of the `contend` phase (T17 above). Why the
+  two boards differ is not known.
+- **Only the first abort for each frame:** if each abort waited for TS = 1,
+  the loop would seldom free the buffer on the C3, and its second abort is
+  what the test must show.
+- **What the call returns** (charge-interposer reviewer, 2026-12-30):
+  gen-inhibit's scheduler counts a command, and knows that one is under way,
+  only when the call returns "awaiting".
+- **No abort with a free buffer** (the same): the driver's handler asserts on
+  its count (T17 above, "Only while the driver holds a frame").
+- **What this build cannot measure** (the same): interrupts are off during the
+  wait, so its reply times and receive losses are not the product's. The wait
+  also counts towards the project's own limit for its loop.
 - **Status:** validated.

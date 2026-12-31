@@ -320,19 +320,25 @@ Requirements are numbered T1 to T23. The numbers are stable.
   2026-12-30, user, Q199*). If its build switch
   `TWAI_PORT_ABORT_IN_ARBITRATION` is set, the project's abort-if-awaiting
   (T8) puts its abort command into our own frame's arbitration field:
-  - It applies to the first abort after each frame that the port hands to
-    the driver. Every later abort for the same frame is T8's, unchanged.
+  - It applies to the first abort after each frame that the driver takes.
+    Every later abort for the same frame is T8's, unchanged.
   - After the read says "awaiting", the call waits until TS reads 1. Then it
-    issues the abort at once. The read, the wait and the command are one
-    critical section.
-  - The wait is at most 1 ms. If it runs out, the call issues the abort as T8
-    does.
+    issues the abort at once, and returns "awaiting", as T8 does when it
+    issues an abort. The read, the wait and the command are one critical
+    section.
+  - If the buffer comes free during the wait, the call issues no abort and
+    returns "empty".
+  - The wait is at most 1 ms. If it runs out, the call reads the state again
+    and does what T8 does: it issues the abort only if the state is still
+    "awaiting", and returns that state.
   - The port counts the aborts issued at TS = 1 and, apart from them, the
     waits that ran out. It also gives the longest time from the first abort
     of a frame to a free buffer. That time ends at the first call of the
     project that finds the buffer empty (T8's state read or its
     abort-if-awaiting), or at the next frame that the driver takes. So the
-    figure can be too long, but never too short. The port adds no loop of its
+    figure can be too long. It is never too short for a project that gives
+    the driver one frame at a time. With a second frame queued, the driver
+    can take it while the buffer is still full. The port adds no loop of its
     own to look for the free buffer.
 
   The aborts of the restart stop (T12) and of the kept-driver switch (T17)
