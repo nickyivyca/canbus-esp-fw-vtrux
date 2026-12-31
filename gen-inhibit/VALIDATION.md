@@ -126,8 +126,23 @@ missing.
 ## 3. Modes and ownership of the bus
 
 ### The worker's priority
-- **Basis:** left as is (user, 2026-10-10): on the bench INHIBIT dropped no
-  frames under a WiFi flood, on entry into live traffic, or over 300 s.
+- **Basis for 21:** user, 2026-12-31, Q208: "yes let's change the priority".
+  At 18 the worker took turns with lwIP's TCP/IP task. On the bench WiCAN OBD,
+  with the status page read all the time, the longest `decide` time was over
+  the limit of 1600 us (12.3): 2033 us in a replay on `1224d067`, and 1793 us
+  in the "wins" run on `a309c337`. No answer was lost or late.
+  - **The same code at 21** (trial `23654687`, which is `a309c337` with only
+    the priority changed), 2026-12-31: 483, 529 and 592 us in three replays.
+    At 18 the same three replays gave 1538, 1578 and 1539 us. "Wins" gave
+    660 us in place of 1793 us.
+  - **The cost:** a status page takes about 5 ms longer, 33 ms in place of
+    28 ms (median).
+  - **Why 21:** 20 is ESP-IDF's event task, and 19 is the task that does a
+    phone's WPA3 join. 22 is `esp_timer` and 23 is the WiFi driver.
+- **Before that, 18:** left as is (user, 2026-10-10): on the bench INHIBIT
+  dropped no frames under a WiFi flood, on entry into live traffic, or over
+  300 s. No run from then on the WiCAN OBD with the status page read all the
+  time was found.
 - **The WiCAN Pro's two cores:** user, 2026-12-29, Q156, Q161 and Q165. The
   reasons are in `shared/boards/VALIDATION.md` B12. Measured on the bench Pro,
   2026-12-29, with web traffic all the time: the longest `decide` time was

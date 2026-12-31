@@ -414,14 +414,14 @@ def device(page):
 
 # ------------------------------------------------------------------ a run
 
-def witness():
+def witness(more=()):
     """The Kvaser, normal mode, read in a child process: the bus is nearly full in a held cycle, about
     2900 frames in 1 s, over what a thread witness may be given (first run, 2026-12-30). It keeps each
-    frame that is judged: 0x051, the filler and the pages."""
+    frame that is judged: 0x051, the filler and the pages, and the IDs of `more`."""
     import kvaser_bus as KB
     import skip_method_bench as SM
     import witness_clock as WC
-    keep = {VCM, FILLER} | set(PAGES)
+    keep = {VCM, FILLER} | set(PAGES) | set(more)
 
     class Witness(SM.Witness):
         def take(self, m):

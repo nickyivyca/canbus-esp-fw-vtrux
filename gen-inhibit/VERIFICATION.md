@@ -15754,6 +15754,94 @@ decisions. The last column is the count up to 50 / 100 / 200 / 400 / 800 / 1600 
   `runs/rollback_control_20261231_024654.json`, `runs/rollback_fault_20261231_025210.json` and
   `runs/rollback_restore_20261231_025938.json`.
 
+### The modules with the arbitration fix, on the WiCAN OBD (tester, 2026-12-31, `a309c337`)
+
+**`man` of `a309c337`, the modules (3.4) with the fix for an abort in the arbitration field (twai_port `34d30c73`), and its test
+build `abortarb`, on the WiCAN OBD -- tester, 2026-12-31, 04:19 to 08:14. Result: AS SPECIFIED, but for two points. The `decide`
+limit of 12.3 is NOT AS SPECIFIED with page reads: 1793 us. "A disarm waits for the frame on the wire" (8.1 rows 5 and 6) is NOT
+AS SPECIFIED: it passes the row's own test, but a disarm cuts a frame when a diag page waits and the bus becomes free just then.**
+
+- **The code:** `man` ELF `669701f1...`, code hash `0fefc1bee448`; `abortarb` ELF `ec9107ca...`, code hash `1ab1eb51d8bb`; `rt`
+  `f38afbf3`, `rxq` `bfb197fe`. The gen-inhibit reviewer built main `fac84b86` with the same twai_port: `man` has the same code
+  hash, so these passes carry to that code.
+- **The unit and the harness:** as in the entry above. The harness was at `8f867067`, at `ddb3abd0` from 06:28, and at commits of `disarm-page-2026.12.31` for the last point.
+
+**An abort in the arbitration field (12.4, 5.2 items 4 and 9): the fault of `885ec416` is gone.** Test build, 200 s each:
+
+| | `885ec416` | `a309c337` |
+|---|---|---|
+| "loses": aborts in arbitration, longest time to a free buffer | 404, 284 us | 389, 213 us |
+| "loses": VCM frames answered, error frames | all, 0 | 20050 of 20050, 0 |
+| "wins": aborts in arbitration | 920 | 687 |
+| "wins": error frames, answers lost, skips | 347, 8, 6 | 0, 0 of 20047, 0 |
+| "wins": longest time to a free buffer, the board's own figure | 9.8 ms | 1273 us |
+| 25 short arms: foreign `0x051`, error frames, latched | 22, 86, 25 | 0, 0, 1 |
+
+- **The harness's verdict on "wins" is FAIL,** for one reason: one page went out 4 times, 6 went out three times and 664 twice. It
+  is open whether that is a fault (Q202). 693 pages won, and each abort of this build is made on purpose.
+- **The one latch is false skips after a pause of the test's own sender.** It paused for 28 ms and then sent the late frames at
+  once. In three cycles the next VCM frame ended 0.17 ms after the board's answer. Each answer was on the wire before it.
+- **The time to a free buffer** runs from the first abort to the empty buffer. The page gives the longest one only. By the wire, from
+  the start of the page to the start of the answer: median 0.73, longest 1.33 ms, 131 of 693 over 1.0 ms, none over 1.5 ms.
+- **With no page read between the start and the end of a run,** a second "wins" run of 200 s gave the same: longest 1277 us in 706
+  aborts, 20017 of 20017 answered, 0 error frames. So the board's web page does not make the long ones.
+
+**`man`, the normal build:**
+
+| What | Spec | Result |
+|---|---|---|
+| the update from the truck's image `59852ead`, by OTA | 9 | AS SPECIFIED: mode 0, nothing latched, the setting unchanged |
+| "No error frame at an arm" | 12.4 | AS SPECIFIED: 0 in 500 arms from OFF |
+| "A disarm waits for the frame on the wire", the row's own test | 8.1, 12.4 | AS SPECIFIED: 0 error frames in 500 disarms from live |
+| a disarm while a diag page waits in the controller | 8.1 rows 5 and 6 | **NOT AS SPECIFIED:** 18 of 300 disarms with an error frame (below) |
+| the full replay in INHIBIT, seven times 90 s | 5, 12.4 | AS SPECIFIED: 8842 answers each, none lost, late or double |
+| the receive backlog (`rxq`) | 5.1, 12.4 | AS SPECIFIED: 4 idle, 8 with web load, 11 with page reads all the time. The queue holds 64 |
+| restart and crash with traffic (`rt`) | 3, 12.4 | AS SPECIFIED: 0 error frames in 3 of 3 |
+| 100 s on the extreme stimulus | 5 | 10149 of 10149 answered, 0 error frames. 242 pages dropped, which is telemetry there |
+| "wins" for 200 s with page reads back to back | 5 | 20125 of 20125 answered, the longest delay 2.73 ms, 0 error frames |
+
+**The `decide` limit (12.3): NOT AS SPECIFIED,** as on `1224d067`. The same replay of 90 s each, 8998 decisions:
+
+| Page reads | Longest | Mean |
+|---|---|---|
+| none, three runs | 254, 244, 144 us | 25, 25, 24 us |
+| the replay tool's own web load | 1253 us | 64 us |
+| all the time, three runs | 1538, 1578, 1539 us | 70, 69, 69 us |
+| back to back, "wins" for 200 s | **1604, then 1793 us** | 92 us |
+
+- In 600 s with a page read about every 5 s: 1090 us in INHIBIT, 492 us in PASSIVE.
+- No answer was lost or late in any of these runs.
+
+**A disarm cuts a frame (8.1 rows 5 and 6, 12.4): NOT AS SPECIFIED.** The rows say that a disarm waits for the frame on the wire.
+- **How it was found:** short arms on the extreme stimulus had an error frame at 5 of 188 disarms. One was located: a stuff error in
+  the data field, 0.34 ms after the end of the VCM's frame, with at most about 31 bits of the board's frame out.
+- **The test for it** is `disarm_page_bench.py` (new, 2026-12-31): a diag page waits behind other nodes' frames, and the bus becomes free
+  about when the stop begins. The request goes out 4 ms into a 20 ms event. That moment is measured: with the request at any moment from 0
+  to 10 ms, 5 of 300 disarms had an error, and all five requests lay between 3.4 and 4.6 ms.
+- **The result:** 18 of 300 disarms with an error frame, one each, and 0 error frames elsewhere. The board had taken back a waiting page for
+  79 % of its answers in a later run of 20 disarms, 2 of them with an error.
+- **Two earlier forms of the test** failed too, 2 of 150 and 4 of 300. In them, every clear gap on the full bus lay where a waiting frame of the
+  board can start, in the first cycle after its last answer.
+- **Which frame is cut** cannot be read. A page fits: in two of five cases the last page was 279 and 1059 ms back, and one is due every
+  240 ms. The implementor found the cause in the code, and says that main has it too.
+- On the row's own stimulus, the replay, it is 0 of 500.
+
+**A finding on availability: the board can count a skip for an answer that was in time.** This is AS SPECIFIED: 7, trip 7, says that a
+frame can complete in time but be seen after the VCM's next `0x051` (the gen-inhibit reviewer, 2026-12-31).
+- In "wins" with page reads the board counted 2 such skips, 87 s apart. Each answer was on the wire within 1.5 ms.
+- In both, no other frame was on the bus between the answer and the next VCM frame, about 9.6 ms. In the replays of the truck's
+  drive the board counted none.
+- In one replay the board's longest reply reads 92486 us. That answer was on the wire after 0.34 ms. The test's sender had then paused
+  for 92 ms, and the board noted the end of its frame when the traffic came back.
+
+- **The machine:** the resource record over the 500 arms is clean. The `decide` time is the board's own figure.
+- **Two wrong verdicts of the harness, corrected:** it printed 6 and 2 VCM frames "with no answer" for the two long runs. The sender had
+  left out VCM frames. `970617b9` counts them apart, and the saved runs judged again have no lost answer.
+- **Can-fail of the disarm test:** its own test plants faults in the tool, and a model of a board with the fault fails it where a model of a
+  repaired one passes. On hardware, this image is the can-fail for the repair.
+- **What it does not show:** nothing is from the WiCAN Pro. `man` of main without the fix was not run on the disarm test.
+- **Run files:** `runs/obd_modules_q201_a309c337/` and `runs/obd_disarm_arms_a309c337/` (a README in each).
+
 ## 13 Known not to be implemented
 
 
