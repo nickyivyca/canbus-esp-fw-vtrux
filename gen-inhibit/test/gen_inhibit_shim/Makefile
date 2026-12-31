@@ -83,8 +83,9 @@ LDFLAGS ?= -pthread -Wl,--wrap=twai_driver_install \
 SRC := shim_test.c shim_harness.c deliver_at_count.c abort_reads.c \
        fake_can.c fake_port.c page_copy.c \
        $(FAKEDIR)/twai_fake.c \
-       $(COREDIR)/gen_inhibit.c $(COREDIR)/gen_inhibit_core.c \
+       $(COREDIR)/gen_inhibit.c $(COREDIR)/gi_page.c $(COREDIR)/gen_inhibit_core.c \
        $(COREDIR)/gi_signals.c $(COREDIR)/gi_intercept.c $(COREDIR)/gi_inhibit.c \
+       $(COREDIR)/gi_inhibit_module.c $(COREDIR)/gi_inhibit_dev.c \
        $(COREDIR)/gi_sched.c $(COREDIR)/gi_diag_table.c \
        $(DIAGDIR)/diag_pack.c $(DIAGDIR)/diag_build_id.c \
        $(SHAREDDIR)/can_port/can_port.c $(SHAREDDIR)/can_port/can_stock.c \

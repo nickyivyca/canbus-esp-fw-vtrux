@@ -21,8 +21,9 @@ make run       # shim_test and its _autoarm, _forceinh, _pro, _engmon and _abort
 make asan && ./shim_test && ./shim_test_engmon && ./shim_test_abortarb
 ```
 
-Builds `../../firmware/main/gen_inhibit.c` and the core (`gen_inhibit_core.c`,
-`gi_signals.c`, `gi_intercept.c` and `gi_inhibit.c`) against mock platform headers in `mock/`. Needs pthreads and Python 3; no ESP-IDF.
+Builds `../../firmware/main/gen_inhibit.c`, `gi_page.c` and `gi_inhibit_dev.c` and
+the core (`gen_inhibit_core.c`, `gi_signals.c`, `gi_intercept.c`, `gi_inhibit.c` and
+`gi_inhibit_module.c`) against mock platform headers in `mock/`. Needs pthreads and Python 3; no ESP-IDF.
 `mock/board.h` stands in for the board component's `board.h` (shared/boards
 SPEC B5), and `fake_can.c` answers as `wican_v3` does: port 0's TWAI pins,
 and its standby line, which `fake_board_standby()` reads back.

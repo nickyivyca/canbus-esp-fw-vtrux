@@ -11,8 +11,11 @@
 # without being listed below.
 #
 # The decision logic is gen_inhibit_core.c and its layers: gi_signals.c,
-# gi_intercept.c and gi_inhibit.c (gen_inhibit_core.h, "THE FILES").
-set(srcs "main.c" "gen_inhibit.c" "gen_inhibit_core.c" "gi_signals.c" "gi_intercept.c" "gi_inhibit.c"
+# gi_intercept.c, gi_inhibit.c and gi_inhibit_module.c (gen_inhibit_core.h, "THE
+# FILES"). On the device, gen_inhibit.c is the shared part's worker, gi_page.c the
+# status page and gi_inhibit_dev.c the inhibit's requests (gm_worker.h; spec 3.4).
+set(srcs "main.c" "gen_inhibit.c" "gi_page.c" "gen_inhibit_core.c" "gi_signals.c" "gi_intercept.c" "gi_inhibit.c"
+         "gi_inhibit_module.c" "gi_inhibit_dev.c"
          "gi_diag_table.c" "gi_sched.c" "gi_wican.c" "gi_err_isr.c")
 
 # ERROR-TIMING MEASUREMENT BUILD (spec 7 trip 6's W; user, 2026-12-10, Q58).

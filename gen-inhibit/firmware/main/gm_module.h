@@ -9,8 +9,8 @@
  * PLATFORM-FREE, like the rest of the core (gen_inhibit_core.h).
  *
  * A module's own files know nothing of this struct or of gi_state_t. A thin
- * adapter for each module fills the struct: the inhibit's is in
- * gen_inhibit_core.c, the engine monitor's in gi_engmon_module.c.
+ * adapter for each module fills the struct: gi_inhibit_module.c and
+ * gi_engmon_module.c.
  *
  * THE ORDER OF THE CALLS IS FIXED (the reviewer, 2026-12-31), by the list and by
  * the two steps of each kind of call. Each step goes through the whole list, in

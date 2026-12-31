@@ -231,7 +231,7 @@ MUT = {
  "M4_quiesce_self_off_removed": ("firmware/main/gen_inhibit.c", [(
   "        gm_bus_lost(&s_core, GM_N, GI_SELF_OFF_QUIESCE);\n",
   "        gm_bus_lost(&s_core, GM_N, GI_SELF_OFF_NONE);\n")]),
- "M5_rx_error_self_off_removed": ("firmware/main/gen_inhibit_core.c", [(
+ "M5_rx_error_self_off_removed": ("firmware/main/gi_inhibit_module.c", [(
   "    st->self_off = why;\n", "    (void)why;\n")]),
  "M6_passive_builds_frame": ("firmware/main/gi_intercept.c", [(
   "        ic->would_tx++;\n        return GI_ABORT_NONE;", "        ic->would_tx++;")]),
@@ -249,7 +249,7 @@ MUT = {
  "N5_quiesce_does_not_wait": ("firmware/main/gen_inhibit.c", [(
   "        if (served)",
   "        if (1)")]),
- "N6_offset_limit_relaxed": ("firmware/main/gen_inhibit.c", [(
+ "N6_offset_limit_relaxed": ("firmware/main/gi_inhibit_dev.c", [(
   "    if (offset_us > 4000)", "    if (offset_us > 40000)")]),
  "N7_skip_trip_ignored": ("firmware/main/gi_intercept.c", [(
   "    return (trip && live) ? GI_ABORT_SKIPS : GI_ABORT_NONE;",
@@ -409,7 +409,7 @@ MUT = {
  # only its report of that is wrong, which no timing assertion can see. Since
  # stage (b) batch 2 the field is packed through the DBC table (spec 10), so
  # the anchor is its GI_PUT_CAP; 0u keeps the macro's unsigned check happy.
- "V10_probe_offset_byte": ("firmware/main/gen_inhibit_core.c", [(
+ "V10_probe_offset_byte": ("firmware/main/gi_inhibit_module.c", [(
   "    GI_PUT_CAP(v, WICAN_Probe, probe_offset_us, st->offset_us);",
   "    GI_PUT_CAP(v, WICAN_Probe, probe_offset_us, 0u);")]),
  # ---- THE 2026-09-25 RULINGS ----------------------------------------------
@@ -518,18 +518,18 @@ MUT = {
  # bootloader on every page; E10 asks for the appended digest (PART_TYPE_APP);
  # E11 hashes the whole region, not the header's length; E12 makes it at init,
  # on the boot path; E13 retries after a failure.
- "E9_boot_sha_every_page": ("firmware/main/gen_inhibit.c", [(
+ "E9_boot_sha_every_page": ("firmware/main/gi_page.c", [(
   "    if (s_boot_sha_read)\n    {\n        return;\n    }\n", "")]),
- "E10_boot_sha_app_digest": ("firmware/main/gen_inhibit.c", [(
+ "E10_boot_sha_app_digest": ("firmware/main/gi_page.c", [(
   "                                                  PART_TYPE_DATA, sha)",
   "                                                  PART_TYPE_APP, sha)")]),
- "E11_boot_sha_whole_region": ("firmware/main/gen_inhibit.c", [(
+ "E11_boot_sha_whole_region": ("firmware/main/gi_page.c", [(
   "bootloader_common_get_sha256_of_partition(region.offset, md.image_len,",
   "bootloader_common_get_sha256_of_partition(region.offset, region.size,")]),
- "E12_boot_sha_at_init": ("firmware/main/gen_inhibit.c", [(
+ "E12_boot_sha_at_init": ("firmware/main/gi_page.c", [(
   "    s_boot_sha_ok   = false;\n",
   "    s_boot_sha_ok   = false;\n    boot_sha256_once();\n")]),
- "E13_boot_sha_retried": ("firmware/main/gen_inhibit.c", [(
+ "E13_boot_sha_retried": ("firmware/main/gi_page.c", [(
   "    s_boot_sha_read = true;\n", "")]),
  # Spec 6.5's force-inhibit (user, 2026-12-13, Q87 to Q91), cases 85-92 in
  # shim_test_forceinh. E14 M mode releases anyway; E15 a key-on leaves it on;
@@ -553,17 +553,17 @@ MUT = {
   "            if (raw < cfg->soc_min_raw)\n",
   _IF_FORCE("            if (raw < cfg->soc_min_raw && !inh->force_inhibit)\n",
             "            if (raw < cfg->soc_min_raw)\n"))]),
- "E19_force_lifts_m_mode": ("firmware/main/gen_inhibit_core.c", [(
+ "E19_force_lifts_m_mode": ("firmware/main/gi_inhibit_module.c", [(
   "    st->inh.force_inhibit = on;     /* spec 6.5; see the header */\n",
   "    st->inh.force_inhibit = on;\n    if (on) { st->inh.disabled = false; "
   "st->inh.disable_code = GI_DISABLE_NONE; }\n")]),
- "E20_force_not_by_the_worker": ("firmware/main/gen_inhibit.c", [(
+ "E20_force_not_by_the_worker": ("firmware/main/gi_inhibit_dev.c", [(
   "    return gm_request(GM_INHIBIT, REQ_INH_FORCE, on ? 1 : 0, 0);\n",
   "    gi_set_force_inhibit(&s_core, on);\n    return ESP_OK;\n")]),
  "E21_force_on_at_boot": ("firmware/main/gen_inhibit_core.c", [(
   "    memset(st, 0, sizeof(*st));\n",
   "    memset(st, 0, sizeof(*st));\n" + _IF_FORCE("    st->inh.force_inhibit = true;\n"))]),
- "E22_force_inhibit_only": ("firmware/main/gen_inhibit_core.c", [(
+ "E22_force_inhibit_only": ("firmware/main/gi_inhibit_module.c", [(
   "    gi_inh_take(&st->inh, &st->sig, &st->cfg, rx->id, rx->dlc, rx->data,\n                rx->news, rx->t_us, ev);\n",
   _IF_FORCE("    const bool forced = st->inh.force_inhibit;\n"
             "    st->inh.force_inhibit = forced && st->mode == GI_INHIBIT;\n")
@@ -703,14 +703,14 @@ MUT = {
  "E53_hold_waives_no_b5": ("firmware/main/gi_inhibit.c", [(
   "        || !sig->have_fail_count_val)\n",
   "        || (!inh->hold && !sig->have_fail_count_val))\n")]),
- "E45_diag_no_hold_bit": ("firmware/main/gen_inhibit_core.c", [(
+ "E45_diag_no_hold_bit": ("firmware/main/gi_inhibit_module.c", [(
   "                                       | (st->inh.hold            ? 0x10 : 0));\n",
   "                                       | 0);\n")]),
- "E46_hold_on_clears_latch": ("firmware/main/gen_inhibit_core.c", [(
+ "E46_hold_on_clears_latch": ("firmware/main/gi_inhibit_module.c", [(
   "    st->inh.hold = on;              /* spec 6.7; see the header */\n",
   "    st->inh.hold = on;              /* spec 6.7; see the header */\n"
   "    if (on) { st->inh.disabled = false; st->inh.disable_code = GI_DISABLE_NONE; }\n")]),
- "E47_page_hold_always_0": ("firmware/main/gen_inhibit.c", [(
+ "E47_page_hold_always_0": ("firmware/main/gi_page.c", [(
   "                     st->inh.hold ? 1 : 0,      /* spec 6.7 and 11, 0 or 1 */\n",
   "                     0,      /* spec 6.7 and 11, 0 or 1 */\n")]),
  "E48_hold_stops_m_mode": ("firmware/main/gi_inhibit.c", [(
@@ -722,7 +722,7 @@ MUT = {
  "E50_hold_stops_trip5": ("firmware/main/gi_inhibit.c", [(
   "        gi_inh_abort(inh, GI_ABORT_STALE_FAILCOUNT, now, ev);\n",
   "        if (!inh->hold) gi_inh_abort(inh, GI_ABORT_STALE_FAILCOUNT, now, ev);\n")]),
- "E51_hold_set_by_the_poster": ("firmware/main/gen_inhibit.c", [(
+ "E51_hold_set_by_the_poster": ("firmware/main/gi_inhibit_dev.c", [(
   "    return gm_request(GM_INHIBIT, REQ_INH_HOLD, on ? 1 : 0, 0);\n",
   "    (void)gi_set_hold(&s_core, on);\n"
   "    return gm_request(GM_INHIBIT, REQ_INH_HOLD, on ? 1 : 0, 0);\n")]),
@@ -744,18 +744,18 @@ MUT = {
  # before the teardown and P09 it ignores the driver we brought up (case 112);
  # P10 the worker on the network core, which fails in the two-core build only
  # (case 113); P11 the interrupt takes no lock (case 114).
- "P01_page_never_served": ("firmware/main/gen_inhibit.c", [(
-  "            (void)state_copy_serve(s_page_copy);\n", "")]),
- "P02_page_served_only_armed": ("firmware/main/gen_inhibit.c", [(
-  "            (void)state_copy_serve(s_page_copy);\n",
+ "P01_page_never_served": ("firmware/main/gi_page.c", [(
+  "        (void)state_copy_serve(s_page_copy);\n", "")]),
+ "P02_page_served_only_armed": ("firmware/main/gi_page.c", [(
+  "        (void)state_copy_serve(s_page_copy);\n",
   "            if (s_core.mode != GI_OFF) (void)state_copy_serve(s_page_copy);\n")]),
- "P03_page_does_not_wake": ("firmware/main/gen_inhibit.c", [(
+ "P03_page_does_not_wake": ("firmware/main/gi_page.c", [(
   "    (void)ctx;\n    worker_wake();\n", "    (void)ctx;\n")]),
- "P04_page_waits_2s": ("firmware/main/gen_inhibit.c", [(
+ "P04_page_waits_2s": ("firmware/main/gi_page.c", [(
   "#define GI_PAGE_WAIT_MS 1000\n", "#define GI_PAGE_WAIT_MS 2000\n")]),
- "P05_unanswered_page_old_uptime": ("firmware/main/gen_inhibit.c", [(
+ "P05_unanswered_page_old_uptime": ("firmware/main/gi_page.c", [(
   "page_own_json(esp_timer_get_time(), buf + m,", "page_own_json(s_page.t_now, buf + m,")]),
- "P06_unanswered_page_says_true": ("firmware/main/gen_inhibit.c", [(
+ "P06_unanswered_page_says_true": ("firmware/main/gi_page.c", [(
   "{\\\"worker_answered\\\":false,", "{\\\"worker_answered\\\":true,")]),
  "P07_stock_receive_not_refused": ("firmware/main/gen_inhibit.c", [(
   "    ops.receive = stock_receive;\n", "    (void)stock_receive;\n")]),
@@ -806,7 +806,7 @@ MUT = {
   "    em_set_busy(&st->em, others_answer(st));\n    const bool answers",
   "    const bool answers"), (
   "    em_set_busy(&st->em, others_answer(st));\n    em_tick(", "    em_tick(")]),
- "X11_off_leaves_the_inhibit_live": ("firmware/main/gen_inhibit_core.c", [(
+ "X11_off_leaves_the_inhibit_live": ("firmware/main/gi_inhibit_module.c", [(
   "    else if (GM_N > 1)\n    {\n        gi_inh_off(&st->inh);\n    }\n", "")]),
  "X12_the_probe_goes_first": ("firmware/main/gm_image.h", [(
   "#define GM_MODULES(X)     X(ENGMON) X(INHIBIT)\n", "#define GM_MODULES(X)     X(INHIBIT) X(ENGMON)\n")]),
@@ -822,14 +822,14 @@ MUT = {
   "    return st->em.run.on;\n", "    return false;\n")]),
  "X18_the_inhibits_off_releases_the_bus": ("firmware/main/gen_inhibit.c", [(
   "        if (!gi_bus_wanted(&s_core))\n        {\n", "        if (s_core.mode == GI_OFF)\n        {\n")]),
- "X19_observe_taken": ("firmware/main/gen_inhibit.c", [(
+ "X19_observe_taken": ("firmware/main/gi_inhibit_dev.c", [(
   "    if (mode == GEN_INHIBIT_OBSERVE && others == GM_PORT_NORMAL)", "    if (0)")]),
  "X20_armed_in_observe": ("firmware/main/gi_engmon_dev.c", [(
   "    if (others == GM_PORT_LISTEN_ONLY)\n", "    if (0)\n")]),
- "X21_a_second_off_starts_the_scheduler_again": ("firmware/main/gen_inhibit.c", [(
+ "X21_a_second_off_starts_the_scheduler_again": ("firmware/main/gi_inhibit_dev.c", [(
   "(s_wstate == GI_WORKER_IDLE || (others != GM_PORT_OFF && s_core.mode == GI_OFF))",
   "(s_wstate == GI_WORKER_IDLE)")]),
- "X22_armed_after_a_failed_reinstall": ("firmware/main/gen_inhibit.c", [(
+ "X22_armed_after_a_failed_reinstall": ("firmware/main/gi_inhibit_dev.c", [(
   "    if (others != GM_PORT_OFF && !can_is_enabled())\n", "    if (0)\n")]),
  "X23_armed_after_receive_errors": ("firmware/main/gen_inhibit_core.c", [(
   "        gm_bus_lost(st, GM_N, GI_SELF_OFF_RX_ERRORS);\n",
@@ -842,8 +842,7 @@ MUT = {
  "X26_the_driver_reinstalled_under_the_inhibit": ("firmware/main/gi_engmon_dev.c", [(
   "            return GEN_INHIBIT_ERR_EM_CONTROLLER;\n", "            ;\n")]),
  "X27_the_bus_kept_after_the_disarm": ("firmware/main/gen_inhibit.c", [(
-  "    if (s_wstate == GI_WORKER_IDLE && s_we_enabled_bus)\n    {\n        s_release_bus = true;\n    }\n}\n\n/* A mode request",
-  "}\n\n/* A mode request")]),
+  "    if (s_wstate == GI_WORKER_IDLE && s_we_enabled_bus)\n    {\n        s_release_bus = true;\n    }\n}\n", "}\n")]),
  "X28_armed_before_the_boots_flash_writes": ("firmware/main/gi_engmon_dev.c", [(
   "    if (st->boot_writes_pending)\n", "    if (0)\n")]),
  # The shared part's calls of the modules (spec 3.4; user, 2026-12-31): Y01 the
@@ -868,7 +867,7 @@ MUT = {
  "Y05_the_held_answer_is_kept": ("firmware/main/gi_sched.c", [(
   "s->held_class == GS_CLASS_INHIBIT && is_from(&s->held_f, owner))",
   "s->held_class == GS_CLASS_INHIBIT && owner < 0)")]),
- "Y06_no_object_of_a_module": ("firmware/main/gen_inhibit.c", [(
+ "Y06_no_object_of_a_module": ("firmware/main/gi_page.c", [(
   "        if (GM_LIST[i].status_json != NULL)\n", "        if (0)\n")]),
  "Y07_requests_go_to_the_inhibit": ("firmware/main/gen_inhibit.c", [(
   "GM_APPLY[GM_N > 1 ? module : 0](what, value, arg);", "GM_APPLY[GM_INHIBIT](what, value, arg);")]),
@@ -876,14 +875,14 @@ MUT = {
  # and arb 2 in shim_test_abortarb: A01 two figures change places, A02 the
  # longest time is another figure, A03 the counts are never read, A04 the web
  # server's task reads them, not the worker.
- "A01_arb_figures_swapped": ("firmware/main/gen_inhibit.c", [(
+ "A01_arb_figures_swapped": ("firmware/main/gi_page.c", [(
   "(unsigned long)s_page.arb.aborts_in_arbitration,\n                     (unsigned long)s_page.arb.waits_ran_out,",
   "(unsigned long)s_page.arb.waits_ran_out,\n                     (unsigned long)s_page.arb.aborts_in_arbitration,")]),
- "A02_arb_longest_time_wrong": ("firmware/main/gen_inhibit.c", [(
+ "A02_arb_longest_time_wrong": ("firmware/main/gi_page.c", [(
   "(unsigned long)s_page.arb.free_max_us)", "(unsigned long)s_page.arb.waits_ran_out)")]),
- "A03_arb_counts_not_read": ("firmware/main/gen_inhibit.c", [(
+ "A03_arb_counts_not_read": ("firmware/main/gi_page.c", [(
   "    twai_port_abort_arb_counts(&p->arb);\n", "")]),
- "A04_arb_counts_read_by_the_page": ("firmware/main/gen_inhibit.c", [
+ "A04_arb_counts_read_by_the_page": ("firmware/main/gi_page.c", [
   ("    twai_port_abort_arb_counts(&p->arb);\n", ""),
   ("    n = gi_clamp(n + snprintf(buf + n, buflen - n,\n                     \",\\\"twai_port\\\":{",
    "    twai_port_abort_arb_counts(&s_page.arb);\n"

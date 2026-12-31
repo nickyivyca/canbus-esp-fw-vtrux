@@ -76,8 +76,9 @@
  *   gm_module.h         what a module is to the shared part (spec 3.4)
  *   gm_list.h           the core's table of the image's modules
  *   gen_inhibit_core.c  the public functions below, which call the modules of the
- *                       list; the inhibit's adapter, its diag pages, the config
- *                       and the names
+ *                       list; when a diag page goes; the config
+ *   gi_inhibit_module.[ch]  the inhibit's adapter to the list, its mode, its
+ *                       diag pages and the names of its reasons
  *   gi_engmon.[ch]      the engine monitor module, a second user of layer 2, only
  *                       in the WiCAN Pro images that have it, with its adapter
  *                       gi_engmon_module.[ch]
