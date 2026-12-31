@@ -133,6 +133,41 @@ def wire(queued, posts, fault=True, page_waits=True, stop_ms=(15, 60), seed=2):
     return out, errs
 
 
+def the_request():
+    """Request on a made-up server on this host: nothing before send(), all of it at once, and the status."""
+    import socket
+    import threading
+    srv = socket.create_server(("127.0.0.1", 0))
+    said, seen = [], threading.Event()
+
+    def serve(answer):
+        c, _a = srv.accept()
+        c.settimeout(0.2)
+        try:
+            said.append(c.recv(4096))
+        except socket.timeout:
+            said.append(None)
+        seen.set()
+        c.settimeout(5.0)
+        said.append(c.recv(4096) if said[-1] is None else said[-1])
+        c.sendall(answer)
+        c.close()
+    for answer, want in ((b"HTTP/1.1 200 OK\r\n\r\n", 200), (b"HTTP/1.1 400 Bad Request\r\n\r\n", 400), (b"", None)):
+        said.clear()
+        seen.clear()
+        th = threading.Thread(target=serve, args=(answer,), daemon=True)
+        th.start()
+        r = D.Request("/gen_inhibit_set?mode=0", "127.0.0.1", srv.getsockname()[1])
+        seen.wait(2.0)
+        r.send()
+        got = r.reply()
+        th.join(timeout=5.0)
+        check("the request: %r gives %s, and nothing goes out before send()" % (answer[:12], want),
+              got == want and said[0] is None and said[-1].startswith(b"POST /gen_inhibit_set?mode=0 HTTP/1.1\r\n") and said[-1].endswith(b"\r\n\r\n")
+              and b"Content-Length: 0\r\n" in said[-1], (got, said))
+    srv.close()
+
+
 def arms_of(posts):
     return [{"k": k, "armed_at": p - 0.3, "posted": p, "live": True} for k, p in enumerate(posts)]
 
@@ -143,7 +178,10 @@ def the_sender():
     air = sum(AB.air_us(a, d) for a, d in f) / 1e6
     check("a burst: 22 cycles, the VCM's counter runs on, with room for the answers and a page a cycle",
           n == 22 and [d[5] for a, d in f if a == AB.VCM] == [(3 + k) & 15 for k in range(22)] and D.BURST_S - 0.012 < air < D.BURST_S - 0.006, (n, air))
-    k = [i for i, x in enumerate(f) if x[0] == AB.VCM][1]
+    at = [i for i, x in enumerate(f) if x[0] == AB.VCM]
+    check("in the first cycles a page has no chance", D.HOLD_CYCLES > 0 and all(x[0] != D.LOW for x in f[:at[D.HOLD_CYCLES]])
+          and sum(x[0] == D.LOW for x in f) == n - D.HOLD_CYCLES and sum(x[0] == D.LOW for x in D.burst(AB_vcm, 3, 0)[0]) == n, D.HOLD_CYCLES)
+    f, k = f[at[D.HOLD_CYCLES]:], at[D.HOLD_CYCLES + 1] - at[D.HOLD_CYCLES]
     check("a cycle: the VCM's frame, one filler that beats a page, one that a page beats, then the others",
           [x[0] for x in f[:3]] == [AB.VCM, AB.FILLER, D.LOW] and all(x[0] == AB.FILLER for x in f[3:k]) and k > 10, [hex(x[0]) for x in f[:k]])
     check("the pages lie between the two fillers", AB.FILLER < min(AB.PAGES) and max(AB.PAGES) < D.LOW)
@@ -152,7 +190,8 @@ def the_sender():
     check("over events and bursts the VCM's counter runs on", all((x[5] + 1) & 15 == y[5] for x, y in zip(v, v[1:])) and len(s.bursts) == 3, len(s.bursts))
     b = [t for t, a, _d in got if a == D.LOW]
     after = [min((t - p for t in b if t > p), default=99.0) for p in posts]
-    check("each burst starts at its time after the request", len(posts) == 3 and all(abs(x - D.BURST_AT_S) < 0.002 for x in after), after)
+    first = [min((t - p for t, a, _d in got if a == AB.VCM and t > p), default=99.0) for p in posts]
+    check("each burst starts at its time after the request", len(posts) == 3 and all(abs(x - D.BURST_AT_S) < 0.002 for x in after + first), (after, first))
     was, D.BURST_S = D.BURST_S, 0.084
     try:
         D.burst(AB_vcm, 0)
@@ -175,39 +214,45 @@ def the_judge():
     got, posts, _s = drive(150)
     arms = arms_of(posts)
     fr, er = wire(got, posts, fault=True)
-    an = D.analyse(fr, er, arms)
+    an = D.analyse(fr, er, arms, D.HOLD_CYCLES)
     v, why = D.judge(an, 100)
     n = sum(bool(r["errors"]) for r in an["arms"])
     check("a board with the fault FAILS, on 5 arms of 150 or more", v == "FAIL" and n >= 5 and len(er) == n, (v, why, n, len(er)))
     fr, er = wire(got, posts, fault=False)
-    an = D.analyse(fr, er, arms)
+    an = D.analyse(fr, er, arms, D.HOLD_CYCLES)
     v, why = D.judge(an, 100)
     check("a board without it PASSES, and the stop is in the burst in nearly every arm", v == "PASS" and sum(r["counts"] for r in an["arms"]) >= 140, (v, why))
+    s = [r["stop_ms"] for r in an["arms"]]
+    check("the stop's place is recorded, to a cycle or less", all(10 < a < b < 65 and b - a < 4.6 for a, b in s), s[:3])
     check("pages went out in the bursts", sum(r["pages"] for r in an["arms"]) > 300, sum(r["pages"] for r in an["arms"]))
-    check("one error frame at a disarm fails", D.judge(D.analyse(fr, [posts[7] + 0.03], arms), 100)[0] == "FAIL")
-    a1 = D.analyse(fr, [posts[7] - 0.2], arms)
+    check("one error frame at a disarm fails", D.judge(D.analyse(fr, [posts[7] + 0.03], arms, D.HOLD_CYCLES), 100)[0] == "FAIL")
+    a1 = D.analyse(fr, [posts[7] - 0.2], arms, D.HOLD_CYCLES)
     check("one away from a disarm fails too, and is counted apart", D.judge(a1, 100)[0] == "FAIL" and len(a1["elsewhere"]) == 1, a1["elsewhere"])
     check("a witness without its clock is VOID", D.judge(an, 100, void="no clock")[0] == "VOID")
     check("a stimulus frame that was not sent is VOID", D.judge(an, 100, {"fail": 1})[0] == "VOID")
     check("too few arms are VOID", D.judge(an, 151)[0] == "VOID")
-    check("an arm that never went live does not count", D.analyse(fr, [], [dict(arms[0], live=False)] + arms[1:])["arms"][0]["counts"] is False)
+    check("an arm that never went live does not count", D.analyse(fr, [], [dict(arms[0], live=False)] + arms[1:], D.HOLD_CYCLES)["arms"][0]["counts"] is False)
     np, ne = wire(got, posts, fault=False, page_waits=False)
-    v, why = D.judge(D.analyse(np, ne, arms), 100)
+    v, why = D.judge(D.analyse(np, ne, arms, D.HOLD_CYCLES), 100)
     check("no page in any burst is VOID", v == "VOID" and "no page waited" in "; ".join(why), (v, why))
     late, le = wire(got, posts, fault=False, stop_ms=(150, 200))
-    check("a stop after the burst does not count", sum(r["counts"] for r in D.analyse(late, le, arms)["arms"]) == 0)
+    check("a stop after the burst does not count", sum(r["counts"] for r in D.analyse(late, le, arms, D.HOLD_CYCLES)["arms"]) == 0)
     early, ee = wire(got, posts, fault=False, stop_ms=(-5, -2))
-    check("a stop before the burst does not count", sum(r["counts"] for r in D.analyse(early, ee, arms)["arms"]) == 0)
+    check("a stop before the burst does not count", sum(r["counts"] for r in D.analyse(early, ee, arms, D.HOLD_CYCLES)["arms"]) == 0)
     got2, posts2, _s = drive(5, ask=False)
     fr2, er2 = wire(got2, posts2, fault=False)
-    check("no burst, no arm that counts", sum(r["counts"] for r in D.analyse(fr2, er2, arms_of(posts2))["arms"]) == 0)
-    check("a FAIL outranks a VOID", D.judge(D.analyse(fr, [posts[7] + 0.03], arms), 151)[0] == "FAIL")
+    check("no burst, no arm that counts", sum(r["counts"] for r in D.analyse(fr2, er2, arms_of(posts2), D.HOLD_CYCLES)["arms"]) == 0)
+    check("a FAIL outranks a VOID", D.judge(D.analyse(fr, [posts[7] + 0.03], arms, D.HOLD_CYCLES), 151)[0] == "FAIL")
 
 
 MUTANTS = (
     ("a page cannot start in the burst", "LOW = 0x7FE ", "LOW = 0x7EE "),
     ("no filler before the page's chance", "fill = [(AB.FILLER, AB.filler(k, 0, AB.ROLE_TAIL)), ", "fill = ["),
-    ("two chances in a cycle", "(LOW, AB.filler(k, 1, 0))]", "(LOW, AB.filler(k, 1, 0)), (LOW, AB.filler(k, 9, 0))]"),
+    ("two chances in a cycle", "(LOW if k >= hold else AB.FILLER, AB.filler(k, 1, 0))]", "(LOW if k >= hold else AB.FILLER, AB.filler(k, 1, 0)), (LOW, AB.filler(k, 9, 0))]"),
+    ("a chance from the first cycle on", "LOW if k >= hold else AB.FILLER", "LOW"),
+    ("the held cycles are not in the burst's time", " - hold * BURST_CYCLE_S", ""),
+    ("the request goes out at once", "        self.text = (", "        self.s.sendall(b'P')\n        self.text = ("),
+    ("any answer is a status", "if len(w) > 1 and w[1].isdigit() else None", "if len(w) > 1 and w[1].isdigit() else 200"),
     ("the page has a chance all the time", "+ [(AB.FILLER, AB.filler(k, 2 + i, AB.ROLE_FILL)) for i in range(more)]", "+ [(LOW, AB.filler(k, 2 + i, AB.ROLE_FILL)) for i in range(more)]"),
     ("the counter starts again in a burst", "vcm[(first + k) % len(vcm)]", "vcm[k % len(vcm)]"),
     ("the counter stands still over a burst", "            self.i = (self.i + n) % len(self.vcm)\n", ""),
@@ -255,6 +300,7 @@ if __name__ == "__main__":
     if "--mutants" in sys.argv[1:]:
         sys.exit(mutants())
     the_sender()
+    the_request()
     the_judge()
     print("%d FAIL" % len(FAILS) if FAILS else "all checks pass")
     sys.exit(1 if FAILS else 0)

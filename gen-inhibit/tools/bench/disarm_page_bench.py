@@ -11,6 +11,10 @@ by priority and not by a pause, which no PC could time:
 The pages (0x7F1 to 0x7F9) lose to 0x7EF and win against 0x7FE. So a page that waits starts just after the first filler, and at no other time.
 The board is just then taking it back for its answer, so the page goes out and is put back: it waits again until the next cycle. A second 0x7FE
 would let it out once more, and then no page waits.
+Not every page is put back (measured on the WiCAN OBD, 2026-12-31: 113, 40, 10 pages in the first three cycles of 150 bursts). So the first
+HOLD_CYCLES cycles give no chance, and the first chance falls where the stop is likely.
+THE REQUEST goes over a connection that is already open, so that the stop comes at nearly the same time in each arm: over a new connection
+it lay between 7 and 40 ms after the request. The record has each arm's stop, between the last answer and the next VCM frame ("stop_ms").
 
 JUDGED:
   - 0 bus-error frames at any disarm: a frame of the board that is cut always gives one. FAIL on the first. 0 elsewhere too
@@ -40,19 +44,22 @@ import abort_arb_bench as AB  # noqa: E402
 
 LOW = 0x7FE                     # a filler that every page beats
 BURST_AT_S, BURST_S, BURST_CYCLE_S = 0.008, 0.088, 0.004
+HOLD_CYCLES = 2                 # a page gets its first chance in the burst's cycle of this number (0: the first)
 WANT_AFTER = 2
 LIVE_TIMEOUT_S, HOLD_S, SETTLE_S = 15.0, (0.4, 1.0), 0.4
 NEAR_S = 0.0025                 # the board's answer is nearer than this to its VCM frame, and the burst's VCM frames are not
 
 
-def burst(vcm, first):
-    """The burst's frames [(id, data)], its VCM frames from the slice's index `first` on, and how many there are."""
+def burst(vcm, first, hold=None):
+    """The burst's frames [(id, data)], its VCM frames from the slice's index `first` on, and how many there are. In its first
+    `hold` cycles a page has no chance: a 0x7EF is in the 0x7FE's place."""
+    hold = HOLD_CYCLES if hold is None else hold
     out, n = [], int(round(BURST_S / BURST_CYCLE_S))
     if n % 2:
         raise ValueError("a burst of %d VCM frames: it must be even, because an event starts at an even one" % n)
     for k in range(n):
         d = vcm[(first + k) % len(vcm)]
-        fill = [(AB.FILLER, AB.filler(k, 0, AB.ROLE_TAIL)), (LOW, AB.filler(k, 1, 0))]
+        fill = [(AB.FILLER, AB.filler(k, 0, AB.ROLE_TAIL)), (LOW if k >= hold else AB.FILLER, AB.filler(k, 1, 0))]
         used = AB.air_us(AB.VCM, d) + sum(AB.air_us(a, x) for a, x in fill) + AB.air_us(AB.VCM, d) + AB.air_us(0x7F1, bytes(8))
         one = AB.air_us(AB.FILLER, AB.filler(k, 2, AB.ROLE_FILL))
         more = max(0, int(round((BURST_CYCLE_S * 1e6 - used) / one)))
@@ -146,6 +153,33 @@ def part(frames, t0, t1):
     return frames[bisect.bisect_left(frames, t0, key=lambda f: f[0]):bisect.bisect_left(frames, t1, key=lambda f: f[0])]
 
 
+class Request(object):
+    """A POST over a connection that is open before: send() puts it on the wire at once, reply() reads the status."""
+
+    def __init__(self, path, host, port=80, timeout=5.0):
+        import socket
+        self.s = socket.create_connection((host, port), timeout=timeout)
+        self.s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.text = ("POST %s HTTP/1.1\r\nHost: %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" % (path, host)).encode("ascii")
+
+    def send(self):
+        self.s.sendall(self.text)
+
+    def reply(self):
+        """The status, such as 200, or None."""
+        got = b""
+        try:
+            while b"\r\n" not in got:
+                x = self.s.recv(4096)
+                if not x:
+                    break
+                got += x
+        finally:
+            self.s.close()
+        w = got.split(b" ", 2)
+        return int(w[1]) if len(w) > 1 and w[1].isdigit() else None
+
+
 def pairs(frames, t0, t1):
     """[(a VCM frame's time, its answer's or None)] in [t0, t1). The answer has the next counter and comes within NEAR_S."""
     s, out, i = [f for f in part(frames, t0, t1) if f[1] == AB.VCM], [], 0
@@ -160,8 +194,8 @@ def pairs(frames, t0, t1):
     return out
 
 
-def bursts_seen(frames):
-    """[(start, end)] of each burst on the wire: from its first LOW filler to its last."""
+def bursts_seen(frames, hold=0):
+    """[(start, end)] of each burst on the wire: from `hold` cycles before its first LOW filler to its last."""
     out = []
     for t, a, _h in frames:
         if a == LOW:
@@ -169,13 +203,13 @@ def bursts_seen(frames):
                 out[-1][1] = t
             else:
                 out.append([t, t])
-    return [(a - 0.002, b + 0.002) for a, b in out]
+    return [(a - 0.002 - hold * BURST_CYCLE_S, b + 0.002) for a, b in out]
 
 
-def analyse(frames, errs, arms):
+def analyse(frames, errs, arms, hold=0):
     """Per arm (its times by the PC's clock) what the wire says of its burst."""
     frames = sorted(frames, key=lambda f: f[0])         # the witness's order is that of its reads
-    seen, rows = bursts_seen(frames), []
+    seen, rows = bursts_seen(frames, hold), []
     for n, c in enumerate(arms):
         nxt = arms[n + 1]["armed_at"] if n + 1 < len(arms) else c["posted"] + 5.0
         w = next(((a, b) for a, b in seen if c["posted"] - 0.05 <= a < c["posted"] + 0.5), None)
@@ -187,6 +221,8 @@ def analyse(frames, errs, arms):
             last = max((i for i, (_v, a) in enumerate(p) if a), default=None)
             if last is not None:
                 r["not_answered"] = len(p) - 1 - last
+                if r["not_answered"]:
+                    r["stop_ms"] = [round((x - c["posted"]) * 1e3, 1) for x in (p[last][1], p[last + 1][0])]
                 r["counts"] = r["live"] and r["not_answered"] >= WANT_AFTER
             r["pages"] = sum(1 for _t, a, _h in part(frames, *w) if a in AB.PAGES)
         for e in r["errors"]:
@@ -219,13 +255,17 @@ def judge(an, want, sender=None, void=None):
 
 
 def finish(rec, frames, errs):
-    an = analyse([tuple(f) for f in frames], errs, rec["arms"])
+    an = analyse([tuple(f) for f in frames], errs, rec["arms"], rec.get("hold", 0))
     v, why = judge(an, rec["want"], rec.get("sender"), rec.get("witness_void"))
     rec.update(analysis=an, verdict=v, why=why)
     for r in an["arms"]:
         if r["errors"]:
             print("  arm %d: error %s ms after the end of the last VCM frame; answered %s then %s not, pages in the burst %d" % (
                 r["k"], r["after_vcm_ms"], r.get("answered"), r.get("not_answered"), r["pages"]))
+    stops = sorted(sum(r["stop_ms"]) / 2 for r in an["arms"] if r.get("stop_ms"))
+    if stops:
+        print("  the stop, ms after the request: 5 %% %.1f, 50 %% %.1f, 95 %% %.1f; pages in the bursts %d, hold %s cycles" % (
+            stops[int(0.05 * (len(stops) - 1))], stops[len(stops) // 2], stops[int(0.95 * (len(stops) - 1))], sum(r["pages"] for r in an["arms"]), rec.get("hold")))
     print("VERDICT %s: %s" % (v, "; ".join(why)))
     return {"PASS": 0, "FAIL": 1}.get(v, 2)
 
@@ -252,7 +292,7 @@ def run(a):
     rnd, stamp = random.Random(a.seed), time.strftime("%Y%m%dT%H%M%S")
     os.makedirs(a.out, exist_ok=True)
     path = os.path.join(a.out, "disarm_page_%s.json" % stamp)
-    rec = {"when": stamp, "tool": "disarm_page_bench.py", "args": vars(a), "want": a.want, "elf_sha256": page.get("elf_sha256"), "arms": []}
+    rec = {"when": stamp, "tool": "disarm_page_bench.py", "args": vars(a), "want": a.want, "hold": HOLD_CYCLES, "elf_sha256": page.get("elf_sha256"), "arms": []}
     wit = AB.witness((LOW,))
     wit.start()
     bus = snd = None
@@ -271,11 +311,21 @@ def run(a):
                 if not c["live"]:
                     time.sleep(0.1)
             time.sleep(rnd.uniform(*HOLD_S))
-            at = snd.burst_next(BURST_AT_S + 0.005)
-            time.sleep(max(0.0, at - snd.clock() - BURST_AT_S))
+            try:
+                req = Request("/gen_inhibit_set?mode=0", LF.HOST)
+            except OSError as e:
+                c["reply"], c["posted"] = "no connection: %s" % e, time.time()
+                LF.dev_post("/gen_inhibit_set?mode=0")
+                rec["arms"].append(dict(c, live=False, after={}))
+                continue
+            time.sleep(0.05)
+            lead = BURST_AT_S + rnd.uniform(-0.002, 0.002)      # the stop's place in the 4 ms cycle must not always be the same
+            at = snd.burst_next(lead + 0.005)
+            time.sleep(max(0.0, at - snd.clock() - lead))
             c["posted"] = time.time()
             try:
-                c["reply"] = LF.dev_post("/gen_inhibit_set?mode=0")
+                req.send()
+                c["reply"] = req.reply()
             except Exception as e:              # noqa: BLE001  recorded; the page read below says the mode
                 c["reply"] = "%s: %s" % (type(e).__name__, e)
             c["replied"] = time.time()
@@ -322,7 +372,9 @@ def main(argv=None):
     ap.add_argument("--want", type=int, default=100)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--judge", metavar="RECORD")
+    ap.add_argument("--hold", type=int, default=HOLD_CYCLES, help="the burst's first cycles that give a page no chance")
     a = ap.parse_args(argv)
+    globals()["HOLD_CYCLES"] = a.hold
     if a.judge:
         return judge_saved(a.judge)
     if not a.out:
