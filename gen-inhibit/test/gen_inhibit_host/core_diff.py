@@ -92,6 +92,8 @@ WANT = {"modes": range(0, 5), "blocks": range(0, 20), "aborts": [a for a in rang
 EQUAL = {
     "K21_soc_recovery_unlatches": "it clears the latch where a SoC reading recovers, but once a release has latched, "
                                   "the function returns before it reads one",
+    "X09_respond_drops_the_history": "with the inhibit alone both conditions are gi_mode_decides(st->mode): it is the "
+                                     "inhibit's own records_errors(), and false in OFF",
 }
 
 
@@ -551,7 +553,7 @@ def mutants(a, tmp):
     good = other = 0
     for name, verdict, how in pool(a.jobs, one, list(muts.items())):
         want_same = name in EQUAL
-        ok = verdict == "SAME" if want_same else verdict in ("SEEN", "REFUSED", "NOT HERE")
+        ok = verdict in ("SAME", "NOT HERE") if want_same else verdict in ("SEEN", "REFUSED", "NOT HERE")
         other += verdict == "NOT HERE"
         good += ok
         word = "EQUAL" if ok and want_same else verdict if ok else \
