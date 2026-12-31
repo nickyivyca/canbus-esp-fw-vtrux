@@ -1427,7 +1427,7 @@ static void case_arm_refused_without_alerts(void)
  * emit one and shim_test ran at 100 % CPU for 11 minutes before being killed.
  *
  * A HANG REPORTS NOTHING. The clock now advances on every read, which is also
- * the truthful model (that spin really does burn time at priority 18, which is
+ * the truthful model (that spin really does burn time at priority 21, which is
  * why spec 3 caps the offset at 4000 us), and every case carries a wall-clock
  * budget so a future spin FAILS instead of stopping the world.
  *

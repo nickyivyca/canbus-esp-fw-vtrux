@@ -61,8 +61,13 @@ static const char *TAG = "gen_inhibit";
  * task is 23. We sit above the wican tasks so their queue work cannot delay a
  * response, and below WiFi so we do not starve the stack we depend on for
  * recovery.
+ *
+ * 21, was 18 (Q208, user, Q208-DATE). lwIP's TCP/IP task runs at 18. On the
+ * C3's one core the two took turns while a page was read, and a frame waited
+ * for our turn. 21 is also above the WPA3 task (19) and the event task (20).
+ * On the Pro the network runs on the other core.
  */
-#define GEN_INHIBIT_TASK_PRIO   18
+#define GEN_INHIBIT_TASK_PRIO   21
 #define GEN_INHIBIT_STACK       (1024 * 4)
 
 /*
@@ -219,8 +224,8 @@ void worker_wake(void)
  * state.
  *
  * Why: on c6fdab5 gen_inhibit_set_mode() ran all of that in the httpd task. The
- * worker, at priority 18, wakes on the next frame, so it could run part-way
- * through gs_rearm()'s memset-and-restore or gi_set_mode()'s resets.
+ * worker, above httpd's priority, wakes on the next frame, so it could run
+ * part-way through gs_rearm()'s memset-and-restore or gi_set_mode()'s resets.
  *
  * THE 1 s BOUND RUNS FROM THE SETTER'S CALL. Spec 3: "The setter waits at most
  * 1 s". gen_inhibit_post_mode() fixes the deadline, call + 1 s, before it waits
@@ -1082,7 +1087,7 @@ static void dispatch_emits(const gi_emit_t *em, gi_events_t *ev)
          */
         if (f->have_due)
         {
-            /* At priority 18 this spins for at most `offset_us`. */
+            /* At priority 21 this spins for at most `offset_us`. */
             while (esp_timer_get_time() < f->due_us)
             {
                 /* spin */
@@ -1331,10 +1336,11 @@ void withdraw_pending(void)
  * installed and twai_receive() returns ESP_ERR_INVALID_STATE immediately.
  *
  * Arming without this wedged the device: the worker spun on that error at
- * priority 18, starving httpd (5) and can_tx_task (5). The AP stayed up
- * and TCP still accepted, because lwIP also runs at 18 and round-robins
- * with us -- so the device looked alive and answered nothing. Recovery
- * needed a power cycle, on a board with no serial console.
+ * priority 18, its priority then, starving httpd (5) and can_tx_task (5). The
+ * AP stayed up and TCP still accepted, because lwIP also runs at 18 and took
+ * turns with us -- so the device looked alive and answered nothing. Recovery
+ * needed a power cycle, on a board with no serial console. At 21 (Q208) such a
+ * spin would starve lwIP too on the C3.
  *
  * THE ONE PLACE THAT BRINGS THE PORT UP, or into another mode, for any module
  * (spec 3.4). `want` is not GM_PORT_OFF. `mode` is for the log: the inhibit's
@@ -2187,7 +2193,7 @@ static void gen_inhibit_task(void *arg)
              * bus, and the call already blocked for it. Anything else returns
              * *immediately* -- ESP_ERR_INVALID_STATE when the driver is not
              * installed -- so retrying without a delay is a busy-wait at
-             * priority 18 that starves every lower-priority task, httpd
+             * priority 21 that starves every lower-priority task, httpd
              * included. Always yield on the error path.
              */
             if (rx_err == ESP_ERR_TIMEOUT)
@@ -2214,7 +2220,7 @@ static void gen_inhibit_task(void *arg)
              *
              * Still a yield in every other case: the notification is
              * consumed, so at most one iteration per mode change skips the
-             * delay, and the busy-wait at priority 18 that this delay exists
+             * delay, and the busy-wait at priority 21 that this delay exists
              * to prevent cannot come back.
              */
             worker_sleep(100);
