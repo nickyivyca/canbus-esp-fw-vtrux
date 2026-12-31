@@ -48,7 +48,7 @@ dependencies:
   vtrux/twai_port:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/twai_port
-    version: "24b602e5140f214dc8cff9f8f22e293cb846e24b"
+    version: "34d30c73c7df26e97179a77228a0da1596080b1c"
   # Every software restart takes port 0 off the bus first (spec 3, port step
   # 1c): the guard sets its own link-time wrap, so depending on it is enough.
   vtrux/restart_guard:
