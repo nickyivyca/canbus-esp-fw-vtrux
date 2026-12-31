@@ -7,6 +7,12 @@
  */
 #include "core_diff.h"
 
+/* core_diff.py passes over what a header has only for these (its OFF): they must be 0 here. */
+#if (defined(GI_ENGINE_MONITOR) && GI_ENGINE_MONITOR) || (defined(GM_SEVERAL) && GM_SEVERAL) \
+    || (defined(GM_ANSWERS_BYTES) && GM_ANSWERS_BYTES)
+#error "core_diff compares images without the engine monitor module"
+#endif
+
 static int snap(const gi_state_t *st, int64_t *v)
 {
     int n = 0;

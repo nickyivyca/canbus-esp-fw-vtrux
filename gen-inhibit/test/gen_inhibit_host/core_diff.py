@@ -11,9 +11,9 @@ host_runner prints; this pins everything the core gives, and its whole state.
     python3.13 -B core_diff.py --selftest
 
 HOW. The old core is the core's files at REF, taken from git and built into a shared object
-that shows one symbol. REF is the last commit that changed the core's behaviour on purpose:
-d4f205fd (the first trip's reason stays; spec 7, Q148). Before it, REF was 53a40d85, the last
-commit before the split. The core under test (firmware/main, or DIR) is linked into
+that shows one symbol. REF is 1224d067 since 2026-12-31, the last commit before spec 3.4's
+modules, which change no behaviour of the inhibit. Before it, REF was d4f205fd (the first
+trip's reason stays; spec 7, Q148), and first 53a40d85, the last commit before the split. The core under test (firmware/main, or DIR) is linked into
 host_runner and into core_diff_fuzz, and each call of its public functions goes through
 core_diff_twin.c, which makes the same call on the old core and compares: the frames, the
 events, the return value, and every field of the state (live, arm_block, latches and
@@ -35,6 +35,11 @@ core_diff.h are compared with both cores' headers: a function or a field missing
 error, so a new one cannot go uncompared. One exception, since the core is one file per
 layer (cc27655b): a function that a layer's header declares for the other layers may be
 missing, as long as no file of firmware/main outside the core calls it.
+
+THE OTHER MODULE (2026-12-31). Every build here is an image with the inhibit alone. What a
+header has only for an image with the engine monitor (OFF names the switches) is not in these
+builds and is not compared; core_diff_side.c refuses a build in which a switch is not 0. A
+frame's port, ext and owner (spec 3.4), which the old core has not, must all be 0.
 
 WHAT IT DOES NOT SHOW. That either core is right: a rule wrong in both is equal in both.
 gen_inhibit.c, gi_sched.c and the hardware are not here; the shims and the bench have them.
@@ -67,7 +72,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 WORKTREE = os.path.dirname(PROJECT)
-REF = "d4f205fd"
+REF = "1224d067"
 SCN = os.path.join(HERE, "scenarios")
 GOLD = os.path.join(HERE, "golden")
 REL_MAIN = "gen-inhibit/firmware/main"
@@ -185,10 +190,42 @@ def strip_c(s):
     return re.sub(r"//[^\n]*", " ", s)
 
 
+# The switches that are 0 in every build of this file: the engine monitor module (spec 1 goal 2; its own
+# tests have it), and from spec 3.4 on what an image with it needs. core_diff_side.c refuses a build in
+# which one is not 0. So what a header has only for them is in no build here, and is not compared.
+OFF = ("GI_ENGINE_MONITOR", "GM_SEVERAL", "GM_ANSWERS_BYTES")
+# The files that only such an image compiles.
+OFF_FILES = "gi_engmon"
+
+
+def compiled(text):
+    """A header's text without what `#if <one of OFF>` holds; its #else part stays."""
+    out, stack = [], []                         # stack: None for another #if, else whether we are in the dead part
+    for ln in text.splitlines():
+        s = ln.strip()
+        if re.match(r"#\s*if", s):
+            m = re.match(r"#\s*if\s+(\w+)\s*(?:/\*.*)?$", s)
+            stack.append(True if m and m.group(1) in OFF else None)
+        elif re.match(r"#\s*else", s) and stack and stack[-1] is not None:
+            stack[-1] = not stack[-1]
+            continue
+        elif re.match(r"#\s*elif", s) and stack and stack[-1] is not None:
+            raise Refused("an #elif after #if <a switch that is 0 here>: %s" % s)
+        elif re.match(r"#\s*endif", s) and stack:
+            if stack.pop() is not None:
+                continue
+        if True not in stack:
+            out.append(ln)
+    return "\n".join(out)
+
+
 def prototypes(header):
-    """The functions a header declares (a static inline one has a body, and is not one)."""
-    s = re.sub(r"^\s*#.*$", "", strip_c(header), flags=re.M)
-    return set(re.findall(r"\b(gi_\w+)\s*\([^;{}]*\)\s*;", s))
+    """The functions a header declares (a static inline one has a body, and is not one, nor is
+    a function that such a body calls)."""
+    s, was = re.sub(r'extern\s+"C"\s*\{', "", re.sub(r"^\s*#.*$", "", strip_c(header), flags=re.M)), None
+    while s != was:
+        was, s = s, re.sub(r"\{[^{}]*\}", " @ ", s)         # innermost braces first; @ is in no declaration
+    return set(re.findall(r"\b(gi_\w+)\s*\([^;{}@]*\)\s*;", s))
 
 
 def struct_fields(header, name):
@@ -208,7 +245,7 @@ def struct_fields(header, name):
 
 def constants(header):
     """The names a header gives a value (not a macro with arguments, nor an include guard)."""
-    return set(re.findall(r"^#define[ \t]+(GI_\w+)[ \t]+\S", strip_c(header), re.M))
+    return set(re.findall(r"^#define[ \t]+(GI_\w+)[ \t]+\S", strip_c(header), re.M)) - set(OFF)
 
 
 def listed():
@@ -232,6 +269,7 @@ def lists_whole(which, header, layers="", device=""):
     the headers but gen_inhibit_core.h; a function they declare may be unlisted if device,
     the code outside the core, does not call it."""
     funcs, fields, consts = listed()
+    header, layers = compiled(header), compiled(layers)
     outside = strip_c(device)
     between = {f for f in prototypes(layers) - funcs if not re.search(r"\b%s\b" % f, outside)}
     bad = []
@@ -256,7 +294,7 @@ def device_text(d):
     """The text of d's .c and .h files outside the core ("" for a folder with the core only)."""
     out = []
     for n in sorted(os.listdir(d)):
-        if n.endswith((".c", ".h")) and n not in CORE_FILES:
+        if n.endswith((".c", ".h")) and n not in CORE_FILES and not n.startswith(OFF_FILES):
             with open(os.path.join(d, n), encoding="utf-8") as f:
                 out.append(f.read())
     return "\n".join(out)
@@ -520,6 +558,17 @@ def selftest():
     chk("a layer's function that the device names in a comment is not named",
         whole(h + new, lay + new, dev + "\n/* gi_new(3) */\n") == [])
     chk("a new constant is named", "GI_NEW_ONE" in str(whole(h + "\n#define GI_NEW_ONE 3\n")))
+    chk("a function that an inline one calls is not a declared one",
+        whole(h + "\nstatic inline int gi_a(int a)\n{\n    if (a) { return 1; }\n    return a + gi_other(a);\n}\n") == [])
+    mod = "\n#if %s  /* why */\nbool gi_of_it(int a);\n#ifdef X\nint gi_of_it2(void);\n#endif\n#else\nint gi_else(int a);\n#endif\nint gi_past(int a);\n"
+    for sw in OFF:
+        got = compiled(mod % sw)
+        chk("#if %s: what it holds is out, its #else and what follows stay" % sw,
+            prototypes(got) == {"gi_else", "gi_past"}, prototypes(got))
+    chk("any other #if stays whole", prototypes(compiled(mod % "GI_FORCE_INHIBIT")) == {"gi_of_it", "gi_of_it2", "gi_else", "gi_past"})
+    chk("a field that only the module's images have is not named, and one beside it is",
+        whole(h.replace("} gi_state_t;", "#if GI_ENGINE_MONITOR\n    int em;\n#endif\n} gi_state_t;")) == []
+        and "gi_y" in str(whole(h.replace("} gi_state_t;", "#if GI_ENGINE_MONITOR\n    int em;\n#endif\n    int gi_y;\n} gi_state_t;"))))
     chk("a function in a comment is not one", whole(h + "\n/* int gi_new(int a); */\n") == [])
     for t in ("gi_state_t", "gi_signals_t", "gi_config_t"):
         two = re.sub(r"\}\s*%s;" % t, "    bool new_one, *new_two;\n} %s;" % t, h)
