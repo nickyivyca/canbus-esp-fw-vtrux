@@ -101,8 +101,16 @@ static portMUX_TYPE s_abort_lock = portMUX_INITIALIZER_UNLOCKED;
 
 static IRAM_ATTR twai_port_buf_t buf_from_status(uint32_t st)
 {
-    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }
+    /*
+     * TS FIRST (Q201, user, 2026-12-31): TS = 1 is "transmitting"
+     * also with TBS = 1. An abort that meets our frame as it starts frees the
+     * buffer at once, while the frame is still going out. A frame loaded then
+     * takes the place of the running one on the wire: error frames, lost
+     * answers and frames with one frame's ID and the other's data (gen-inhibit
+     * VERIFICATION 12.4, 885ec416). So "empty" needs TBS = 1 with TS = 0.
+     */
     if (st & TWAI_LL_STATUS_TS)  { return TWAI_PORT_BUF_TRANSMITTING; }
+    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }
     return TWAI_PORT_BUF_AWAITING;
 }
 
@@ -355,7 +363,8 @@ twai_port_buf_t twai_port_ll_abort(void)
  * with TS = 1 can have no effect: a frame that then loses arbitration is
  * resent (T19 run bench_probe_35b59913, phase contend: 6 of 78 still in the
  * buffer 20 ms later). Issued again once TS reads 0, it removed the frame
- * in 78 of 78 (phase retry). With TBS = 1 it has nothing to remove.
+ * in 78 of 78 (phase retry). With TBS = 1 it has nothing to remove. With TS = 1
+ * too, the aborted frame is still going out, and there is no command.
  */
 twai_port_buf_t twai_port_ll_reabort(void)
 {

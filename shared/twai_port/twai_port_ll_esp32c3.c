@@ -52,14 +52,21 @@ static portMUX_TYPE s_abort_lock = portMUX_INITIALIZER_UNLOCKED;
 
 static IRAM_ATTR twai_port_buf_t buf_from_status(uint32_t st)
 {
-    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }
     /*
+     * TS FIRST (Q201, user, 2026-12-31): TS = 1 is "transmitting"
+     * also with TBS = 1. An abort that meets our frame as it starts frees the
+     * buffer at once, while the frame is still going out. A frame loaded then
+     * takes the place of the running one on the wire: error frames, lost
+     * answers and frames with one frame's ID and the other's data (gen-inhibit
+     * VERIFICATION 12.4, 885ec416). So "empty" needs TBS = 1 with TS = 0.
+     *
      * TS covers the ARBITRATION FIELD as well as the data phase, so this does
      * not mean the frame is certain to reach the wire -- which is why the
      * caller's loop waits here instead of issuing a command that the
      * measurement showed has no effect.
      */
     if (st & TWAI_LL_STATUS_TS)  { return TWAI_PORT_BUF_TRANSMITTING; }
+    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }
     return TWAI_PORT_BUF_AWAITING;
 }
 
