@@ -108,15 +108,20 @@ def pairs_rows():
 def bad_pro(pro, on, defs):
     """What is wrong with PRO, the Pro's own variants of the images ON names: each must be the
     named build for the Pro (GI_ONE_CORE beside it is allowed: twai_port T22's probe), and every
-    pro_ build that sets a switch of ON's, and not one core, must be used."""
-    bad, board = [], "-DGI_BOARD=wican_pro"
+    pro_ build that sets a switch of ON's, and not one core, must be used. The proof compares images
+    without the engine monitor, so a build with it (pro_engmon_*, the bench's, 2026-12-31) need not be
+    used, but only if the same build without it is."""
+    bad, board, module = [], "-DGI_BOARD=wican_pro", "-DGI_ENGINE_MONITOR=1"
     for n, p in sorted(pro.items()):
         want = set(defs.get(n, ["no build %r" % n])) | {board}
         got = set(defs.get(p, [])) - {"-DGI_ONE_CORE=1"}
         if got != want:
             bad.append("PRO %s: build %r has %s, not %s" % (n, p, sorted(got), sorted(want)))
     used = set(pro.values()) | set(on.values())
+    proven = [set(defs[n]) for n in used if n in defs]
     for n, flags in sorted(defs.items()):
+        if module in flags and set(flags) - {module} in proven:
+            continue
         if n.startswith("pro_") and "-DGI_ONE_CORE=1" not in flags and n not in used and any(sets(flags, s) for s in on):
             bad.append("build %r sets a switch to prove and PRO does not name it" % n)
     return bad
@@ -215,7 +220,12 @@ def main():
                        ("the Pro's rt is the OBD's", dict(RP.PRO, rt="rt")),
                        ("PRO without flt", {k: v for k, v in RP.PRO.items() if k != "flt"})):
         checks.append(("broken: %s is caught" % label, bool(bad_pro(pro, RP.ON, defs)), ""))
-    t2 = gi_paths.scratch("test-refusal_pairs_runs-pro", start=__file__)
+    with_module = ["-DGI_BOARD=wican_pro", "-DGI_ENGINE_MONITOR=1"]
+    more = bad_pro(RP.PRO, RP.ON, dict(defs, pro_engmon_x=with_module + ["-DRESTART_GUARD_TEST=1"]))
+    checks.append(("a build with the engine monitor whose twin without it is proven needs no proof of its own", more == bad, more))
+    more = bad_pro(RP.PRO, RP.ON, dict(defs, pro_engmon_x=with_module + ["-DRESTART_GUARD_TEST=1", "-DGI_INSTRUMENT_RXQ=1"]))
+    checks.append(("broken: one with no such twin is caught", len(more) == len(bad) + 1 and "pro_engmon_x" in str(more), more))
+    t2 =gi_paths.scratch("test-refusal_pairs_runs-pro", start=__file__)
     for n in set(RP.ON.values()) | set(RP.CONTROL.values()) | set(RP.PRO.values()) | {"man"}:
         os.makedirs(os.path.join(t2, "build", n))
         open(os.path.join(t2, "build", n, "wican-fw_%s_x.bin" % ("pro" if n.startswith("pro_") else "obd")), "wb").close()

@@ -185,14 +185,14 @@ def main():
         # the images by the board (GI_WICAN_BOARD, 2026-12-29), both boards' builds in one tree: C1r's two and
         # A4's auto-arm image, which has _auto in its name for _man
         imgs = os.path.join(tmp, "imgs", "build")
-        for d, name in (("pro_man", "wican-fw_pro_man.bin"), ("pro_rt", "wican-fw_pro_man_rt.bin"),
-                        ("pro_autoarm", "wican-fw_pro_auto.bin"), ("autoarm", "wican-fw_obd_auto.bin")):
+        for d, name in (("pro_engmon", "wican-fw_pro_man_em.bin"), ("pro_engmon_rt", "wican-fw_pro_man_em_rt.bin"),
+                        ("pro_engmon_autoarm", "wican-fw_pro_auto_em.bin"), ("autoarm", "wican-fw_obd_auto.bin")):
             os.makedirs(os.path.join(imgs, d))
             open(os.path.join(imgs, d, name), "wb").write(b"\xe9")
         rc, lines, text = uc("C1r", GI_WICAN_BOARD="wican_pro")
-        check("C1r on the Pro: pro_man running, pro_rt uploaded", rc == 0 and len(lines) == 2 and all(
-              "--image %s " % T.fw(os.path.join(imgs, "pro_man", "wican-fw_pro_man.bin")) in l and
-              "--other %s " % T.fw(os.path.join(imgs, "pro_rt", "wican-fw_pro_man_rt.bin")) in l for l in lines),
+        check("C1r on the Pro: pro_engmon running, pro_engmon_rt uploaded", rc == 0 and len(lines) == 2 and all(
+              "--image %s " % T.fw(os.path.join(imgs, "pro_engmon", "wican-fw_pro_man_em.bin")) in l and
+              "--other %s " % T.fw(os.path.join(imgs, "pro_engmon_rt", "wican-fw_pro_man_em_rt.bin")) in l for l in lines),
               (rc, lines, text))
         rc, lines, text = uc("C1r", GI_WICAN_BOARD=None)
         check("C1r with no board: exit 2, nothing uploaded, the variable named", rc == 2 and lines == []
@@ -204,11 +204,11 @@ def main():
                                FAKE_AS_ARGS=T.fw(argf), GI_WICAN_BOARD=board)
             return rc, open(argf).read() if os.path.exists(argf) else "", text
         for board, d, name in (("wican_v3", "autoarm", "wican-fw_obd_auto.bin"),
-                               ("wican_pro", "pro_autoarm", "wican-fw_pro_auto.bin")):
+                               ("wican_pro", "pro_engmon_autoarm", "wican-fw_pro_auto_em.bin")):
             rc, args, text = a4(board)
             check("A4 on %s: that board's auto-arm image" % board, rc == 0 and "--case A4 --bin %s " % T.fw(
                   os.path.join(imgs, d, name)) in args, (rc, args, text))
-        open(os.path.join(imgs, "pro_autoarm", "wican-fw_pro_e3d9437_auto.bin"), "wb").write(b"\xe9")
+        open(os.path.join(imgs, "pro_engmon_autoarm", "wican-fw_pro_e3d9437_auto.bin"), "wb").write(b"\xe9")
         for label, board in (("two auto-arm images", "wican_pro"), ("no board", None)):
             rc, args, text = a4(board)
             check("A4 with %s: exit 2, nothing run" % label, rc == 2 and args.count("--case") == (1 if board else 0),

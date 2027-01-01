@@ -55,7 +55,7 @@ MIN_SECRET = 4
 LIVE_TIMEOUT_S = 15.0
 RECOVER_TIMEOUT_S = 120.0
 WATCH_S = 3.0
-DIAG_IDS = (0x7F1, 0x7F2, 0x7F3, 0x7F8, 0x7F9)
+DIAG_IDS = (0x7F1, 0x7F2, 0x7F3, 0x7F8, 0x7F9, 0x7FA, 0x7FB)    # the last two: an image with the engine monitor (M8.3)
 
 
 class Refused(Exception):

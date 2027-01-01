@@ -60,7 +60,7 @@ STATE_KEYS = ("mode", "bus_on", "drv_state", "inhibit_live", "self_off", "disabl
 # answer; in OFF the driver is not installed -- drv null -- so the device cannot send
 # one). The first run counted both and failed every OFF command on frames that were
 # not the WiCAN's (2026-10-10).
-WICAN_IDS = {0x7F0, 0x7F1, 0x7F2, 0x7F3, 0x7F8, 0x7F9}
+WICAN_IDS = {0x7F0, 0x7F1, 0x7F2, 0x7F3, 0x7F8, 0x7F9, 0x7FA, 0x7FB}    # the last two: an image with the engine monitor (M8.3)
 # Spec 3.2 / 11 (user, 2026-10-12): "A refused attempt is counted, never silently
 # dropped: the status page carries refused_slcan and refused_can_send, both since boot."
 REFUSED_KEYS = ("refused_slcan", "refused_can_send")

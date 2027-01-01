@@ -25,9 +25,13 @@ BOARDS holds, per board:
                 storage partition takes about 9 minutes; 921600 is the rate that the shared flasher
                 writes the Pro at
   image_prefix  how the board's image files and project names start (firmware/CMakeLists.txt)
+  image_mark    what the names of builds have after _man or _auto and before the variant's own mark:
+                _em on the Pro, because its bench images have the engine monitor too
   builds        the bench suite's WiCAN images: {image: its variant in firmware/vtrux_build.json},
-                in the suite's order. The Pro's txabort is a one-core image: twai_port T22 refuses
-                the probe's calls from the other core
+                in the suite's order. The Pro's have both modules (gen-inhibit SPEC 12.4 "Per board",
+                user, Q166; the gen-inhibit reviewer, 2026-12-31; the pro_* ones without the module
+                until then). Its txabort is a one-core image: twai_port T22 refuses the probe's calls
+                from the other core
 
 chip, esptool_chip, slots, slot_size and supply_ratio are shared/boards' data (board.json's
 target, the partition table it names, and board.h's BOARD_SUPPLY_RATIO_NUM and _DEN);
@@ -44,6 +48,7 @@ release, per board:
 
     python3.13 -B gi_board.py                 prints the board GI_WICAN_BOARD names, as JSON
     python3.13 -B gi_board.py image_prefix    prints its image_prefix
+    python3.13 -B gi_board.py image_mark      prints its image_mark, an empty line for the OBD
     python3.13 -B gi_board.py build <image>   prints its variant of one of the suite's images
 Each prints REFUSED on stderr (exit 2) with no board, or for an image that is not in builds.
 """
@@ -63,7 +68,7 @@ BOARDS = {
                  "slots": {"ota_0": 0x10000, "ota_1": 0x1D0000}, "slot_size": 0x1B3000,
                  "supply_ratio": (116, 16),
                  "release": "watchdog_reset", "release_line": "Hard resetting with a watchdog",
-                 "port_is_chips": True, "read_baud": None, "image_prefix": "wican-fw_obd_",
+                 "port_is_chips": True, "read_baud": None, "image_prefix": "wican-fw_obd_", "image_mark": "",
                  "builds": {"man": "man", "rt": "rt", "txabort": "txabort", "abortwin": "abortwin",
                             "rxq": "rxq", "forceinh": "forceinh", "autoarm": "autoarm"}},
     "wican_pro": {"what": "WiCAN Pro", "chip": "ESP32-S3", "esptool_chip": "esp32s3",
@@ -71,9 +76,10 @@ BOARDS = {
                   "supply_ratio": (11, 1),
                   "release": "watchdog_reset", "release_line": "Hard resetting with a watchdog",
                   "port_is_chips": False, "read_baud": 921600, "image_prefix": "wican-fw_pro_",
-                  "builds": {"man": "pro_man", "rt": "pro_rt", "txabort": "pro_uni_txabort",
-                             "abortwin": "pro_abortwin", "rxq": "pro_rxq", "forceinh": "pro_forceinh",
-                             "autoarm": "pro_autoarm"}},
+                  "image_mark": "_em",
+                  "builds": {"man": "pro_engmon", "rt": "pro_engmon_rt", "txabort": "pro_engmon_uni_txabort",
+                             "abortwin": "pro_engmon_abortwin", "rxq": "pro_engmon_rxq",
+                             "forceinh": "pro_engmon_forceinh", "autoarm": "pro_engmon_autoarm"}},
 }
 
 
@@ -132,15 +138,15 @@ def main(argv=()):
     argv = list(argv)
     try:
         got = wican()
-        if argv == ["image_prefix"]:
-            text = got["image_prefix"]
+        if argv in (["image_prefix"], ["image_mark"]):
+            text = got[argv[0]]
         elif len(argv) == 2 and argv[0] == "build":
             if argv[1] not in got["builds"]:
                 raise Refused("no bench image %r of the %s: one of %s"
                               % (argv[1], got["what"], ", ".join(got["builds"])))
             text = got["builds"][argv[1]]
         elif argv:
-            raise Refused("unknown arguments %s: none, image_prefix, or build <image>" % " ".join(argv))
+            raise Refused("unknown arguments %s: none, image_prefix, image_mark, or build <image>" % " ".join(argv))
         else:
             text = json.dumps(got, sort_keys=True)
     except Refused as e:

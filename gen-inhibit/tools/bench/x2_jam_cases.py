@@ -95,8 +95,9 @@ BITRATE = 500000
 PCAN_BUSOFF = 0x10   # PCAN-Basic's PCAN_ERROR_BUSOFF, as status() returns it (16)
 # and since 2026-11-19 the arm gate's other IDs, so a "never went live" arm can be judged on
 # whether the replay put the go-live conditions on the wire (arm_rulings, the gen-inhibit
-# reviewer's ruling); every reader of the frames picks its IDs
-KEEP_IDS = {0x051, 0x7F1, 0x7F2, 0x7F3, 0x7F8, 0x7F9} | set(AR.GATE_IDS)
+# reviewer's ruling); every reader of the frames picks its IDs. 0x7FA and 0x7FB: an image with the
+# engine monitor (M8.3)
+KEEP_IDS = {0x051, 0x7F1, 0x7F2, 0x7F3, 0x7F8, 0x7F9, 0x7FA, 0x7FB} | set(AR.GATE_IDS)
 TRIP6_TEXT = LJ.TRIP6_TEXT
 
 

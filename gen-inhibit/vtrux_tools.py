@@ -28,8 +28,8 @@ build      a dev build of one variant (R31), in firmware/build/<variant>.
            built with before (man, man2, rt, rxq, txabort, abortwin,
            errtime, flt, autoarm, autopassive, errtimeap, forceinh, and the
            stock-feature images
-           fmqtt ... fstation), and the WiCAN Pro's, pro_* (pro_uni* with
-           one core). Build one board at a time: both share
+           fmqtt ... fstation), and the WiCAN Pro's, pro_* (pro_engmon*
+           with the engine monitor module, *_uni* with one core). Build one board at a time: both share
            managed_components/ (firmware/README.md). A
            variant not listed is refused, naming the list. wican_prod is
            the release build, not a variant.
