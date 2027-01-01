@@ -798,6 +798,45 @@ static void case_t17_no_frame_sent(void)
     clean_registers();
 }
 
+static void case_t17_listen_again(void)
+{
+    twai_port_config_t cfg;
+    twai_message_t m = msg(0x100);
+    can_port_status_t s;
+    int64_t t_normal, t0, waited;
+    g_case = "T17 (Q201): a frame sent and gone, then listen-only: TS = 0, so no wait";
+    up(&cfg, CAN_PORT_MODE_NORMAL);
+    CHECK(twai_port_send_tagged(&m, 0, 71) == ESP_OK);
+    twai_fake_advance(1000);
+    (void)twai_port_poll_alerts();
+    CHECK(twai_fake_wire_count() == 1);
+    s = st();
+    twai_fake_set_start_wait(300);
+    t0 = twai_fake_now();
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(twai_fake_now() == t0);
+    twai_fake_advance(1000);
+
+    g_case = "T17 (Q201): normal, and soon listen-only again, with TS = 1 since the exit from reset mode and a frame "
+             "sent earlier under the same install: the switch waits for TS = 0 with no abort, counts no frame and "
+             "does not fall back";
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
+    t_normal = twai_fake_now();
+    twai_fake_advance(20);
+    CHECK(twai_ll_get_status(TWAI_LL_GET_HW(0)) & TWAI_LL_STATUS_TS);       /* the premise */
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    waited = twai_fake_now() - t_normal;
+    CHECK(waited >= 300 && waited <= 320);
+    CHECK(twai_fake_ll_aborts() == 0);
+    CHECK(!rep().abort_timed_out && !rep().reinstalled);
+    CHECK(rep().buf_at_reset == TWAI_PORT_BUF_EMPTY);
+    CHECK(twai_fake_install_count() == 1 && st().switch_fallbacks == s.switch_fallbacks);
+    CHECK(twai_port_mode() == CAN_PORT_MODE_LISTEN_ONLY && twai_fake_hw_mode() == TWAI_MODE_LISTEN_ONLY);
+    CHECK(twai_fake_wire_count() == 1);
+    nothing_counted(&s);
+    clean_registers();
+}
+
 static void case_t18_bus_errors(void)
 {
     twai_port_config_t cfg;
@@ -854,6 +893,7 @@ static const struct { const char *name; void (*fn)(void); } CASES[] = {
     {"t17_none_held_bound", case_t17_none_held_bound},
     {"t17_none_held_ran_out", case_t17_none_held_ran_out},
     {"t17_no_frame_sent", case_t17_no_frame_sent},
+    {"t17_listen_again", case_t17_listen_again},
     {"t18_bus_errors", case_t18_bus_errors},
 };
 #define NCASES ((int)(sizeof(CASES) / sizeof(CASES[0])))
