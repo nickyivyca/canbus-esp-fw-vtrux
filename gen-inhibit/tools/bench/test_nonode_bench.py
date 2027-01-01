@@ -406,10 +406,8 @@ MUTANTS = [
     ("provenance's duplicate window is too wide", "DUP_MAX_US = 300.0 ", "DUP_MAX_US = 600.0 "),
     ("a second device 0x051 is allowed", "if len(payloads) <= 1 else", "if len(payloads) <= 2 else"),
     ("the latch limit is 0.8 s", "LATCH_MAX_S = 0.7 ", "LATCH_MAX_S = 0.8 "),
-    ("the straddled bracket passes", "\"PASS: latched by %.3f s (bracket %.3f-%.3f s)\" % (hi, lo, hi) if hi <= LATCH_MAX_S else",
-     "\"PASS: latched by %.3f s (bracket %.3f-%.3f s)\" % (hi, lo, hi) if lo < LATCH_MAX_S else"),
-    ("a latched read before the last command counts", "first = next((r for r in reads if r.get(\"latched\") and r[\"t_send\"] > t_last), None)",
-     "first = next((r for r in reads if r.get(\"latched\")), None)"),
+    ("the straddled bracket passes", "    if hi <= LATCH_MAX_S:\n", "    if lo <= LATCH_MAX_S:\n"),
+    ("a latched read before the last command counts", "if r.get(\"latched\") and r[\"t_send\"] > t_last), None)", "if r.get(\"latched\")), None)"),
     ("back takes an unlatched read", "    unl = [r for r in back if r.get(\"page\") and not r.get(\"latched\")]\n",
      "    unl = []\n"),
     ("back takes no diag page", "if resumed < 1 else", "if resumed < 0 else"),
@@ -703,7 +701,283 @@ def witness_tests(m):
           (len(w.msgs), w.states))
 
 
+FAULT, PLAIN, PROBE = "00000000000050ca", "00000000000050c8", "080080ff7f05"
+
+
+def order_arm(m, device="before", control=False, tf=0.3, tp=0.4, rtt=0.012, echoes=None):
+    """An order arm's record from a model of the device. Passes: one per frame, and at last frame + 0.2 k. A page
+    request waits for the next pass. device: "before" copies, then judges; "after" judges, then copies; "late" copies
+    after the trips but judges a frame's trip one pass late."""
+    tl, up0 = 10.0, 3.0            # host time of the last VCM frame; of the device's uptime 0
+    passes = [tl + 0.01 * k for k in range(-100, 1)] + [tl + 0.2, tl + tf, tl + tp] + [tl + tp + 0.2 * k for k in range(1, 5)]
+    seen = latched = False
+    pages, answers, t_req = [], 0, tl - 0.9
+    for t in passes:
+        fault_now = not control and abs(t - (tl + tf)) < 1e-9
+        was = latched
+        if device == "late":
+            latched = latched or seen
+            seen = seen or fault_now
+        else:
+            latched = latched or fault_now
+        show = was if device == "before" else latched
+        if abs(t - (tl + tp)) < 1e-9 and (not latched if device != "late" else not was):
+            answers += 1
+        if t_req <= t:
+            pages.append({"t_send": t_req, "t_recv": t + rtt, "page": True, "latched": show, "live": not show,
+                          "reason": m.FAULT_REASON + " (VCM fault active)" if show else "", "tx_ok": 5,
+                          "uptime_ms": int((t - up0) * 1000)})
+            t_req = max(t_req + 0.05, t + rtt + 0.001)
+    sent = 903
+    return {"n": 1, "control": control, "t_last_vcm": tl, "t_fault": tl + tf, "t_probe": tl + tp, "reads": pages,
+            "fault": PLAIN if control else FAULT, "probe": PROBE,
+            "wire_after_slice": [(0x7F1, "00" * 8), (0x617, PLAIN if control else FAULT), (0x7F8, "00" * 8),
+                                 (0x051, PROBE)] + [(0x051, "ce7fff7f0600")] * answers,
+            "echoes_slice": {"sent": sent, "echoes": sent if echoes is None else echoes}}
+
+
+def silent_arm(latch_pass=3, k0=0.0, order_dev="before", period=0.2, skip=()):
+    """base_arm with pages as a silent bus gives them: one per pass, at k0 + period * k; the trip is judged in pass
+    `latch_pass`. skip: passes whose page is missing."""
+    a = base_arm()
+    tl, up0 = a["t_last_vcm"], 2.0
+    # the live phase before: a page every 50 ms, each made 6 ms after its request (they fix the device's clock)
+    rd = [{"t_send": t - 0.006, "t_recv": t + 0.012, "page": True, "latched": False, "live": True, "tx_ok": 499,
+           "uptime_ms": int((t - up0) * 1000)} for t in (tl - 0.05 * j for j in range(20, 0, -1))]
+    t_req = tl - 0.02
+    for k in range(1, 40):
+        t = tl + k0 + period * k
+        on = k > latch_pass if order_dev == "before" else k >= latch_pass
+        on = on and t < tl + 6.9
+        if k not in skip:
+            rd.append({"t_send": t_req, "t_recv": t + 0.012, "page": True, "latched": on, "live": not on, "tx_ok": 500,
+                       "uptime_ms": int((t - up0) * 1000)})
+        t_req = t + 0.013
+    a["reads"] = rd
+    return a
+
+
+def order_tests(m):
+    """The order arms and the latch item judged with the measured order (the gen-inhibit reviewer, 2026-12-31)."""
+    def is_(name, arm, want, why=""):
+        got = m.judge_order(arm)
+        check("order: " + name, got[0] == want and why in got[1], got)
+    is_("a device that copies, then judges the trips", order_arm(m), "before")
+    is_("a device that judges the trips, then copies", order_arm(m, "after"), "after")
+    is_("CAN-FAIL a device that judges one pass late shows the same pages, and answers the 0x051", order_arm(m, "late"), "late")
+    is_("control: the live device answers", order_arm(m, control=True), "answered")
+    a = order_arm(m, control=True)
+    a["wire_after_slice"] = a["wire_after_slice"][:4]
+    is_("control: no answer", a, "unanswered")
+    a = order_arm(m, control=True)
+    for x in a["reads"]:
+        if x["t_send"] > a["t_probe"]:
+            x.update(latched=True, reason="bus lost")
+    is_("control: latches after the 0x051 do not count", a, "answered")
+    a = order_arm(m)
+    a["wire_after_slice"] = [x for x in a["wire_after_slice"] if x[0] != 0x051]
+    is_("the 0x051 is not on the wire", a, None, "does not show")
+    a = order_arm(m)
+    a["wire_after_slice"] = [x for x in a["wire_after_slice"] if x[0] != 0x617]
+    is_("the 0x617 is not on the wire", a, None, "does not show")
+    is_("a frame nothing ACKed", order_arm(m, echoes=902), None, "902 echoes")
+    is_("the 0x617 too late after the last VCM frame", order_arm(m, tf=0.35), None, "went out")
+    is_("the 0x051 past the 0.5 s window", order_arm(m, tp=0.55), None, "went out")
+    a = order_arm(m)
+    w = next(x for x in a["reads"] if x["t_send"] < a["t_fault"] - 0.01 and x["t_recv"] > a["t_fault"])
+    w["t_recv"] = a["t_probe"] + 0.005
+    a["reads"] = [x for x in a["reads"] if x is w or x["t_recv"] <= w["t_send"] or x["t_send"] > w["t_recv"]]
+    is_("the page comes back after the 0x051 went out", a, None, "not from the 0x617's pass")
+    a = order_arm(m)
+    w = next(x for x in a["reads"] if x["t_send"] < a["t_fault"] - 0.01 and x["t_recv"] > a["t_fault"])
+    w["uptime_ms"] -= 100
+    is_("the page's own time is before the 0x617", a, None)
+    a = order_arm(m)
+    for x in a["reads"]:
+        if x["latched"]:
+            x["reason"] = "bus lost -- no 0x051"
+    is_("latched on another trip", a, None, "not latched on it")
+    a = order_arm(m)
+    for x in a["reads"]:
+        x["live"] = False
+    is_("not live before", a, None, "not live")
+    check("order: a record with no fault frame is no measurement", m.judge_order({"reads": [], "t_last_vcm": None})[0] is None)
+
+    o = lambda x, c=False: {"order": x, "control": c}
+    f3, c3 = [o("before")] * 3, [o("answered", True)] * 3
+    check("order_of: three and three agree", m.order_of(f3 + c3, 3) == "before" and m.order_of([o("after")] * 3 + c3, 3) == "after")
+    check("order_of: two fault arms are too few", m.order_of(f3[:2] + c3, 3) is None)
+    check("order_of: two controls are too few", m.order_of(f3 + c3[:2], 3) is None)
+    check("order_of: an unanswered control", m.order_of(f3 + c3 + [o("unanswered", True)], 3) is None)
+    check("order_of: fault arms that disagree", m.order_of(f3 + [o("after")] + c3, 3) is None)
+    check("order_of: late is no order", m.order_of([o("late")] * 3 + c3, 3) is None)
+    check("order_of: one late arm", m.order_of(f3 + [o("late")] + c3, 3) is None)
+    check("order_of: arms that measured nothing do not count", m.order_of(f3 + [o(None)] + c3 + [o(None, True)], 3) == "before")
+    check("order_of: none wanted still needs one", m.order_of([], 0) is None)
+
+    L = lambda a, order: m.judge_arm(a, order)["latch"]
+    a = silent_arm()
+    check("latch: dc15's arm 1 (0.6 s pass), the order not measured: INCONCLUSIVE", L(a, None).startswith("INCONCLUSIVE"), L(a, None))
+    check("latch: dc15's arm 1, copies before the trips: latched by 0.612 s", L(a, "before").startswith("PASS: latched by 0.612 s"), L(a, "before"))
+    check("latch: dc15's arm 1, copies after the trips: NOT AS SPECIFIED", L(a, "after").startswith("NOT AS SPECIFIED"), L(a, "after"))
+    a = silent_arm(latch_pass=4)
+    check("latch: one pass later, copies before the trips: NOT AS SPECIFIED", L(a, "before").startswith("NOT AS SPECIFIED"), L(a, "before"))
+    a = silent_arm(latch_pass=3, order_dev="after")
+    check("latch: copies after the trips, latched page at 0.612 s: PASS as it was", L(a, "after").startswith("PASS"), L(a, "after"))
+    a = silent_arm(latch_pass=3, skip=(4,))
+    check("latch: the two pages two passes apart: INCONCLUSIVE", L(a, "before").startswith("INCONCLUSIVE") and "not one pass" in L(a, "before"), L(a, "before"))
+    a = silent_arm(latch_pass=5, k0=0.02, period=0.13)
+    check("latch: the two pages closer than one timeout (a frame between): INCONCLUSIVE", L(a, "before").startswith("INCONCLUSIVE"), L(a, "before"))
+    a = silent_arm(k0=0.095)
+    check("latch: the earlier page is received at 0.707 s, made by 0.7 s: INCONCLUSIVE", L(a, "before").startswith("INCONCLUSIVE"), L(a, "before"))
+    a = silent_arm()
+    for x in a["reads"]:
+        x.pop("uptime_ms")
+    check("latch: pages with no device time: INCONCLUSIVE", L(a, "before").startswith("INCONCLUSIVE"), L(a, "before"))
+    a = silent_arm()
+    for x in a["reads"]:
+        x["latched"] = False
+    check("latch: never latched, with an order", L(a, "before").startswith("NOT AS SPECIFIED"), L(a, "before"))
+
+    # the Player's next 0x051, in the slice's own order, round the end
+    class Bus:          # asks the Player to stop at the frame whose payload is `at`
+        at = pl = None
+
+        def send(self, msg):
+            if msg.data.hex() == self.at:
+                self.pl.stop_at_vcm.set()
+    stim = [(0.0, 0x051, b"\x01"), (0.001, 0x054, b"\x09"), (0.002, 0x051, b"\x02"), (0.003, 0x051, b"\x03")]
+    nxt = {"01": "02", "02": "03", "03": "01"}
+    got = []
+    for at in nxt:
+        bus = Bus()
+        bus.at, bus.pl = at, m.Player(bus, stim, None)
+        bus.pl.run()
+        got.append((bus.pl.last_vcm[1], bus.pl.next_vcm.hex() if bus.pl.next_vcm else None))
+    check("player: next_vcm is the slice's 0x051 after the last one, round the end too", got == list(nxt.items()), got)
+    pl = m.Player(Bus(), [stim[3]], None)
+    pl.stop_at_vcm.set()
+    pl.run()
+    check("player: a slice with one 0x051 has no next one", pl.next_vcm is None, pl.next_vcm)
+
+    # --rejudge --order: the latch item again, with another record's order
+    rj = gi_paths.scratch("nonode_bench_rejudge_order")
+    try:
+        arms = []
+        for k in range(3):
+            x = silent_arm() if k == 0 else base_arm()
+            x["n"], x["verdicts"] = k + 1, m.judge_arm(x)
+            x["kind"], x["passed"] = m.arm_verdict(x["verdicts"])
+            arms.append(x)
+        src, ordp = os.path.join(rj, "run.json"), os.path.join(rj, "order.json")
+        json.dump({"verdict": m.run_verdict(arms, 3), "args": {"arms": 3}, "arms": arms}, open(src, "w"))
+        check("rejudge --order: the run was INCONCLUSIVE", m.run_verdict(arms, 3).startswith("INCONCLUSIVE"))
+        for oarms, want, rc_ in ((f3 + c3, "PASS", 0), ([o("after")] * 3 + c3, "NOT AS SPECIFIED", 1), (f3, "INCONCLUSIVE", 1)):
+            json.dump({"order_arms": oarms, "args": {"order_arms": 3}}, open(ordp, "w"))
+            rc = m.rejudge(src, ordp)
+            out = json.load(open(os.path.join(rj, "run_rejudged.json")))
+            check("rejudge --order: %s" % want, out["verdict"].startswith(want) and rc == rc_ and out["order_from"] == "order.json", (rc, out["verdict"]))
+    finally:
+        gi_paths.remove_tree(rj)
+
+
+def order_run_test(m):
+    """run_order_arm end to end on a fake device in real time: one fault and one control arm (about 8 s; not in the
+    mutant runs). The device copies, then judges; it answers a 0x051 while live."""
+    import threading
+    import time
+    import types
+
+    class Dev:
+        def __init__(self):
+            self.wire, self.cv = [], threading.Condition()
+            self.mode, self.live, self.latched, self.copy, self.npass, self.t0 = 0, False, False, None, 0, time.perf_counter()
+
+        def one_pass(self, fault=False):
+            self.copy = {"mode": self.mode, "inhibit_live": self.live, "abort_latched": self.latched, "tx_ok": 1,
+                         "abort_reason": m.FAULT_REASON if self.latched else "", "drv": {"state": "running"}, "sched": {},
+                         "uptime_ms": int((time.perf_counter() - self.t0) * 1000)}
+            if fault:
+                self.latched, self.live = True, False
+            self.npass += 1
+            self.cv.notify_all()
+
+        def rx(self, i, d):
+            with self.cv:
+                self.wire.append((time.perf_counter(), 0.0, i, len(d), d.hex(), False, time.time()))
+                if i == 0x051:
+                    self.live = not self.latched
+                    if self.live:
+                        self.wire.append((time.perf_counter(), 0.0, 0x051, 6, "ce7fff7f0600", False, time.time()))
+                self.one_pass(fault=i == 0x617 and d[7] == 0xCA)
+
+        def page(self):
+            with self.cv:
+                n = self.npass
+                if not self.cv.wait_for(lambda: self.npass > n, 0.2):
+                    self.one_pass()
+                return dict(self.copy)
+
+        def dev_post(self, path, timeout=None):
+            self.mode, self.latched, self.live = int(path[-1]), False, False
+            return True
+
+        def mark(self):
+            return len(self.wire)
+
+        def since(self, k):
+            return self.wire[k:]
+    stim = [(0.01 * k, 0x051, bytes([8, 0, 0x80, 0xFF, 0x7F, k % 16])) for k in range(100)] + [(0.995, 0x617, bytes.fromhex(PLAIN))]
+    kb = types.SimpleNamespace(drain_before_send=lambda bus, what: None,
+                               drain_stop=lambda bus, sent, what: {"sent": sent, "echoes": bus.n})
+    real, m._kb = m._kb, lambda KB: kb
+    try:
+        for control, want in ((False, "before"), (True, "answered")):
+            dev = Dev()
+
+            class Kv:
+                n = 0
+
+                def send(self, msg):
+                    Kv.n += 1
+                    dev.rx(msg.arbitration_id, bytes(msg.data))
+
+                def shutdown(self):
+                    pass
+            arm = m.run_order_arm(1, control, Kv, dev, dev, stim, None, types.SimpleNamespace(poll_hz=20.0))
+            got = m.judge_order(arm)
+            check("order arm end to end on a fake device, %s: %s" % ("control" if control else "fault", want), got[0] == want, got)
+    finally:
+        m._kb = real
+
+
 MUTANTS += [
+    # the order arms and the one-pass rule (2026-12-31)
+    ("order: an answer is not looked at", "    if answers:\n        return \"late\"", "    if False:\n        return \"late\""),
+    ("order: a latched page is taken as before", "    if named(w):\n", "    if False:\n"),
+    ("order: the next page need not be latched", "    if not nxt or not named(nxt[0]):\n", "    if not nxt:\n"),
+    ("order: any trip will do", 'str(r.get("reason") or "").startswith(FAULT_REASON)', "True"),
+    ("order: the page may come after the 0x051", 'if w["t_recv"] >= tp or made < tf - 0.005:', "if made < tf - 0.005:"),
+    ("order: the page's own time not looked at", 'if w["t_recv"] >= tp or made < tf - 0.005:', 'if w["t_recv"] >= tp:'),
+    ("order: the echoes not looked at", 'e.get("sent") is None or e.get("echoes") != e["sent"]', 'e.get("sent") is None'),
+    ("order: the times not looked at", "    if abs(tf - tl - FAULT_AT_S) > FAULT_AT_TOL_S or abs(tp - tl - PROBE_AT_S) > FAULT_AT_TOL_S:\n", "    if False:\n"),
+    ("order: the 0x051's time not looked at", " or abs(tp - tl - PROBE_AT_S) > FAULT_AT_TOL_S:", ":"),
+    ("order: live before not looked at", 'if not was or not was[-1].get("live") or was[-1].get("latched"):', "if not was:"),
+    ("order: an unanswered control is answered", 'if answers else (\n            "unanswered"', 'if True else (\n            "unanswered"'),
+    ("order_of: the controls not needed", 'return got[0] if ctl.count("answered") >= want and "unanswered" not in ctl else None', "return got[0]"),
+    ("order_of: an unanswered control ignored", ' and "unanswered" not in ctl else None', " else None"),
+    ("order_of: fault arms may disagree", "len(set(got)) != 1 or ", ""),
+    ("order_of: one fault arm is enough", "    if len(got) < want or", "    if len(got) < 1 or"),
+    ("order_of: late is an order", ' or got[0] not in ("before", "after"):', ":"),
+    ("latch: a straddle passes with no order", "    if order is None or u is None", "    if u is None"),
+    ("latch: pages two passes apart are judged", "        if not one_pass:\n", "        if False:\n"),
+    ("latch: pages closer than one timeout are judged", "PASS_GAP_S = (0.15, 0.25) ", "PASS_GAP_S = (0.0, 0.25) "),
+    ("latch: before, the bound is the earlier page's request", '        by = u["t_recv"] - t_last\n', '        by = u["t_send"] - t_last\n'),
+    ("latch: before, one pass later is INCONCLUSIVE", "        if made_lo(u) >= LATCH_MAX_S:\n", "        if False:\n"),
+    ("latch: after, judged as before", '    if order == "before":\n', "    if True:\n"),
+    ("player: next_vcm is the last one again", "self.stim[k + 1:] + self.stim[:k]", "self.stim[k:] + self.stim[:k]"),
+    ("player: next_vcm does not go round the end", "self.stim[k + 1:] + self.stim[:k]", "self.stim[k + 1:]"),
+    ("rejudge --order does not judge again", '            x["verdicts"]["latch"] = latch_item(x, order)\n', ""),
     ("(i) the driver's precondition not judged", "    if arm.get(\"driver_running\") is False:\n",
      "    if False:\n"),
     ("(ii) the echo counts not judged",
@@ -802,5 +1076,10 @@ if __name__ == "__main__":
         witness_tests(load())
     except Exception as e:      # noqa: BLE001
         check("witness tests ran without raising", False, repr(e))
+    for part in (order_tests,) + (() if os.environ.get("NONODE_BENCH") else (order_run_test,)):
+        try:
+            part(load())
+        except Exception as e:      # noqa: BLE001
+            check("%s ran without raising" % part.__name__, False, repr(e))
     print("\n%d ok, %d FAIL" % (oks, len(fails)))
     sys.exit(1 if fails else 0)

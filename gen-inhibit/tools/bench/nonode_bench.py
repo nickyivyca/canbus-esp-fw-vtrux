@@ -116,8 +116,29 @@ main and answer-stuck arm passes every judged item (run_verdict: an item NOT AS
 SPECIFIED in any of them is the run's verdict, an INCONCLUSIVE item makes the run
 INCONCLUSIVE).
 
-    py -3.14 -B gen-inhibit/tools/bench/nonode_bench.py --rejudge <nonode_bench_<stamp>.json>
-judges a record's stored arms again with run_verdict and writes <stem>_rejudged.json
+THE ORDER ARMS (the gen-inhibit reviewer's NONODE batch, 2026-12-31). Since the page is one snapshot that the
+worker makes (spec 11, Q165), a page on a silent bus is answered once per worker pass, every 200 ms, so the bracket
+of an arm that latches on trip 2 straddles 0.7 s. What such a page shows depends on whether a pass makes the page's
+copy before or after it judges the trips. The order arms measure that, from outside:
+  canmain stays open, so every frame is ACKed. The slice stops after a VCM 0x051. 0.3 s later, between the passes at
+  0.2 and 0.4 s, one 0x617 with B7 = 0xCA goes out (trip 1) while a page request waits. 0.1 s after it the slice's next
+  0x051 goes out, with the last one still fresh: a live device answers it.
+  BEFORE: the fault frame's own page reads not latched, the next one latched naming trip 1, and the 0x051 gets no
+  answer. AFTER: the fault frame's own page reads latched naming trip 1, and no answer. An answer means that the trip
+  came late, in a later pass than the fault frame's: LATE, no order, and the reviewer is told at once. That page must
+  be back before the 0x051 goes out, so it is from the fault frame's pass.
+  The control arm is the same with the 0x617 as captured: the device must answer the 0x051. Without it, no answer
+  proves nothing (the gen-inhibit reviewer, 2026-12-31).
+--order-arms (3) fault arms must measure it and agree, with as many control arms answered and none unanswered; else
+the order is unknown and a straddled bracket stays INCONCLUSIVE.
+With BEFORE, the page of a pass shows the state after the pass before it. So with the first latched page made one
+receive timeout (about 200 ms) after the last unlatched one, no pass lies between them, and the latch came in the
+unlatched page's own pass: latched by that page's receipt. Pages further apart leave the bracket as it is. With AFTER, that pass did not latch, and the latch came in the latched
+page's pass.
+
+    py -3.14 -B gen-inhibit/tools/bench/nonode_bench.py --rejudge <nonode_bench_<stamp>.json> [--order <record>]
+With --order, each arm's latch item is judged again with the order that <record>'s order arms measured. Without it,
+--rejudge judges a record's stored arms again with run_verdict and writes <stem>_rejudged.json
 beside it, the record unchanged (for records from before 2026-10-25, when main arms that
 disagreed on the trip were FLAKY).
 """
@@ -151,6 +172,13 @@ ECHO_SETTLE_S = 0.02            # the back phase's last echoes, before its drain
 DRIVER_WAIT_S = 5.0             # the wait after the arm for the WiCAN's driver to show running
 SILENCE_EDGE_S = 0.020          # the replayer's last frames may still be on the wire this long after the close
 REPLAYER_ROLE = "canmain"       # the replayer by its canctl role (condition 5, 2026-11-18)
+FAULT_ID, FAULT_B7 = 0x617, 0xCA    # trip 1 (spec 7)
+FAULT_REASON = "0x617 B7 = 0xCA"    # the page's abort_reason for it starts with this
+FAULT_AT_S = 0.3                # the order arms: after the last VCM frame, between the 200 ms passes, 0x051 still fresh
+PROBE_AT_S = 0.4                # the order arms' 0x051: after the fault frame's page is back, inside 0x051's 0.5 s window
+FAULT_AT_TOL_S = 0.04           # of both
+ORDER_ARMS = 3
+PASS_GAP_S = (0.15, 0.25)       # two pages made this far apart are one receive timeout (200 ms) apart: no pass between
 DUP_MAX_US = 300.0              # live_jam_arm.DUP_MAX_S: a VCM frame the witness saw twice
 
 
@@ -209,9 +237,125 @@ def before_send_text(bs):
     return "%s echoes, %s rx, %s error frames (frames %s)" % (bs.get("echoes"), bs.get("rx"), bs.get("errors"), frames)
 
 
-def judge_arm(arm):
+def clock_bounds(reads):
+    """(lo, hi): the host time of the device's uptime 0. Each page was built between its request and its receipt.
+    None with no page that carries uptime_ms, or when the bounds contradict each other."""
+    ok = [r for r in reads if r.get("page") and r.get("uptime_ms") is not None]
+    if not ok:
+        return None
+    lo = max(r["t_send"] - (r["uptime_ms"] + 1) / 1000.0 for r in ok)
+    hi = min(r["t_recv"] - r["uptime_ms"] / 1000.0 for r in ok)
+    return (lo, hi) if lo <= hi else None
+
+
+def judge_order(arm):
+    """One order arm: (result, why). A fault arm: "before", "after", "late" or None (no measurement). A control arm
+    (arm["control"]): "answered", "unanswered" or None. See the module docstring, THE ORDER ARMS."""
+    e, tl, tf, tp = arm.get("echoes_slice") or {}, arm.get("t_last_vcm"), arm.get("t_fault"), arm.get("t_probe")
+    if tl is None or tf is None or tp is None:
+        return None, "not every frame was sent"
+    if e.get("error") or e.get("sent") is None or e.get("echoes") != e["sent"]:
+        return None, "%s echoes for %s frames sent" % (e.get("echoes"), e.get("sent"))
+    if abs(tf - tl - FAULT_AT_S) > FAULT_AT_TOL_S or abs(tp - tl - PROBE_AT_S) > FAULT_AT_TOL_S:
+        return None, "the 0x617 went out %.3f s and the 0x051 %.3f s after the last VCM frame, not %g and %g" % (
+            tf - tl, tp - tl, FAULT_AT_S, PROBE_AT_S)
+    # the wire, in the witness's order: our 0x617, our 0x051, then the device's 0x051, if it answers
+    wire = [(i, h) for i, h in arm.get("wire_after_slice") or []]
+    at = next((k for k, x in enumerate(wire) if x == (FAULT_ID, arm["fault"])), None)
+    cmds = [h for i, h in wire[at + 1:] if i == VCM_ID] if at is not None else []
+    if not cmds or cmds[0] != arm["probe"]:
+        return None, "the witness does not show the 0x617 and then the 0x051"
+    answers = len(cmds) - 1
+    pages = [r for r in arm["reads"] if r.get("page")]
+    waiting = [r for r in pages if r["t_send"] < tf - 0.01 and r["t_recv"] > tf]
+    bounds = clock_bounds(pages)
+    if len(waiting) != 1 or bounds is None:
+        return None, "%d page requests waited at the 0x617" % len(waiting) if bounds else "no device time"
+    w = waiting[0]
+    made = w["uptime_ms"] / 1000.0 + bounds[1]
+    if w["t_recv"] >= tp or made < tf - 0.005:
+        return None, "the waiting page is not from the 0x617's pass: received %+.3f s, made by %+.3f s, the 0x051 at %+.3f s" % (
+            w["t_recv"] - tf, made - tf, tp - tf)
+    was = [r for r in pages if r["t_recv"] <= w["t_send"]]
+    nxt = [r for r in pages if r["t_send"] >= w["t_recv"]]
+    if not was or not was[-1].get("live") or was[-1].get("latched"):
+        return None, "not live before the 0x617"
+    if arm.get("control"):
+        if w.get("latched"):
+            return None, "latched with no fault sent: %s" % w.get("reason")
+        return ("answered", "the device answers the 0x051 after a 0x617 without the fault") if answers else (
+            "unanswered", "no answer to the 0x051 after a 0x617 without the fault")
+    named = lambda r: bool(r.get("latched")) and str(r.get("reason") or "").startswith(FAULT_REASON)
+    if answers:
+        return "late", "%d device 0x051 after the 0x051 that followed the fault frame" % answers
+    if named(w):
+        return "after", "the fault frame's own page is latched on it, %.3f s after the frame; no answer" % (w["t_recv"] - tf)
+    if w.get("latched"):
+        return None, "latched on another trip: %s" % w.get("reason")
+    if not nxt or not named(nxt[0]):
+        return None, "the page after the fault frame's is not latched on it: %s" % (
+            (nxt[0].get("latched"), nxt[0].get("reason")) if nxt else "no page",)
+    return "before", ("the fault frame's own page, %.3f s after the frame, is not latched, the next one is, and no "
+                      "answer" % (w["t_recv"] - tf))
+
+
+def order_of(order_arms, want):
+    """The order that the arms measured: "before" or "after" when at least `want` fault arms measured it and all
+    agree, and at least `want` control arms were answered and none was not; else None."""
+    got = [x["order"] for x in order_arms if x.get("order") and not x.get("control")]
+    ctl = [x["order"] for x in order_arms if x.get("order") and x.get("control")]
+    want = max(1, want)
+    if len(got) < want or len(set(got)) != 1 or got[0] not in ("before", "after"):
+        return None
+    return got[0] if ctl.count("answered") >= want and "unanswered" not in ctl else None
+
+
+def first_latched(reads, t_last):
+    """The first latched page asked for after the last VCM command, or None."""
+    return next((r for r in reads if r.get("latched") and r["t_send"] > t_last), None)
+
+
+def latch_item(arm, order=None):
+    """The latch item: latched within LATCH_MAX_S of the last VCM command. order: what the order arms measured."""
+    t_last, reads = arm["t_last_vcm"], arm["reads"]
+    first = first_latched(reads, t_last)
+    if first is None:
+        return "NOT AS SPECIFIED: never latched after the last VCM command"
+    before = [r for r in reads if r["t_send"] > t_last and not r.get("latched") and r["t_send"] < first["t_send"]]
+    hi = first["t_recv"] - t_last
+    lo = (before[-1]["t_send"] - t_last) if before else 0.0
+    if hi <= LATCH_MAX_S:
+        return "PASS: latched by %.3f s (bracket %.3f-%.3f s)" % (hi, lo, hi)
+    if lo >= LATCH_MAX_S:
+        return "NOT AS SPECIFIED: still unlatched at %.3f s (bracket %.3f-%.3f s)" % (lo, lo, hi)
+    straddle = "INCONCLUSIVE: the bracket %.3f-%.3f s straddles %.1f s" % (lo, hi, LATCH_MAX_S)
+    u = before[-1] if before else None
+    bounds = clock_bounds([r for r in reads if r.get("page")])
+    if order is None or u is None or bounds is None or not u.get("page") or u.get("uptime_ms") is None \
+            or first.get("uptime_ms") is None:
+        return straddle
+    gap = (first["uptime_ms"] - u["uptime_ms"]) / 1000.0
+    one_pass = PASS_GAP_S[0] <= gap <= PASS_GAP_S[1]
+    made_lo = lambda r: r["uptime_ms"] / 1000.0 + bounds[0] - t_last
+    if order == "before":
+        if not one_pass:
+            return straddle + ", and the two pages were made %.3f s apart, not one pass" % gap
+        by = u["t_recv"] - t_last
+        if by <= LATCH_MAX_S:
+            return ("PASS: latched by %.3f s, in the pass that made the last unlatched page (its copy comes before the "
+                    "trips; the next copy %.3f s later; bracket %.3f-%.3f s)" % (by, gap, lo, hi))
+        if made_lo(u) >= LATCH_MAX_S:
+            return "NOT AS SPECIFIED: latched no earlier than %.3f s (the last unlatched page's pass)" % made_lo(u)
+        return straddle
+    if made_lo(first) >= LATCH_MAX_S and one_pass:
+        return ("NOT AS SPECIFIED: latched no earlier than %.3f s: the pass before it made an unlatched page after its "
+                "trips (bracket %.3f-%.3f s)" % (made_lo(first), lo, hi))
+    return straddle
+
+
+def judge_arm(arm, order=None):
     """Verdicts for one arm record (see the module docstring). Times: host seconds
-    (perf counter) except the witness's, which are its own microseconds."""
+    (perf counter) except the witness's, which are its own microseconds. order: latch_item's."""
     v = {}
     sil = [f for f in arm["witness_silence"]]           # (t_us, id, dlc, hex), non-error frames in the silence
     others = sorted({"0x%03X" % f[1] for f in sil if f[1] not in DEVICE_IDS})
@@ -227,7 +371,7 @@ def judge_arm(arm):
                    "VOID: no answer to the last VCM command seen")
     payloads = arm["device_051_payloads_after_last_vcm"]
     t_last, reads = arm["t_last_vcm"], arm["reads"]
-    first = next((r for r in reads if r.get("latched") and r["t_send"] > t_last), None)
+    first = first_latched(reads, t_last)
     before = [r for r in reads if r["t_send"] > t_last and not r.get("latched") and (first is None or r["t_send"] < first["t_send"])]
     if stuck:
         times = arm["answer_copy_times"]
@@ -245,14 +389,7 @@ def judge_arm(arm):
     else:
         v["no051"] = ("PASS: one 0x051 payload after the last VCM frame, the answer" if len(payloads) <= 1 else
                       "NOT AS SPECIFIED: %d distinct device 0x051 payloads after the last VCM frame" % len(payloads))
-    if first is None:
-        v["latch"] = "NOT AS SPECIFIED: never latched after the last VCM command"
-    else:
-        hi = first["t_recv"] - t_last
-        lo = (before[-1]["t_send"] - t_last) if before else 0.0
-        v["latch"] = ("PASS: latched by %.3f s (bracket %.3f-%.3f s)" % (hi, lo, hi) if hi <= LATCH_MAX_S else
-                      "NOT AS SPECIFIED: still unlatched at %.3f s (bracket %.3f-%.3f s)" % (lo, lo, hi) if lo >= LATCH_MAX_S else
-                      "INCONCLUSIVE: the bracket %.3f-%.3f s straddles %.1f s" % (lo, hi, LATCH_MAX_S))
+    v["latch"] = latch_item(arm, order)
     back = [r for r in reads if arm["t_reopen"] <= r["t_send"] and r["t_recv"] <= arm["t_keyoff"]]
     unl = [r for r in back if r.get("page") and not r.get("latched")]
     resumed = arm["diag_after_reopen_not_stuck"]
@@ -399,6 +536,7 @@ class Player(threading.Thread):
         self.stop_flag = threading.Event()
         self.stop_at_vcm = threading.Event()
         self.last_vcm = None            # (perf after send, payload hex)
+        self.next_vcm = None            # the slice's 0x051 after that one (the order arms' probe)
         self.sent = self.fail = 0
         self.keys_sent = []             # (perf, decoded key)
         self.vcm_payloads = set()
@@ -418,7 +556,7 @@ class Player(threading.Thread):
         base = 0.0
         span = self.stim[-1][0] if self.stim else 1.0
         while not self.stop_flag.is_set():
-            for rel, arb, data in self.stim:
+            for k, (rel, arb, data) in enumerate(self.stim):
                 if self.stop_flag.is_set():
                     return
                 target = t0 + base + rel
@@ -436,6 +574,7 @@ class Player(threading.Thread):
                     self.vcm_payloads.add(bytes(data).hex())
                     if self.stop_at_vcm.is_set():
                         self.last_vcm = (time.perf_counter(), bytes(data).hex())
+                        self.next_vcm = next((bytes(d) for _, i, d in self.stim[k + 1:] + self.stim[:k] if i == VCM_ID), None)
                         self.stop_flag.set()
                         return
             base += span
@@ -724,7 +863,57 @@ def run_arm(n, kv_open, pc_wit, LF, stim, kf, a):
     return arm
 
 
-def rejudge(path):
+def run_order_arm(n, control, kv_open, pc_wit, LF, stim, kf, a):
+    """One order arm (module docstring): the record judge_order reads."""
+    import can
+    arm = {"n": n, "control": control}
+    fault = bytearray(next(d for _, i, d in stim if i == FAULT_ID))
+    if not control:
+        fault[7] = FAULT_B7
+    send = lambda i, d: kv.send(can.Message(arbitration_id=i, data=bytes(d), is_extended_id=False))
+    poll = Poller(LF, a.poll_hz)
+    LF.dev_post("/gen_inhibit_set?mode=0")
+    time.sleep(0.5)
+    kv = kv_open()
+    try:
+        poll.start()
+        LF.dev_post("/gen_inhibit_set?mode=3")
+        t_arm = time.perf_counter()
+        while time.perf_counter() - t_arm < DRIVER_WAIT_S and not (poll.reads and poll.reads[-1].get("state") == "running"):
+            time.sleep(0.02)
+        pl = player_start(kv, stim, kf, "nonode order")
+        while time.perf_counter() - t_arm < 15 and not (poll.reads and poll.reads[-1].get("live")):
+            time.sleep(0.05)
+        time.sleep(1.0)
+        last = pl.stop_after_vcm()
+        sent = pl.sent
+        if last:
+            time.sleep(FAULT_AT_S / 2)          # the slice's own frames are off the wire and read: the mark is after them
+            w0 = pc_wit.mark()
+            time.sleep(max(0.0, last[0] + FAULT_AT_S - time.perf_counter()))
+            send(FAULT_ID, fault)
+            arm["t_fault"] = time.perf_counter()
+            time.sleep(max(0.0, last[0] + PROBE_AT_S - time.perf_counter()))
+            send(VCM_ID, pl.next_vcm)
+            arm["t_probe"] = time.perf_counter()
+            sent += 2
+        time.sleep(1.0)
+        arm.update(t_last_vcm=last[0] if last else None, fault=bytes(fault).hex(),
+                   probe=pl.next_vcm.hex() if pl.next_vcm else None)
+        if last:
+            arm["wire_after_slice"] = [(m[2], m[4]) for m in pc_wit.since(w0) if not m[5]]
+        arm["echoes_slice"] = _kb(None).drain_stop(kv, sent, "nonode order")
+        LF.dev_post("/gen_inhibit_set?mode=0")
+    finally:
+        poll.stop.set()
+        if poll.ident:
+            poll.join(10)
+        kv.shutdown()
+    arm["reads"] = poll.reads
+    return arm
+
+
+def rejudge(path, order_path=None):
     """--rejudge <nonode_bench_<stamp>.json>: run_verdict again over the record's stored arms,
     with the run's own --arms, and write <stem>_rejudged.json beside it. The record itself is
     not changed, and the arms' own verdicts (judge_arm) are taken as stored. For a record made
@@ -732,14 +921,27 @@ def rejudge(path):
     with open(path, encoding="utf-8") as fh:
         rec = json.load(fh)
     want = (rec.get("args") or {}).get("arms", 3)
+    order = None
+    if order_path:          # the latch item again, with the order another run's order arms measured
+        with open(order_path, encoding="utf-8") as fh:
+            orec = json.load(fh)
+        order = order_of(orec.get("order_arms") or [], (orec.get("args") or {}).get("order_arms", ORDER_ARMS))
+        for x in rec["arms"]:
+            x["verdicts"]["latch"] = latch_item(x, order)
+            x["kind"], x["passed"] = arm_verdict(x["verdicts"])
     out = {"rejudged_from": os.path.basename(path), "rejudged_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
            "rule": "run_verdict without the trip comparison (spec 12.4: the trip is recorded, not judged)",
+           "order": order, "order_from": os.path.basename(order_path) if order_path else None,
            "want_main_arms": want, "verdict_before": rec.get("verdict"),
            "verdict": run_verdict(rec["arms"], want),
            "arms": [{"n": x.get("n"), "kind": x["kind"], "passed": x["passed"],
                      "trip": (x.get("recorded") or {}).get("trip"), "latch": x["verdicts"].get("latch")}
                     for x in rec["arms"]]}
     dst = os.path.splitext(path)[0] + "_rejudged.json"
+    if order_path:
+        print("order: %s (%s)" % (order, out["order_from"]))
+        for x in out["arms"]:
+            print("arm %s: %s  latch %s" % (x["n"], x["kind"], x["latch"]))
     with open(dst, "w", encoding="utf-8") as fh:
         json.dump(out, fh, indent=1)
     print("verdict: %s (was %s); wrote %s" % (out["verdict"], out["verdict_before"], dst))
@@ -748,12 +950,13 @@ def rejudge(path):
 
 def main():
     if sys.argv[1:2] == ["--rejudge"]:
-        return rejudge(sys.argv[2])
+        return rejudge(sys.argv[2], sys.argv[4] if sys.argv[3:4] == ["--order"] else None)
     ap = argparse.ArgumentParser()
     ap.add_argument("--termination", required=True, help="where the CAN1 terminators are, as read on the bench")
     ap.add_argument("--man-sha", required=True, help="wican_man's elf_sha256 (64 hex), for wican_reboot.py")
     ap.add_argument("--arms", type=int, default=3)
     ap.add_argument("--max-arms", type=int, default=6)
+    ap.add_argument("--order-arms", type=int, default=ORDER_ARMS)
     ap.add_argument("--live-s", type=float, default=5.0)
     ap.add_argument("--silence-s", type=float, default=3.0)
     ap.add_argument("--back-s", type=float, default=3.0)
@@ -796,10 +999,23 @@ def main():
 
         def kv_open():
             return replayer_open(inno)
+        rec["order_arms"] = []
+        for n in range(1, 4 * a.order_arms + 1):            # fault and control in turn
+            arm = run_order_arm(n, n % 2 == 0, kv_open, wit, LF, stim, kf, a)
+            arm["order"], arm["why"] = judge_order(arm)
+            rec["order_arms"].append(arm)
+            print("order %d%s: %s  %s" % (n, " control" if arm["control"] else "", arm["order"], arm["why"]))
+            sys.stdout.flush()
+            done = [sum(1 for x in rec["order_arms"] if x["order"] and x["control"] == c) for c in (False, True)]
+            if min(done) >= a.order_arms:
+                break
+            time.sleep(2.0)
+        rec["order"] = order_of(rec["order_arms"], a.order_arms)
+        print("the page's copy and the trips of one pass: %s" % (rec["order"] or "not measured"))
         main_done = 0
         for n in range(1, a.max_arms + 1):
             arm = run_arm(n, kv_open, wit, LF, stim, kf, a)
-            arm["verdicts"] = judge_arm(arm)
+            arm["verdicts"] = judge_arm(arm, rec["order"])
             kind, ok = arm_verdict(arm["verdicts"])
             arm["kind"], arm["passed"] = kind, ok
             rec["arms"].append(arm)
