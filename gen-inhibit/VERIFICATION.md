@@ -6716,6 +6716,51 @@ classified; the refusal proof), and shared/tools R17, R20, R21, R29 and R30.
   tool's output), `emulated/` (the emulated run's console), `host/` (the
   host rerun and its command), `harness/` (the suite's mutant run).
 
+### The release build and the refusal proof (tester, 2026-12-31, `be9b071e`)
+
+**The release image of `man` on `gen-inhibit/main` `be9b071e`, its build checks and the refusal proof -- tester, 2026-12-31,
+12:55 to 13:12. Result: PASS.** The reviewer's go of 2026-12-31 for the final run on the WiCAN OBD. The bench half is the 12.4 entry
+"The final run on the WiCAN OBD". Sections: spec 12.3 item 3, and shared/tools R17, R20, R21, R29 and R30.
+
+- **The release build:** shared/tools `2026.12.29.4`, ESP-IDF v5.4.2, in the clean worktree `gen-inhibit-tester-prod-be9b071e`: exit 0, clean
+  at the end. Image hash `c7fdb69cee6077408084c9d76d014e49a23cc8787057284437e1d2277fe49608`, 1,020,544 bytes, code hash `0f976c97dd88...`, the
+  same as `60d6cfdb`'s and `b217a80f`'s. The record is in `firmware/builds/gen-inhibit/`.
+- **It is byte for byte the bench images `man` and `man2`,** so a bench result on `man` is a result on the release image. Its bootloader is the
+  board's (`a2a167d2...`).
+- **The test images:** all 23 variants of the OBD exit 0, each names `be9b071e`:
+
+  | Variant | Image hash | Code hash |
+  |---|---|---|
+  | `man`, `man2`, release | `c7fdb69c...` | `0f976c97dd88` |
+  | `autopassive` | `f9da44b8...` | `aad839a33cb2` |
+  | `autoarm` | `852b8129...` | `d66879fae061` |
+  | `abortarb` | `3d0833fb...` | `1e8fc7bf7dcb` |
+  | `rt` | `b743d5d0...` | `23c3ef648a57` |
+  | `rxq` | `e77eb9df...` | `e52244c517d9` |
+  | `txabort` | `114a204e...` | `dbd2c208ffb4` |
+  | `abortwin` | `4e183604...` | `52671e76b110` |
+  | `forceinh` | `7769ed2b...` | `b02da8ef4a98` |
+  | `flt` | `48197fd9...` | `ca1cc135e1db` |
+
+  The other 12 are in `builds/images.txt`.
+- **For the truck:** `man`, `autopassive` and `autoarm` (1,020,560 bytes each for the last two) are in `firmware/builds/gen-inhibit/` under their
+  image hashes, with their lines in `SHA256SUMS` (`sha256sum -c`: all OK).
+- **The build checks,** in the order of `firmware/README.md`: `build_output.py` exit 0, 66 rows ok, none without a reference; `scope --release`,
+  `options`, `switches`, `board` and `pins` PASS. The three worktrees were clean after them.
+- **The refusal proof** (`test_refusal_pairs.py`, `man` against 17 test images and one control; `pro_meas` of the WiCAN Pro for the switch
+  `GI_INSTRUMENT_BENCH`): PASS, 128 rows ok.
+- **Can-fail:** `build_checks_stock_mutants.py --pairs` on the same images: 20 of 20 killed by a check, the control passes.
+- **The emulated suite,** `gen-inhibit-emulated_20261231T132322_d494` (13:23 to 13:35): H PASS (31 steps, 86 goldens), B15host PASS, C2scan PASS (4 of
+  4); C1C7 and C3 are the declared skips.
+  - The run before it, `78ee`, has the same two passes, and C2scan FAIL: the harness did not find the pinned tooling beside its throwaway
+    worktree, so nothing was configured. Fixed in `aaeff6ed` with a test that fails without it (55 ok, 21 of 21 mutants killed).
+- **The host tests on `be9b071e`:** `run_spec_shim.py` PASS on `wican_v3` and on `wican_pro` (exit 0 each).
+- **The suite's own test:** PASS, 644 ok, 0 FAIL, on `aaeff6ed`, `b04930cf`, `814fdfb4`, `b24a446b` and `3c8affff`. Its mutants on `aaeff6ed`: 278 of
+  278 killed, the control passes.
+- **Not a result:** the first build of `pro_meas` failed on a lock of the component manager's cache, because three builds started at the same
+  time. Built again: exit 0.
+- **Run files:** `runs/prod_be9b071e/` (README): `builds/`, `build_checks/`, `emulated/`, `host/`, `harness/`.
+
 ## 12.4 Required tests
 
 **B11raw and B21 under the wording of 2026-11-19 -- tester, 2026-11-19, harness topic (E) on
@@ -15916,6 +15961,195 @@ the test build, by the rules of 2026-12-31 (user, Q201, Q202), with no web traff
 - **What it does not show:** nothing is from the WiCAN Pro. `rt` and `rxq` were not built for this commit. The code hash
   is not that of `a309c337`, so the restart with traffic and the receive backlog are not shown for this code. They are left to the full suite.
 - **Run files:** `runs/obd_candidate_60d6cfdb/` (README).
+
+### The final run on the WiCAN OBD (tester, 2026-12-31, `be9b071e`)
+
+**Result: PASS, with the re-runs below. No check shows the device against the spec.** The gen-inhibit reviewer's go of 2026-12-31. The images and the
+emulated run are the 12.3 entry "The release build and the refusal proof".
+
+- **The full run:** `gen-inhibit-bench_20261231T134005_dc15`, 13:40:05 to 18:34:20, harness `aaeff6ed`. 61 results: PASS 55, FAIL 4 (B20, FC, B19absent,
+  B6), INCONCLUSIVE 1 (NONODE), NOT-RUN 1 (B27, the declared skip; its bench part is step 3 below).
+- **The re-runs:** `gen-inhibit-bench_20261231T183441_06d2`, 18:34:41 to 19:46:46, harness `3c8affff`, the same images. 9 results: PASS 7, VOID 1 (B20, one
+  case without a verdict), INCONCLUSIVE 1 (B6, one arm with a short stimulus), FAIL 0.
+- **The harness `3c8affff`** is `aaeff6ed` with `b04930cf` (B20 and FC), `814fdfb4` (NONODE), `22c32add` (the page copy's limit), `b24a446b` (B19absent) and
+  B6's rule.
+- **Boards:** the WiCAN OBD `wican_v3`, 12 V and 0.2 A from the bench supply, its USB without 5 V. At the start and the end of `dc15` it read `c7fdb69c`,
+  mode 0, not latched. The X2 read `756d6714` at the end.
+- **Resource record over `dc15`** (`bench/resource_run_dc15.txt`): bench.slice 1.2 cores on average, 8.2 at most; CPU pressure 0.2 %, 2.7 % at most; memory
+  and IO pressure 0.0 % on average; longest gap of the logger 5.8 s. No failure below was starved.
+- **Over `06d2`** (`bench/resource_run_06d2.txt`) another project's simulator suite ran in the same slice: 6.4 cores on average, CPU pressure 10.6 %, 22.5 %
+  at most, no memory or IO pressure.
+
+**B20, FC, NONODE, B19absent and B6 were not PASS in the full run `dc15`.** Each is shown with its first result, its cause and its later result.
+
+- **B20: FAIL in `dc15`,** 37 of 39 AS SPECIFIED (14:32 to 14:59, harness `aaeff6ed`).
+  - Observed: `gate-gen-running` and `gate-vcm-torque` failed one row, "`arm_block` names the reason". The reason was right on each page while the
+    stimulus ran. Two pages, at 14.7 s and 16.7 s, read `no_fresh_cmd`. The stimulus had ended at 12.5 s.
+  - Spec: section 7 condition 1. 0.5 s after the last `0x051`, `no_fresh_cmd` is the right reason. The device was as specified on these pages.
+  - Cause: a harness fault. The judge took its pages up to the end of the recording. The recording ran 5.3 s past the stimulus, where the runs of
+    2026-12-16 and 2026-12-17 had 0.9 to 1.1 s. The tool read the page 19 times after the stimulus, and on a silent bus each read waits for the
+    worker's next pass (section 11, Q165).
+  - The resource record over 14:48:20 to 14:50:30 is clean.
+  - Fix: `b04930cf`. The reason is judged up to the stimulus's last frame, and the end page is one read (the gen-inhibit reviewer, 2026-12-31). Test
+    302 checks, 0 failed; its six mutant scripts kill all.
+  - Judged again from the record with `b04930cf`: both cases AS SPECIFIED. As the control, seven gate records of `1fe2` and `196a` keep their result.
+  - Run again on the bench with `3c8affff` (`06d2`, 18:36 to 18:59): VOID, 38 of 39 AS SPECIFIED, `gate-gen-running` and `gate-vcm-torque` among them.
+    - `rekey-long` INCONCLUSIVE: the precondition "0x051 attribution unambiguous" was not met. 1 of 94512 sends had two candidate wire frames within the
+      residual 0.0099 s. All 11 checks of the case passed. This is the shape of `0b9a`, `575b` and `1fe2`, which the user ruled not a finding
+      (2026-11-03). In `dc15` the case was AS SPECIFIED.
+    - The resource record over the case: CPU pressure in bench.slice 14.2 %, 21.6 % at most, against 0.1 % in `dc15`'s window. Unclear, so the case ran
+      again.
+    - `rekey-long` again, alone, with `3c8affff` (19:47 to 19:51): AS SPECIFIED. 11 of 11 checks, 0 pairs within the residual. Record:
+      `after/interlock_rekey-long_20261231T194734.json`.
+- **FC: FAIL in `dc15`,** 3 of 4 AS SPECIFIED (to 15:02, harness `aaeff6ed`). `gate-no-0x5A0` failed the same row, on two pages of the same kind, for the
+  same cause. The resource record is clean. Judged again with `b04930cf`: AS SPECIFIED. Run again with `3c8affff` (`06d2`, to 19:01): PASS, 4 of 4.
+- **NONODE: INCONCLUSIVE in `dc15`** (16:05 to 16:07, harness `aaeff6ed`). All items of its three arms passed, but one: the latch time of arm 1.
+  - Observed, from the last VCM `0x051`: arm 1 latched on "bus lost". The page made at 0.59 to 0.61 s read not latched, and the page made at 0.79 to
+    0.81 s read latched. The bracket was 0.409 to 0.815 s. Arms 2 and 3 latched on the error-frame rate, by 0.610 s and 0.629 s.
+  - Spec: the 12.4 row's limit is 0.7 s.
+  - Cause: a silent bus's page is answered once per worker pass, every 200 ms (section 11, Q165). On 2026-12-16 the brackets were 0.08 to 0.10 s wide.
+  - The resource record is clean.
+  - **The order of one pass, measured** with `3c8affff` (the order arms are `814fdfb4`'s): does a pass copy the page before or after it judges the trips?
+    Fault arms: 3 of 3 "before". The page of the fault frame's pass, 0.011 to 0.019 s after the frame, read not latched. The next page read latched on
+    trip 1. The device did not answer the `0x051` that followed. Control arms, with no fault: the device answered in 3 of 3. Record: `06d2`,
+    `man_held/NONODE/nonode_bench_20261231T190250.json`.
+  - **Judged again** from `dc15`'s record with that order (`--rejudge --order`, `3c8affff`): PASS. Arm 1 latched by 0.612 s, in the pass that made the last
+    unlatched page. Arms 2 and 3 keep their result. Record: `bench/nonode_bench_20261231T160514_rejudged.json`.
+  - Run again on the bench with `3c8affff` (`06d2`, 19:02 to 19:05): PASS. Arm 1 latched by 0.617 s (bracket 0.211 to 0.617 s). Arms 2 and 3 latched by
+    0.610 s and 0.614 s, in the pass that made the last unlatched page. All three on "bus lost".
+  - Can-fail: a model of a device that judges one pass late shows the same pages, and is caught by its answer. A record with the latch one pass later is
+    NOT AS SPECIFIED. Pages more than one pass apart stay INCONCLUSIVE. Test 157 ok, 0 FAIL; mutants 97 of 97.
+- **B19absent: FAIL in `dc15`** (16:48 to 16:54, harness `aaeff6ed`), one row, `RESTART_GUARD_TEST`, in both of its runs. The other six switches and
+  B19page pass.
+  - Observed: `POST /gi_quiesce?crash=illegal`, sent while live, and `GET /gi_quiesce` both answered 404. The device did not reset and kept running.
+  - Spec: the 12.4 row on test-only features. This is what it asks for.
+  - Cause: a harness fault. Since `49b4e011` the crash tool records the refused request as `OSError('HTTP 404')`. `test_only_inert.py` did not read that
+    form, and it counted a request with no status as the effect.
+  - The resource record over 16:48:30 to 16:54:50 is clean.
+  - Fix: `b24a446b`. That form is read, and a request with no status is undetermined, which never passes. The test passes; mutants 18 of 18, 4 of 4 and
+    8 of 8.
+  - Judged again from the record with `b24a446b`: every row PASS. Controls: the `present` row on `rt` of `dc15`, and the records of `1fe2`, keep their
+    result.
+  - Run again on the bench with `3c8affff` (`06d2`, to 19:11): PASS, all seven absent, and B19page PASS.
+- **B6: FAIL in `dc15`,** 7 of 10 arms PASS over 5 runs (17:04 to 17:14, harness `aaeff6ed`). Trip 6 at the threshold, spec section 7.
+  - Observed: in `n200_lead1.5` arm 0 and `n200_lead8.5` arm 1 a witness saw 200 error events within 9.504 s, the device's `err_n` reached 199, and
+    trip 6 did not latch. In `n200_lead8.5` arm 0 the two witnesses saw 199 events at most, `err_n` reached 200, and trip 6 latched. In every arm trip 6
+    latched if and only if `err_n` reached 200.
+  - The resource record over 17:04:55 to 17:14:20 shows no shortage in bench.slice (CPU pressure 0.6 % on average, 1.8 % at most; no memory pressure).
+  - Where the pulses fell: the device missed 5 pulses in the ten arms. At each of these places the PCAN reports a form error in the end of frame of a frame
+    that it was sending, and the Kvaser saw no error. Of 1995 pulses 24 fell in that field, and the Kvaser missed 5 of them: the same 5. In `lead8.5`
+    arm 0 the pulse that no witness saw fell at the end of a `0x051` of the device, and that frame is on the wire twice, 171 us apart.
+  - The reading (the gen-inhibit reviewer, 2026-12-31): in CAN, a dominant last bit of the end of frame is an error for the frame's sender only. Spec 7
+    counts an error event from an error interrupt of the device's own controller, so such a pulse counts for the device only if the device is the sender.
+  - Of the 5 PCAN frames, 3 are on the wire twice, 256 us apart, as a frame sent again after an error is. **Two are not:** pulse 67 of `n200_lead1.5`
+    arm 0 and pulse 182 of `n199_lead5` arm 1 (counted from 0). This has no explanation. For these two, only the PCAN's position and the Kvaser's missing
+    error support the reading.
+  - Rule: `3c8affff` (the reviewer, 2026-12-31). The harness works out from the witnesses the least and the most that the device may count. If 200 lies
+    between them, trip 6 must latch if and only if `err_n` reaches 200, and `err_n` must reach the least. A pulse that no witness saw counts only if the
+    device's frame is on the wire twice. At least one arm per lead must have a least count of 200.
+  - Judged again from the record with `3c8affff`: the three arms PASS, the other seven keep their result. Lead 8.5 has no arm with a least count of 200, so
+    this does not close it. Control: the ten arms of `196a` keep their result.
+  - Run again on the bench with `3c8affff` (`06d2`, 19:12 to 19:43): INCONCLUSIVE, 9 of 10 arms PASS. No arm FAILs.
+    - **Lead 8.5: both arms PASS.** Arm 0: 200 of 200 events, a least count of 200, latched. Arm 1: the witnesses saw 200 events, 3 of them at the end of
+      frames that the PCAN sent (pulses 76, 122 and 191), and the Kvaser missed the same 3. The device may count 197 to 200. `err_n` stopped at 197 and
+      trip 6 did not latch.
+    - Lead 1.5 and lead 5 with 200 pulses: 4 of 4 PASS, each latched. `n199_lead1.5`: 2 of 2 PASS. `n199_lead5`: arm 0 PASS.
+    - `n199_lead5` arm 1 INCONCLUSIVE: in each of its three tries 1 to 3 of the 199 pulses gave no error frame at any witness, so the stimulus was short. No
+      try latched. In `dc15` this arm got 199 of 199 and PASSed.
+    - 9 tries came out short, against 1 in `dc15`. CPU pressure in bench.slice was 11.8 % on average, against 0.6 %. No cause is claimed.
+  - So B6 closes as the gen-inhibit reviewer asked (2026-12-31): on the new judgement of `dc15` and on the new lead 8.5 arms.
+  - Can-fail: the judge's test 184 ok, 0 FAIL. Mutants: position in the frame 89 of 89, the arms' rulings 67 of 67, the counts and the reset 106 of 106.
+- **Not a result:** run `8693` (13:35) stopped before any check, because its start line had no path to the X2's identify module. All 57 checks NOT-RUN.
+- **The harness's mutant script for the witnesses** (`test_busywait_witnesses.py --mutants`) had no control run. With a pinned package missing, it reported
+  49 of 49 killed. It has one control per case since `b04930cf`; 49 of 49 with the controls passing.
+
+**Passes** (`dc15`, harness `aaeff6ed`)
+- **B1 (3.2):** 20 of 20 refused and counted. **B2 (5):** 6 arms as specified, X2 frames 0. **B24 (4.1):** 22 arms as specified, 1 RESPOND arm with no device
+  frames. **B4:** 6 of 6.
+- **B3:** 20 arms, stale 0. Recorded, not judged, the first answer after the POST: OFF 1571.2 to 1571.4 ms, OBSERVE 28.4 to 36.0 ms, RESPOND 33.8 to
+  51.6 ms, PASSIVE 36.0 to 46.3 ms.
+- **B11:** 6 arms as specified, `tx_ok` agrees with every INHIBIT span. **B11raw:** 12 of 12 POSTs in the request-to-reply window (21.1 to 64.9 ms), 3 NOT
+  APPLICABLE. **B13:** 8 arms, booking 8 of 8.
+- **B15 (10):** 3 adapters on the segment. **B16 (11):** 360 polls, 0 unanswered. **B17a, B17b, B18:** the page and the diag frames name `c7fdb69c`
+  (`e77eb9df` on `rxq`).
+- **HOLD (6.7):** 9 of 9. **HOLDflash, HOLDcanfail:** PASS. **B25 (7.1):** 0 of 18211 frames against rule 1; gate open 203.483 s, resumed 203.849 s.
+  **B21 (9.3):** both guards hold, 20 of 20 and 20 of 20.
+- **B28:** 30 disarms from live INHIBIT, 0 bus errors. **B29:** 5 of 5 parts; the three settings restored to `500K`, `normal`, `AP`; the page answered
+  11.47 s after the store; live 1.64 s after the arm, 300 answers in 3 s, 0 error frames.
+- **DECIDE (11), 600 s per mode:** INHIBIT +60368, `max_us` 320. PASSIVE +60346, `max_us` 360. On `1fe2` they were 1138 and 1073. **F4, F4arms:** PASS.
+- **B9:** 9 bursts, 281 witness error frames, trip 6 latched. **B14:** 5 mode checks, mode 0 at the end.
+- **B12 (`rt`):** 7 of 7 cycles, 0 error frames; SW boot 2.314 to 2.349 s, PANIC 0.611 to 0.617 s. **B23 (`txabort`):** contend 73 aborted, 3 no effect, 2
+  lost then aborted; retry 78 of 78 free, 0 on the wire. **F5unacked, abortwin:** PASS.
+- **forceinh, FORCEreplay, FCforce:** PASS. **B26 (`rxq`):** backlog 2, 2 and 3 at most. **B19present:** five of five. **B19page:** `c7fdb69c`.
+- **B5:** 200/s 3 of 3, 500/s 9 of 9. **B7:** 3 of 3. **B8:** train 3 of 3; the control INCONCLUSIVE, as in the baseline. **B10:** 3 of 3 judged arms.
+- **B22 (X2 `slcan`):** both arms 8842 answers, 0 `tx_fail`, 0 error frames; response 581 and 582 us on average, 966 and 980 us at most.
+- **The auto-arm build (`autoarm`):**
+  - A1, 5 power-ons: OUT1 to live 2.047 to 2.054 s, boot to live 1.646 to 1.653 s.
+  - A1r, 5 restarts: POST to boot 2.278 to 2.328 s, boot to live 1.646 to 1.714 s.
+  - A2, 3 cycles: live 0.993 to 0.994 s after condition 2.
+  - A3, 16 of 16: live at the offsets -3 to 3 s, never live at 6, 7 and 9 s.
+  - B, 2 cycles: armed after the restart, never live, 0 device `0x051`.
+  - A4, 4 cycles: boot to live 1.559 s and 1.633 s on the first boot after an OTA load; both otadata entries read VALID.
+- **upload_cut (12.4, "a power cut during an OTA upload"):** C1r and C1 PASS.
+  - C1r: the upload killed at 564872 of 1125266 bytes, then a restart. The image that ran before ran again 8.8 s later, reset reason SW.
+  - C1: the power cut at 281576 and at 848168 bytes, 3.0 s off. The image that ran before ran again 6.4 s and 6.3 s after the power-on, reset reason
+    POWERON.
+  - After each cut the next two uploads each ran. Recorded, not judged: the longest ACK stall was 0.402 to 1.528 s (limit 2.0 s). On `1fe2` the most was
+    0.929 s.
+- **CEIL (11, 1600 us):** `decide` at most 564 us in INHIBIT (8374 pages) and 440 us in PASSIVE (131 pages). On `1fe2` they were 1364 and 1073.
+
+**The steps after the suite** (harness `3c8affff`, the X2 held, 19:52 to 20:47, in the reviewer's order of 2026-12-31: 3, 4, 5, 7, 6)
+- **Step 3, the rollback rehearsal (9.1, B27): PASS.** The console was stored only in its filtered form.
+  - Control: the OTA load of `c7fdb69c` over `rxq` gave one boot, and a restart after 293 s kept it.
+  - Fault: `flt` (`48197fd9`) booted with its gate armed (`PENDING_VERIFY`, 60000 ms), and the Wi-Fi part was made to fail. The next boot came 60.4 s later,
+    on `c7fdb69c`.
+  - Restore and verify: PASS. The bootloader at 0x0 is the build's.
+- **Step 4, key off and key on with mode 3 set (`man`, `evap_start_bench.py --case rekey`): PASS, 3 of 3.** Times from the key-on edge:
+
+  | Capture | Live | First engine request | Margin | Requests answered |
+  |---|---|---|---|---|
+  | short | 1.532 s | 3.783 s | 2.251 s | 85 of 85 |
+  | 2026-12-06 | 1.532 s | 6.503 s | 4.970 s | 85 of 85 |
+  | 2026-12-07 | 1.557 s | 6.875 s | 5.318 s | 80 of 80 |
+
+- **Step 5, the cold start (`autoarm`, `evap_start_bench.py --case cold`): PASS.** Times from the capture's first frame:
+
+  | Capture | Power on | Live | First engine request | Margin |
+  |---|---|---|---|---|
+  | short | 1.48 s before | 1.555 s | 2.710 s | 1.155 s |
+  | 2026-12-06 | 1.48 s before | 1.574 s | 5.430 s | 3.856 s |
+  | 2026-12-07 | 1.48 s before | 1.566 s | 5.797 s | 4.231 s |
+  | short | at the first frame | 1.957 s | 2.710 s | 0.753 s |
+  | 2026-12-06 | at the first frame | 1.975 s | 5.430 s | 3.455 s |
+  | 2026-12-07 | at the first frame | 2.070 s | 5.797 s | 3.727 s |
+
+  The first three must pass. The last three are harder than the truck and are recorded only (the gen-inhibit reviewer, 2026-12-31). All requests were
+  answered in all six.
+- **Step 7, the update from the truck's image: PASS.**
+  - The board ran `59852ead` (`77397279`, mode 4, not latched), kept over a restart. The OTA load of the release `c7fdb69c` took at the first try, and the
+    release stayed after a restart.
+  - The bootloader at 0x0 is the build's (`a2a167d2`), the partition table matches, and the running otadata entry reads VALID.
+  - **The page's copy (11): PASS.** The limit is 100 us, the median of 200 copies (spec `46447a49`; user, 2026-12-31, Q212; it was 50 us). The code is
+    `be9b071e`. The tool is `22c32add`'s, mutants 12 of 12. OFF: 37, 37 and 37 us. INHIBIT, on the full replay: 44, 44.5 and 46.5 us. The longest single
+    copy was 75 us.
+  - The three replays: 8842 answers each, late 0, double 0, 0 error frames.
+  - Recorded, not judged: the page's `response` reached 106687 us and 92177 us in two of the replays. The sender paused for about 0.1 s at 21.9 s. On the
+    wire each answer there came within 0.6 ms of its `0x051`. Spec 11 says that the device's own figure ends when the device sees the completion, at its
+    next loop.
+  - After the last replay the page read latched, "bus lost". That is spec 7 for a bus that stops. A restart cleared it (20:39: `c7fdb69c`, mode 0, not
+    latched).
+- **Step 6, `autopassive` `f9da44b8` over the release: PASS.**
+  - The OTA load took at the first try, and the image stayed after a restart. It runs from `ota_1` (state VALID). The release stays in `ota_0`.
+  - Three cold starts on the replay (`autopassive_check.py`): PASS, 3 of 3. Boot 0.399 to 0.401 s after the power-on. Mode 4 on all 189 page reads. 186 of
+    them would be live. 0 `0x051` of the device. All five diag pages, 0 undecodable, each naming `f9da44b8`.
+  - `autoarm_boot_to_live.py` prints "NOT as specified: never live" for these starts. That judgement is for the auto-arm image. `autopassive` must never go
+    live.
+- **The board's end state, read from its page at 20:47:30:** `elf_sha256` `f9da44b8`, `boot_sha256` `a2a167d2`, mode 4, nothing latched, not disabled. The
+  supply was switched off at 20:47:42 and read back 0.0 V.
+
+- **What it does not show:** nothing is from the WiCAN Pro.
+- **Run files:** `runs/prod_be9b071e/` (README), `runs/chain/gen-inhibit-bench_20261231T134005_dc15/` and
+  `runs/chain/gen-inhibit-bench_20261231T183441_06d2/`.
 
 ## 13 Known not to be implemented
 
