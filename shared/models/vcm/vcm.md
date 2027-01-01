@@ -254,10 +254,10 @@ The model reads its dwells from `charge_reference.json`. `pins.json` and
 
 ## Checks against real data
 
-Commit `8e99668c`, 2026-12-28. The run files are in reverse-it (see
-`../fidelity/README.md`, "Results"). `fid-vcm-reaction` and `fid-evap-ceiling` are new
-there. The other checks gave the figures that they gave at `200c24c6`, but for B3's
-ramp start, 0.01 s later.
+Commit `f607e679`, 2026-12-31. The run files are in reverse-it (see
+`../fidelity/README.md`, "Results"). The figures are those of `8e99668c`, but for EC's Low
+Power, 0.01 s sooner. The session after a replug is judged with the BMS, by
+`fid-bms-closing` (`../bms/bms.md`).
 
 | Check | Result | Run file |
 |---|---|---|
@@ -266,7 +266,7 @@ ramp start, 0.01 s later.
 | `fid-above-ceiling-start` (AC) | **PASS.** An 83 % start with `evap`, the handle pulled at the capture's time. Low Power comes 3.16 s after CHARGER, band 3.102 to 3.202. All 143 setpoints from the CHARGER to the hold's end are 0.0 A, as the capture's 142 are. The hold goes to STAND_BY, not back to CHARGER. | `fid-above-ceiling-start.txt` |
 | `fid-vcm-pages` (PG) | **PASS.** Three sessions: a handle pull and a charger's stop in CHARGER mode, and a handle pull out of the hold. All 6 bursts are 62 frames, band 55 to 64. After a burst comes one page 03.00, and page 01 0.10 s after the last page 00, band 0.079 to 0.112. Each stop sends the captures' pages in the captures' order, with each page's frames in their range. STAND_BY comes 0.65, 0.65 and 0.25 s after the flow drop. Low Power goes out again 18 times before the pull out of the hold, band 14 to 18. | `fid-vcm-pages.txt` |
 | `fid-vcm-reaction` (ER) | **PASS.** Three sessions: a handle pull in CHARGER mode, one out of the hold, and a charger fault. The flow drop comes after the charger left state 12: source 11 at 1.0 s twice, band 0.767 to 1.305 (18 endings); source 3 at 0.5 s, band 0.178 to 0.710 (24 endings). At the 3 dips with source 0 and the one with source 1 the flow stays on, as in 37 of 38 and 36 of 36 on the truck. | `fid-vcm-reaction.txt` |
-| `fid-evap-ceiling` (EC) | **PASS.** Two charges from 79.6 % SoC. With the evap flag, Low Power comes 1.25 s after the fine SoC reads 80.00 %, band 1.132 to 1.507 (4 captures). Without it no Low Power comes there, as in 13 captures. Page 09 is the whole part of the fine SoC in every page. The evap flag's part is below, in "The evap flag". | `fid-evap-ceiling.txt` |
+| `fid-evap-ceiling` (EC) | **PASS.** Two charges from 79.6 % SoC. With the evap flag, Low Power comes 1.24 s after the fine SoC reads 80.00 %, band 1.132 to 1.507 (4 captures). Without it no Low Power comes there, as in 13 captures. Page 09 is the whole part of the fine SoC in every page. The evap flag's part is below, in "The evap flag". | `fid-evap-ceiling.txt` |
 | Their can-fail | **PASS.** 4 of 4 changes to B1, 4 of 4 to B3, 5 of 5 to AC, 12 of 12 to PG, 6 of 6 to ER and 7 of 7 to EC fail their check. The unchanged models pass. | `fid-mutations.txt` |
 | `fid-reference` | **PASS.** The 13 pinned captures measured again, from the archive: 0 figures differ from `charge_reference.json` | `fid-reference.txt` |
 | `fid-records` | **PASS.** The figures of ER and EC made again from their extract: 0 differ from `charge_records.json` | `fid-records.txt` |

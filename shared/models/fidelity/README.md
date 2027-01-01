@@ -108,6 +108,30 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
 
 ## Results
 
+**Commit `f607e679`, 2026-12-31, on madhouse-debian:** the BMS wakes with its contactors open
+and closes them as at the truck's plug-ins. After a replug the VCM starts the session 9.1 s
+after the BMS's first frame. Source 14 is no cause of an ending any more (`../bms/bms.md`,
+`../vcm/vcm.md`). Every check of `run_checks.py` ran, 33 of 33, and each exits 0. The run files
+are in reverse-it, in
+`projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_f607e679/`.
+Later commits of the branch changed only `.md` files.
+
+| Check | Result | Run file |
+|---|---|---|
+| `fid-bms-closing` (BC), new | **PASS**, 10 bands | `fid-bms-closing.txt` |
+| `fid-hvil-timing` (HV), without source 14 | **PASS**, 9 bands | `fid-hvil-timing.txt` |
+| `mutations.py` | **PASS.** 143 of 143 changes fail their check, 17 of them to BC. The unchanged models pass | `fid-mutations.txt` |
+| `test_events.py`, with its can-fail | **PASS.** 18 tests; 52 of 52 mutants are caught | `events-tests-can-fail.txt` |
+| `test_fidelity.py`, with its can-fail | **PASS.** 44 tests; 142 of 142 mutants are caught | `fidelity-tests-can-fail.txt` |
+| `fid-records` | **PASS.** The BMS has 6 extracts now: 0 figures differ | `fid-records.txt` |
+| `fid-fit-captures` | **PASS.** 49 captures, 99499269 frames, and 19 extracts: each its pin | `fid-fit-captures.txt` |
+
+- In B1 the contactors close 4.9 s later than before, so two times that it only records moved
+  by as much. EC's count of pages that differ from `bcm_soc` is 226, not 224.
+- Every figure of `gene_check.py` is that of `5874a95a`, and every figure of
+  `engine_check.py` and `genset_check.py` that of `9515c0c6`. Every figure of the other checks
+  is that of `b690bdd1`.
+
 **Commits `9515c0c6` and `5874a95a`, 2026-12-29, on madhouse-debian:** `engine_check.py` and `genset_check.py`
 read the throttle from the VCM's copy on the powertrain bus, `0x395` B7. C6 of `gene_check.py` measures
 the speed against the shaft's position alone. At `9515c0c6` every check of `run_checks.py` ran. 31 of 32
