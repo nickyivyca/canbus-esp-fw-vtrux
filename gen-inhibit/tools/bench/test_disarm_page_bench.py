@@ -202,6 +202,38 @@ def drift(frames, errs):
     return [(t + 0.025 * math.sin((t - t0) / 40.0), a, h) for t, a, h in frames], errs
 
 
+class Counted(list):
+    """A list that counts the reads of its items."""
+    reads = 0
+
+    def __getitem__(self, k):
+        self.reads += 1
+        return list.__getitem__(self, k)
+
+
+def the_cost():
+    """A run of 600 arms took 20 minutes to judge, because each event looked back to the start of the run. The board here gives no answers,
+    so no event finds a pair to stop at."""
+    got, arms, _s = drive(40)
+    fr, _er = wire(got, arms, fault=False)
+    vcm, out = None, []
+    for f in sorted(fr, key=lambda f: f[0]):        # the VCM's frames without their answers
+        if f[1] == AB.VCM:
+            if vcm is not None and f[0] - vcm < D.NEAR_S:
+                continue
+            vcm = f[0]
+        out.append(f)
+    per = []
+    for n in (len(out) // 4, len(out)):
+        c = Counted(out[:n])
+        seen = D.events_seen(c)
+        per.append(c.reads / float(n))
+    check("events are seen in a run with no answers", sum(len(x) for x in seen.values()) > 100, len(seen))
+    gaps = [b - a for x in seen.values() for a, b, _page in x]
+    check("with no answer, an event's first VCM frame is the one a cycle before its second", all(0.0055 < g < 0.0145 for g in gaps), (min(gaps), max(gaps)))
+    check("the reads for each frame do not grow with the length of the run", per[1] < 1.5 * per[0], per)
+
+
 def the_judge():
     got, arms, _s = drive(120)
     fr, er = wire(got, arms, fault=True)
@@ -263,6 +295,8 @@ MUTANTS = (
     ("a VOID outranks a FAIL", '("FAIL", fails + voids) if fails else ("VOID", voids) if voids else (', '("VOID", voids) if voids else ("FAIL", fails) if fails else ('),
     ("the stop is held against the PC's clock", "round((x - ev[0]) * 1e3 - r[\"phase_ms\"], 2)", "round((x - c[\"posted\"]) * 1e3, 2)"),
     ("the answer is taken for the event's first frame", "(prev if prev is not None else first, second, page)", "(first, second, page)"),
+    ("an event looks back to the start of the run", "            elif first - t >= NEAR_S:\n                break\n", "            elif first - t >= NEAR_S:\n                continue\n"),
+    ("any frame before the first is taken for its pair", "            elif first - t >= NEAR_S:\n                break\n", ""),
     ("the request goes out at once", "        self.text = (", "        self.s.sendall(b'P')\n        self.text = ("),
     ("any answer is a status", "if len(w) > 1 and w[1].isdigit() else None", "if len(w) > 1 and w[1].isdigit() else 200"),
 )
@@ -295,6 +329,7 @@ if __name__ == "__main__":
         sys.exit(mutants())
     the_sender()
     the_request()
+    the_cost()
     the_judge()
     print("%d FAIL" % len(FAILS) if FAILS else "all checks pass")
     sys.exit(1 if FAILS else 0)
