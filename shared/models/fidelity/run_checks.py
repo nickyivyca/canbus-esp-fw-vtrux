@@ -53,6 +53,7 @@ CHECKS = {
     "fid-charger-dips": [F + "check.py", "DP"],
     "fid-charger-endings": [F + "check.py", "CE"],
     "fid-bms-periods": [F + "check.py", "BP"],
+    "fid-bms-closing": [F + "check.py", "BC"],
     "fid-weakest-cell": [F + "check.py", "PK"],
     "fid-records": [F + "records.py", "--check"],
     "fid-mutations": [F + "mutations.py"],

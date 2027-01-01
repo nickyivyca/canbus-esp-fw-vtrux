@@ -84,11 +84,12 @@ REACT_DIRECT_S = 0.5      # same, in CHARGER mode (charger faults: 0.23-0.58 s)
 # shutdownSource, from section 6's handle-pull table -- not on the VCM's
 # mode, which is what REACT_HOLD_S / REACT_DIRECT_S keyed on until
 # 2026-10-08 (they are kept only for the comments that cite them). Each
-# delay is a point inside the measured range:
+# delay is a point inside the measured range. Source 14 is not a cause: the
+# charger shows it only after the VCM's STAND_BY. A start that fails, with source 0,
+# is not modelled (user, 2026-12-31; vcm.md, "Known gaps").
 REACT_BY_SOURCE = {
     11: 0.95,   # handle pull, once vehicleConnected has dropped (0.8-1.1 s)
     3: 0.45,    # charger stops first (0.2-0.7 s)
-    14: 2.9,    # charger fault (2.9 s)
 }
 # A battery-led ending (source 4) starts with the BMS's EPO: the VCM drops the
 # flow 0.142 and 0.185 s after bcm_epo, and the charger leaves state 12, with
@@ -104,7 +105,6 @@ HVIL_AFTER_FLOW_DROP = 0.03      # no source (the hold cap): as a handle pull
 HVIL_AFTER_DROP_BY_SOURCE = {
     11: HVIL_AFTER_FLOW_DROP,    # handle pull (-0.02..0.04 s, 13 endings)
     3: 0.88,                     # the charger stops first (0.83..1.03 s, 24)
-    14: 0.5,                     # charger fault (0.51 s, 1)
     SOURCE_BATTERY: 0.96,        # battery-led (0.92 and 1.01 s, 2)
 }
 # The BMS's charge wake, which the VCM drives (the user, 2026-12-28; bms.md,
@@ -123,13 +123,14 @@ HVIL_BEFORE_FLOW_DROP = 0.02
 # it did for 84 s in `chargingafterturningaroundandnotusingextension`, then
 # ends the session itself with flow 0 and STAND_BY.
 SOURCE11_PLUG_IN_S = 84.0
-# Spec 9 (A5): how long after the handle goes back in the VCM starts the
-# NEXT session. This is a BENCH NUMBER, not a measurement -- no capture in
-# the corpus contains two sessions on one recording, which is precisely
-# why the restart had to be built rather than replayed. It only has to be
-# long enough that the charger is announcing itself before the VCM asks
-# for current; the behaviour under test is the core's, not this delay's.
-RESTART_AFTER_REPLUG = 2.0
+# Spec 9 (A5): the NEXT session, after the handle is back in. The VCM asks for
+# the charge this long after the first 0x410 of the BMS's new wake. The figure is
+# from plug-in starts: 8.64 to 10.67 s, median 9.08 s (44, bms_closing_records.json),
+# always after the contactors had closed. No capture shows a replug in one
+# recording. Until 2026-12-29 it was 2.0 s after the handle, a number for the bench.
+RESTART_AFTER_WAKE_S = 9.1
+BMS_SILENT_S = 0.5               # no 0x410 for this long: the BMS is off
+NO_WAKE_LOG_S = 3.0              # after a replug: past the BMS's boot, 0.8 s
 STANDBY_GAP_HOLD = 0.25   # flow 0 -> STAND_BY out of the hold (0.248-0.261 s)
 STANDBY_GAP_DIRECT = 0.65 # flow 0 -> STAND_BY in CHARGER mode (0.65-0.70 s)
 # B1, the VCM's start-up transient (spec 3): Low Power 3.09-3.15 s after the
@@ -252,7 +253,10 @@ class ChargeControl(object):
         self.restart_on_replug = False
         self.chg_veh_conn = None     # last vehicleConnected the charger showed
         self.resent = False          # the hold's Low Power, before a pull's drop
-        self.restart_due = None      # sim time the next session starts
+        self.replug_t = None         # the handle is back in, the session not begun
+        self.no_wake_due = None      # when to log that no session comes of it
+        self.bms_first_t = None      # the first 0x410 of the BMS's wake
+        self.bms_seen_t = None       # ... and its newest
         self.restarts = 0            # the BMS clears its close-out on each
         self.flow_off_t = None       # sim time the flow bit was dropped
         self.flow_off_mode = None    # mode the flow was dropped in
@@ -294,6 +298,9 @@ class ChargeControl(object):
             self.bms_soc = P.decode(FINE_SOC, 0x411, bytes(frame.data)).get(
                 "bms_soc_hires", self.bms_soc)
         elif frame.arb_id == 0x410 and len(frame.data) >= 8:
+            if not self._bms_on(frame.t):
+                self.bms_first_t = frame.t
+            self.bms_seen_t = frame.t
             d = P.decode(P.EPRI, 0x410, bytes(frame.data))
             if d.get("bcm_epo"):
                 self.on_epo(frame.t)
@@ -339,7 +346,7 @@ class ChargeControl(object):
         """The HVIL line's level now: high until its delay after the flow
         drop, and high again once the next session is on its way."""
         t = self.clock.now() + 1e-6             # the times are sums of steps
-        if self.restart_due is not None:
+        if self.replug_t is not None:
             return 1
         if self.hvil_early:
             drop_t = (self.closeout_due if self.flow_off_t is None
@@ -353,7 +360,7 @@ class ChargeControl(object):
         """The BMS's charge wake: the charger's wake output while the VCM is
         awake, and low once it sleeps (see SLEEP_S)."""
         slept = 0.0
-        if self.ended and self.sent_t is not None and self.restart_due is None:
+        if self.ended and self.sent_t is not None and self.replug_t is None:
             slept = t - self.sent_t - SLEEP_S + 1e-6    # the times are sums
         level = (evse_wake if slept <= 0 else
                  self.bms_wake if slept < BMS_WAKE_OFF_S else 0)
@@ -463,10 +470,14 @@ class ChargeControl(object):
             self.chg_veh_conn = veh_conn
             if (self.restart_on_replug and prev_conn == 0 and veh_conn == 1
                     and self.standby_t is not None
-                    and self.restart_due is None):
-                self.restart_due = t + RESTART_AFTER_REPLUG
-                log.info("VCM: handle back in at t=%.1fs, starting a new "
-                         "session in %.1f s", t, RESTART_AFTER_REPLUG)
+                    and self.replug_t is None):
+                self.replug_t = t
+                self.no_wake_due = t + NO_WAKE_LOG_S
+                log.info("VCM: handle back in at t=%.1fs, a new session %.1f s "
+                         "after the BMS wakes", t, RESTART_AFTER_WAKE_S)
+            elif veh_conn == 0 and self.replug_t is not None:
+                self.replug_t = None
+                log.info("VCM: handle out again at t=%.1fs, no new session", t)
 
         if self.closeout_src == SOURCE_BATTERY:
             return                       # the battery has ended this session
@@ -494,7 +505,7 @@ class ChargeControl(object):
         # added to the charger's model on 2026-10-03.
         #
         # What separates them is the reason: source 0 and 1 are the charger
-        # restarting itself, 3/11/14 are a real ending (4 is the battery's,
+        # restarting itself, 3 and 11 are a real ending (4 is the battery's,
         # on_epo). Raised with the
         # review session; the spec 9 text says "reacts to the charger leaving
         # state 12 exactly as measured", and these two measurements can only
@@ -570,8 +581,18 @@ class ChargeControl(object):
         self._t = t
         self._transient_step(t)
 
-        if self.restart_due is not None and t >= self.restart_due:
+        # 1 us: the times are sums of steps
+        if (self.replug_t is not None and self._new_wake(t)
+                and t - self.bms_first_t >= RESTART_AFTER_WAKE_S - 1e-6):
             self._restart(t)
+        elif (self.replug_t is not None and self.no_wake_due is not None
+                and t >= self.no_wake_due):
+            self.no_wake_due = None
+            if not self._new_wake(t):
+                log.warning("VCM: NO new session at t=%.1fs: %s", t,
+                            "the BMS did not lose its power, so its contactors stay "
+                            "open until the handle has been out again"
+                            if self._bms_on(t) else "the BMS has not woken")
 
         # the standing Low Power again, before a handle pull's flow drop
         if (self.closeout_due is not None and self.flow_off_t is None
@@ -677,6 +698,16 @@ class ChargeControl(object):
         log.info("VCM: dropping energy flow, mode left at %s (%s) %s",
                  P.MODE_NAMES.get(mode, mode), why, self.last_view)
 
+    def _bms_on(self, t):
+        """The BMS is sending 0x410."""
+        return self.bms_seen_t is not None and t - self.bms_seen_t < BMS_SILENT_S
+
+    def _new_wake(self, t):
+        """The BMS is on, and has woken since the last session's flow drop. One that
+        was never silent still has its EPO, and its contactors stay open."""
+        return (self._bms_on(t) and self.flow_off_t is not None
+                and self.bms_first_t > self.flow_off_t)
+
     def _restart(self, t):
         """A new session on the same bench run (spec 9, A5).
 
@@ -685,7 +716,7 @@ class ChargeControl(object):
         took -- so the second session begins at whatever SoC the first one
         reached, which is the realistic case: a charge that failed at one
         handle and is finished at another."""
-        self.restart_due = None
+        self.replug_t = None
         self.resent = False
         self.flow_off_t = None
         self.flow_off_mode = None

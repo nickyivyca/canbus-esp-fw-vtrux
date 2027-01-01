@@ -228,9 +228,16 @@ BMS_REF = {"period_ms": {"410": [50.0, 50.05, 50.1], "420": [100.0, 100.1, 100.2
            "age_ms": [0.0, 12.0, 25.0, 38.0, 52.0], "page_ms": [299.9, 300.0, 300.1],
            "drift_ms_per_s": [0.7, 0.8, 1.0],
            "with_period": 3, "with_age": 2}
+BC_REF = {"wakes": 3, "orders": [[0, 2, 12]], "closed": 2, "main2": [0],
+          "chgc_epo": [0], "chgc_off_s": [0.0, 0.05],
+          "first_s": [4.84, 4.95], "closed_s": [6.08, 6.17], "steps_s": [0.8],
+          "chgc_s": [0.0, 0.01], "chg12_s": [2.4, 3.3], "flow_s": [0.1, 0.2],
+          "cmd_s": [8.6, 10.7], "cmd_open": 0,
+          "stayed_s": [2.0], "fills": 3, "fills_closed": 0}
 HOLDS = {"h": {"vmax0": 3.6, "a": "0.600 0.600 0.600 0.600 0.600",
                "vmin": "3.4800 3.5000 3.5200 3.5600 3.5800"}}
-REF = {"summary": {"VCM": VCM_REF, "CHG": CHG_REF, "BP": BMS_REF, "PK": {"holds": HOLDS}}}
+REF = {"summary": {"VCM": VCM_REF, "CHG": CHG_REF, "BP": BMS_REF, "BC": BC_REF,
+                   "PK": {"holds": HOLDS}}}
 GOOD = {
     "ER": {"drop_s": {"11": [0.95, 1.0], "3": [0.5]}, "stayed": {"0": [1.2], "1": [0.8]}},
     "EC": {"cutoffs_s": [1.25], "coarse_s": [34.0], "no_cutoff": 1,
@@ -247,6 +254,9 @@ GOOD = {
            "first_min": 0, "minute_s": [60.0, 60.0, 60.1]},
     "BP": {"period_ms": {"410": [1200, 50.055], "420": [600, 100.1]},
            "age_ms": [1.0, 13.0, 26.0, 37.0, 49.0], "page_ms": 300.0},
+    "BC": dict(BC_REF, wakes=4, closed=3, fills=4, first_s=[4.85] * 3,
+               closed_s=[6.1, 6.1, 6.2], chg12_s=[3.0], early=[-3.0], open=[186, 0],
+               cmd_s=[9.1] * 3),
     "PK": {"steps": [3.48, 3.52, 3.56, 3.58],
            "model": {"h": [(0.02, 2.0), (0.01, 1.0), (0.01, 1.0)]}}}
 BAD = {
@@ -284,6 +294,17 @@ BAD = {
            ("bp_drift", {"period_ms": {"410": [1200, 50.1], "420": [600, 100.2]}}),
            ("bp_age", {"age_ms": [50.0] * 5}),
            ("bp_age", {"age_ms": [1.0, 3.0, 26.0, 37.0, 49.0]})],
+    "BC": [("bc_fill", {"fills_closed": 1}), ("bc_fill", {"fills": 8}),
+           ("bc_fill", {"fills": 3}), ("bc_order", {"orders": [[0, 2, 11]]}),
+           ("bc_order", {"orders": [[0, 2, 12], [0, 12]]}), ("bc_pull", {"closed": 2}),
+           ("bc_pull", {"stayed_s": []}), ("bc_first", {"first_s": [4.85, 5.01]}),
+           ("bc_first", {"first_s": []}), ("bc_closed", {"closed_s": [6.0, 6.1]}),
+           ("bc_closed", {"closed_s": [6.1, 6.25]}), ("bc_flag", {"chgc_s": [-6.0]}),
+           ("bc_flag", {"chgc_s": []}), ("bc_main2", {"main2": [0, 3]}),
+           ("bc_main2", {"chgc_epo": [1]}), ("bc_main2", {"chgc_epo": []}), ("bc_steps", {"steps_s": [0.7]}),
+           ("bc_open", {"open": [186, 62]}), ("bc_open", {"open": [0, 0]}),
+           ("bc_cmd", {"cmd_s": [1.2, 9.1, 9.1]}), ("bc_cmd", {"cmd_s": [9.1, 9.1]}),
+           ("bc_steps", {"steps_s": []})],
     "PK": [("pk_knee", {"model": {"h": [(0.02, 2.0), (0.02, 2.0), (0.01, 1.0)]}}),
            ("pk_knee", {"model": {"h": [None, (0.01, 1.0), (0.01, 1.0)]}})]}
 
@@ -329,6 +350,67 @@ def test_bms_timing():
     assert EV.bms_drift({"page_ms": 300.0, "period_ms": {"410": [9, 50.0]}}) == 0.0
 
 
+def bms_frames(t0, closing, ready_s=0.45, last_s=8.0, fills=1, epo_s=99.0):
+    """A BMS that wakes at t0: 0x410, 0x430 and 0x440 every 50 ms up to last_s, its
+    states as in closing, [(s, state)], and EPO from epo_s on."""
+    out = []
+    for i in range(int(round(last_s / 0.05))):
+        s = 0.05 * i
+        state = [x for a, x in closing if s >= a - 1e-6][-1]
+        out += [(t0 + s, 0x410, P.encode(P.EPRI, 0x410, {
+                    "bcm_ready": int(s >= ready_s - 1e-6),
+                    "bcm_mainc_stat": int(state == 11), "bcm_epo": int(s >= epo_s),
+                    "bcm_chgc_stat": int(state == 12)})),
+                (t0 + s + 0.002, 0x430, P.encode(P.EPRI, 0x430, {
+                    "bcm_cell_vmax": 8.19 if i < fills else 3.3})),
+                (t0 + s + 0.004, 0x440, P.encode(P.EPRI, 0x440, {
+                    "bcm_mainc_stat": state}))]
+    return out
+
+
+def test_bms_wakes():
+    """A wake that closes for a charge, and 3 s after its end one that does not; a
+    key-on, which closes to 11; a wake that ends with EPO; and one with two fill frames
+    and the contactors closed. Can-fail: wake_gap, newest, plug_in."""
+    steps = [(0, 0), (5.3, 2), (5.5, 5), (6.1, 12)]
+    fr = bms_frames(100.0, steps) + bms_frames(111.0, [(0, 0)], last_s=2.0)
+    fr += [(108.0 - 0.3, P.CMD_ID, P.enc_master(1, P.MODE_CHARGER))]
+    fr += [(107.0, 0x18FFD4C0, P.encode(P.BEL, 0x18FFD4C0, {"BELINV_state": 12},
+                                        "BELINV_statusMultiplexer", 0))]
+    random.Random(3).shuffle(fr)
+    a, b = EV.bms_wakes(fr)
+    assert a["steps"] == [[0.004, 0], [5.304, 2], [5.504, 5], [6.104, 12]], a
+    assert (a["ready_s"], a["chgc_s"], a["chg12_s"], a["flow_s"]) == (
+        0.45, 6.1, 7.0, 7.7), a
+    assert (a["fills"], a["fills_closed"], a["main2"], a["chgc_epo"]) == (
+        1, 0, [0], None), a
+    assert b["steps"] == [[0.004, 0]] and b["last_s"] == 1.954 and b["fills"] == 1, b
+    key_on = EV.bms_wakes(bms_frames(0.0, [(0, 0), (0.35, 2), (1.15, 11)]))
+    ends = EV.bms_wakes(bms_frames(0.0, [(0, 0), (5.4, 2), (5.6, 5), (6.3, 12), (7.05, 14)],
+                                   epo_s=7.0))
+    shut = EV.bms_wakes(bms_frames(0.0, [(0, 11)], fills=2))
+    f = EV.closing_figures([a, b] + key_on + ends)
+    assert (f["wakes"], f["orders"], f["closed"], f["main2"], f["chgc_epo"]) == (
+        4, [[0, 2, 5, 12]], 2, [0], [0]), f
+    assert (f["first_s"], f["closed_s"], f["steps_s"]) == (
+        [4.854, 4.954], [6.104, 6.304], [0.2, 0.85]), f
+    assert (f["chgc_s"], f["chg12_s"], f["flow_s"], f["stayed_s"]) == (
+        [-0.004, -0.004], [0.896], [0.7], [1.954]), f
+    assert (f["cmd_s"], f["cmd_open"]) == ([7.7], 0), f
+    assert (f["fills"], f["fills_closed"]) == (4, 0), f
+    assert EV.closing_figures(shut)["fills_closed"] == 1, shut
+
+
+def test_open_commands():
+    """Commands with the flow bit on before a wake's first 0x440, before the closing, after
+    it and after the contactors opened; one with it off does not count. Can-fail: open."""
+    fr = bms_frames(100.0, [(0, 0), (6.1, 12), (12.0, 14)], last_s=14.0)
+    for t, flow in ((99.0, 1), (104.0, 1), (107.0, 1), (108.0, 1), (111.0, 0), (113.0, 1)):
+        fr.append((t, P.CMD_ID, P.enc_master(flow, P.MODE_CHARGER)))
+    random.Random(3).shuffle(fr)
+    assert EV.open_commands(fr) == [5, 3], EV.open_commands(fr)
+
+
 def test_judge_er():
     """fid-vcm-reaction. Can-fail: er_*."""
     _judge("ER")
@@ -354,6 +436,11 @@ def test_judge_bp():
     _judge("BP")
 
 
+def test_judge_bc():
+    """fid-bms-closing. Can-fail: bc_*."""
+    _judge("BC")
+
+
 def test_judge_pk():
     """fid-weakest-cell. Can-fail: pk_*."""
     _judge("PK")
@@ -364,9 +451,12 @@ GUARDS = {"sort": test_session, "page_0": test_session, "gap": test_pause,
           "new_charge": test_starts, "first_12_seen": test_starts, "flow_on": test_flow,
           "own_drop": test_flow, "after_standby": test_timer,
           "below_first": test_ceiling, "once": test_twice,
-          "runs": test_bms_timing, "whole": test_bms_timing}
+          "runs": test_bms_timing, "whole": test_bms_timing,
+          "wake_gap": test_bms_wakes, "newest": test_bms_wakes,
+          "plug_in": test_bms_wakes, "open": test_open_commands}
 JUDGE_OF = {"er": test_judge_er, "ec": test_judge_ec, "dp": test_judge_dp,
-            "ce": test_judge_ce, "bp": test_judge_bp, "pk": test_judge_pk}
+            "ce": test_judge_ce, "bp": test_judge_bp, "bc": test_judge_bc,
+            "pk": test_judge_pk}
 MUTANTS = [(EV.RULES, r, GUARDS[r]) for r in sorted(EV.RULES)] + [
     (RC.RULES, "tapered", test_weakest_cell)] + [
     (CK.RULES, r, JUDGE_OF[r.split("_")[0]]) for r in sorted(CK.RULES)
