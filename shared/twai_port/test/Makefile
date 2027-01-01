@@ -238,7 +238,8 @@ SWITCH_BROKEN_NAMES := "no held bound" "no REC 128" "no REC 0" "REC not read bac
                        "counts a frame with none held" "waits with no frame sent" \
                        "a frame sent before the install waited for" "the abort before the queue is cleared" \
                        "half the bound" "no bound" "no fallback" "the fallback not counted" \
-                       "the fallback's frames counted at the teardown" "a head still going out counted as sent"
+                       "the fallback's frames counted at the teardown" "a head still going out counted as sent" \
+                       "a frame sent before a switch forgotten" "falls back at once with no frame held"
 SWITCH_KNOBS := keep:success keep:failed resume:success resume:failed release:success release:failed
 
 $(OUT)/test_switch_standin: test_switch_on_fake.c switch_standin.c $(FAKE) ../include/twai_port.h \

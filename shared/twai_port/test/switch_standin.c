@@ -231,6 +231,7 @@ static void stop_held(void)
         if (is_broken("no wait with no frame held")) { return; }
         if (buf_of(twai_ll_get_status(hw)) == TWAI_PORT_BUF_TRANSMITTING)
         {
+            if (is_broken("falls back at once with no frame held")) { s_rep.abort_timed_out = true; return; }
             if (is_broken("aborts with no frame held")) { twai_ll_set_cmd_abort_tx(hw); }
             if (is_broken("counts a frame with none held"))
             {
@@ -372,6 +373,7 @@ static esp_err_t ll_switch(can_port_mode_t to)
     if (lo) { book_held(); }
     else { s_lo = false; }
     if (!is_broken("no last poll")) { (void)twai_port_poll_alerts(); }
+    if (is_broken("a frame sent before a switch forgotten")) { s_sent = false; }
     s_mode = to;
     s_rep.result = ESP_OK;
     return ESP_OK;
