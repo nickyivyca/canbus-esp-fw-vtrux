@@ -435,14 +435,15 @@ def p3_walk_down_cases():
     the setpoint holds or steps up (that frame is judged), each down step
     within 0.3 s plus one page-01 frame (inclusive) of the drop or the
     step before it; and one count of bcm_ibat (0.025 A) over chg_max
-    passes. Each shown against the rule before it (`_walk_down` /
-    `_one_count` False)."""
+    passes. From the user's 2026-12-31 ruling the walk-down counts from the
+    first 0x410 that shows the drop. Each shown against the rule before it
+    (`_walk_down` / `_one_count` / `_from_shown` False)."""
     def run(series, veh="", **kw):
         return R._hold_follows_loads(series, veh, **kw)
 
-    def walk_sp(missing=(), up_at=None):
+    def walk_sp(missing=(), up_at=None, first=STEP_T):
         """Page 01 every 300 ms from 50 s: up to 2.9 A from C0, then from
-        STEP_T down 0.1 A on every PRESENT frame to 2.0 A (frames in
+        `first` down 0.1 A on every PRESENT frame to 2.0 A (frames in
         `missing` are not sent), or one 0.1 A step UP at up_at after which
         it holds."""
         out, a, t, up = [], 2.0, 50000, False
@@ -450,7 +451,7 @@ def p3_walk_down_cases():
             if t not in missing:
                 if C0 <= t < STEP_T and a < 2.9 - 1e-6:
                     a = round(a + 0.1, 2)
-                elif t >= STEP_T and not up:
+                elif t >= first and not up:
                     if t == up_at:
                         a, up = round(a + 0.1, 2), True
                     elif a > 2.0 + 1e-6:
@@ -526,6 +527,82 @@ def p3_walk_down_cases():
     check(not ok and "(an up step)" in why and "first at t=301.4 s" in why,
           "...and on the up-step frame fails: an up step ends the walk "
           "-> %s" % why)
+    print("  the walk-down counted from the first 0x410 that shows the drop")
+    # user, 2026-12-31. The drop is at 300.000 s and page 01s come at 300.2,
+    # 300.5, 300.8 s ...; the first 0x410 with the raised current comes at
+    # `shown`, the pack 0.5 A over from it to `until` (a 0x410 every 100 ms)
+
+    def told(shown, until):
+        return ([(t, -0.3) for t in range(50000, STEP_T + 1, 1000)] +
+                [(t, 0.5) for t in range(shown, until + 1, 100)] +
+                [(t, -0.1) for t in range(until + 1000, 500001, 1000)])
+
+    def over_at(why, t):
+        return "1: pack current above" in why and "first at t=%s s" % t in why
+
+    held = walk_sp(first=300500)      # holds at 300.2 s, hold frame 303.2 s
+    ok, why = run(_hs(sp=held, ibat=told(300250, 303150)), DROP_LINE)
+    check(ok and "shows it: +250 ms) ended at t=303.2 s (a hold frame)"
+          in why, "a hold BEFORE the 0x410 that shows the drop does not end "
+          "the exemption: over from it to the end of the walk passes -> %s"
+          % why)
+    ok, why = run(_hs(sp=held, ibat=told(300250, 303150)), DROP_LINE,
+                  _from_shown=False)
+    check(not ok and over_at(why, "300.2") and "+0 ms) ended at t=300.2 s "
+          "(a hold frame)" in why, "...and fails under the rule before (the "
+          "walk-down counted from the drop) -> %s" % why)
+    ok, why = run(_hs(sp=held, ibat=told(300250, 303250)), DROP_LINE)
+    check(not ok and over_at(why, "303.2"),
+          "...and over past the walk's own hold frame at 303.2 s fails -> %s"
+          % why)
+    ok, why = run(_hs(sp=walk_sp(first=300800), ibat=told(300250, 300550)),
+                  DROP_LINE)
+    check(not ok and "ended at t=300.5 s (a hold frame)" in why
+          and "on 1 0x410 frame(s)" in why,
+          "a hold on the first frame AFTER that 0x410 ends the exemption: "
+          "over at 300.55 s fails -> %s" % why)
+    upfirst = [(t, a if t < 300200 else 3.0 if t == 300200 else
+                round(a + 0.1, 2)) for t, a in held]
+    ok, why = run(_hs(sp=upfirst, ibat=told(300250, 302950)), DROP_LINE)
+    check(ok and "(a hold frame)" in why, "an UP step before that 0x410 "
+          "does not end the exemption either -> %s" % why)
+    slow = walk_sp(first=300500, missing=(300800, 301100))
+    ok, why = run(_hs(sp=slow, ibat=told(300200, 301100)), DROP_LINE)
+    check(ok, "a slow walk, its second step 0.9 s after its first at 300.5 "
+          "s: over until 0.6 s after the first passes (inclusive) -> %s"
+          % why)
+    ok, why = run(_hs(sp=slow, ibat=told(300200, 301200)), DROP_LINE)
+    check(not ok and over_at(why, "301.2")
+          and "no down step within 0.6 s of the last step" in why,
+          "...and 0.7 s after it fails: a slow walk is not exempt -> %s"
+          % why)
+    lag = walk_sp(first=300800, missing=(300500, 300800))
+    ok, why = run(_hs(sp=lag, ibat=told(300250, 300850)), DROP_LINE)
+    check(ok, "the first down step 0.85 s after that 0x410: over until 0.6 "
+          "s after the 0x410 passes (inclusive) -> %s" % why)
+    ok, why = run(_hs(sp=lag, ibat=told(300250, 300950)), DROP_LINE)
+    check(not ok and "on 1 0x410 frame(s)" in why and "no down step within "
+          "0.6 s of the first 0x410 that shows the drop" in why,
+          "...and 0.7 s after it fails: a slow first step is not exempt "
+          "-> %s" % why)
+    near = walk_sp(first=300800, missing=(300500,))
+    ok, why = run(_hs(sp=near, ibat=told(300250, 303450)), DROP_LINE)
+    check(ok and "ended at t=303.5 s (a hold frame)" in why,
+          "a first down step 0.55 s after that 0x410, 0.8 s after the drop, "
+          "is in time -> %s" % why)
+    # the recorded case (emulated_rerun_308fc053): the page 01 that holds
+    # and the 0x410 come in the same ms, and the page's age says which was
+    # first: 100 ms = the page, 0 ms = the 0x410
+    for age, passes in ((100, True), (0, False), (None, True)):
+        s = _hs(sp=held, ibat=told(300200, 303100))
+        if age is not None:
+            s["age410"] = [(t, age) for t, _a in held]
+        ok, why = run(s, DROP_LINE)
+        check(ok == passes and (passes or over_at(why, "300.2")),
+              "a hold in the same ms as that 0x410, %s -> %s"
+              % ("before it, passes" if age else
+                 "after it, fails" if age == 0 else
+                 "in an order not recorded, passes", why))
     print("  clause 1's tolerance, one bcm_ibat count")
     for over, passes in ((0.025, True), (0.050, False)):
         ok, why = run(_hs(ibat=base_ib + [(C0 + 100000, over)]))

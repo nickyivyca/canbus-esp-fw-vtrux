@@ -19,12 +19,19 @@ pin it (kept: those cases are the scorer's own tests; this script shows
 each of them can fail on a wrong exemption):
 
   walk-down (each down step within 0.3 s plus one page-01 frame of the
-  drop or the step before it; it ends on the first hold or up frame,
-  which is judged) -- p3_walk_down_cases:
+  first 0x410 that shows the drop, or of the step before it; it ends on
+  the first hold or up frame after that 0x410, which is judged; counted
+  from that 0x410 by the user's ruling, 2026-12-31) -- p3_walk_down_cases:
     W1  a step must come within 0.3 s, without the extra frame
     W2  a step must come strictly within 0.3 s + one frame (exclusive)
     W3  a hold frame does not end the walk
     W4  an up step does not end the walk
+    W5  a hold before that 0x410 ends the walk (the drop's own time)
+    W6  the first down step is timed from the drop, not that 0x410
+    W7  the first down step gets one more frame
+    W8  a page 01 in the same ms is always after that 0x410
+    W9  a page 01 in the same ms is never after that 0x410
+    W10 a late step does not end the walk
   2 s after a fall in bcm_chg_max -- hold_follows_loads_cases:
     F1  no fall exemption
     F2  every 0x420 at or below the previous counts as a fall
@@ -65,6 +72,8 @@ import test_scorer_wiring as W                       # noqa: E402
 
 SRC = open(os.path.join(CODE, "run_scenario.py"), encoding="utf-8").read()
 
+SHOWN = 'shown = [_drop_shown_at(series["ibat"], d) if _from_shown else d'
+SAME_MS = "if i and sp[i - 1][0] == shown and ages.get(shown) == 0:"
 FALL_SPAN = "[(f, f + drop_exempt_s * 1000) for f in falls]"
 FALL_TEST = "if b < a - tol]"
 GRACE_IN = "if any(e <= t <= e + entry_grace_s * 1000 for e in entries):"
@@ -86,6 +95,24 @@ MUTANTS = {
     "W4 an up step does not end the walk": (
         'return (drop, t, "an up step")', "last = t",
         "...and on the up-step frame fails"),
+    "W5 a hold before the 0x410 that shows the drop ends the walk": (
+        SHOWN, SHOWN.replace('_drop_shown_at(series["ibat"], d)', "d"),
+        "a hold BEFORE the 0x410 that shows the drop does not end"),
+    "W6 the first step timed from the drop": (
+        "last = shown\n", "last = drop\n",
+        "a first down step 0.55 s after that 0x410"),
+    "W7 the first step gets one more frame": (
+        "last = shown\n", "last = shown + PAGE01_PERIOD_MS\n",
+        "a slow first step is not exempt"),
+    "W8 a page 01 in the same ms is always after": (
+        SAME_MS, "if i and sp[i - 1][0] == shown:",
+        "a hold in the same ms as that 0x410, before it, passes"),
+    "W9 a page 01 in the same ms is never after": (
+        SAME_MS, "if False:",
+        "a hold in the same ms as that 0x410, after it, fails"),
+    "W10 a late step does not end the walk": (
+        "if t - last > WALK_STEP_MS:", "if False:",
+        "a slow walk is not exempt"),
     "F1 no fall exemption": (
         FALL_SPAN, FALL_SPAN.replace("in falls", "in []"),
         "1 s after chg_max FALLS to 0 A passes"),
