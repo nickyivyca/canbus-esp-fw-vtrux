@@ -1855,11 +1855,15 @@ was read as a logger on the truck dropping frames).
 - **The worker makes the copy** (user, 2026-12-29, Q165): the critical section
   before it stopped the worker only on one core, and the WiCAN Pro runs the
   network on its other core (`shared/boards` B12, `shared/state_copy`).
-  - *50 us:* the most common copy times (`snapshot_us`) in the bench's page
-    records of the WiCAN OBD are 13 to 22 us. The longest ones (20 to 401 us)
-    include an interrupt or a task between the copy and the clock reading, so
-    the limit is for a copy that nothing interrupts. The shortest gap between
-    two `0x051` is 3.97 ms.
+  - *100 us on the WiCAN OBD* (user, 2026-12-31, Q212; it was 50 us): with
+    the worker's copy, the median of 200 copies on the bench was 37 us in OFF
+    and 49 us in INHIBIT during a replay (2026-12-31, `man` of `60d6cfdb`).
+    That left 1 us to the old limit, which came from the copy before Q165: its
+    most common times were 13 to 22 us. 100 us is about 2.5 % of the shortest
+    gap between two `0x051`, 3.97 ms.
+  - *A copy that nothing interrupts:* the longest times in the older records
+    (20 to 401 us) include an interrupt or a task between the copy and the
+    clock reading. So the limit does not cover them.
   - *200 us on the WiCAN Pro* (user, 2026-12-30, Q194): on the bench Pro,
     2026-12-29, the median copy was 35 us and the longest 110 us. In the
     first run, 186 of 2603 were over 50 us. It is not known whether something

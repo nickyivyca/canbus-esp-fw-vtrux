@@ -2095,9 +2095,9 @@ counters at a higher priority. Every counter on the page must come from a
 single consistent copy. The CAN worker makes the copy itself, between two
 frames, when the page asks for it (`shared/state_copy`). The page is built
 from that copy, never from the live counters. The worker never waits for the
-page. When nothing interrupts it, a copy must take at most 50 us on the WiCAN
-OBD and at most 200 us on the WiCAN Pro (*the Pro's limit: 2026-12-30, user,
-Q194; it was 50 us on both*). The page
+page. When nothing interrupts it, a copy must take at most 100 us on the WiCAN
+OBD and at most 200 us on the WiCAN Pro (*the OBD's limit: 2026-12-31, user,
+Q212; the Pro's: 2026-12-30, user, Q194; it was 50 us on both*). The page
 shows the time of the last one and the longest one. "One snapshot" covers
 every value the page shows, not only the scheduler's.
 
