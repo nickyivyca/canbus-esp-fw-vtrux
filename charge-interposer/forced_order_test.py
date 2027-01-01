@@ -40,6 +40,11 @@ The simulated truck's start (tester, 2026-12-29; the charge-interposer
 reviewer's ruling of that day): a bcm_cell_vmax fill frame with the charger in
 state 12 makes an emulated case NOT EXERCISED (run_scenario.fill_overlap); six
 mutants.
+
+The BMS's contactors (tester, 2026-12-31; the charge-interposer reviewer's
+check of that day): a start of the VCM with the contactors open makes an
+emulated case NOT EXERCISED, at the first start and after a replug
+(run_scenario.start_contactors); seven mutants.
 """
 
 import os
@@ -300,7 +305,7 @@ def test_fill_premise():
     assert not ok and "no bcm_cell_vmax fill value" in why, why
     assert R.fill_overlap(None) is None
     src = inspect.getsource(R.run_one)
-    assert "misfits=misfits, fill=fill)" in src, "run_one does not pass it on"
+    assert "misfits=misfits, fill=fill, closing" in src, "run_one does not pass it on"
     assert 0 < src.find("fill = fill_overlap(trace_rows(trace_path))") \
         < src.find("l1 = check_flight_core(trace_path"), "read after the replay"
     with scratch_dir.run("forced-order-fill") as d:
@@ -323,8 +328,76 @@ def test_fill_premise():
             assert not void or "the BMS's wake" in why, why
 
 
+def _wake_rows(t0, closed, cmd, drop=None):
+    """One wake of the BMS as a trace has it: 0x410 and 0x440 every 50 ms from
+    `t0` (ms) for 12 s, bcm_mainc_stat 0 and from t0 + `closed` on 12 (None:
+    never), the VCM's CHARGER with the flow bit on at t0 + `cmd`, sent 3 times,
+    and its flow drop at t0 + `drop`."""
+    import protocol as P
+    main = {s: P.encode(P.EPRI, 0x440, {"bcm_mainc_stat": s}) for s in (0, 12)}
+    rows = []
+    for t in range(0, 12000, 50):
+        rows.append(("V", t0 + t, 0x410, bytes(8)))
+        shut = closed is not None and t >= closed
+        rows.append(("V", t0 + t, 0x440, main[12 if shut else 0]))
+    rows += [("V", t0 + cmd + 100 * k, 0x18EFC000,
+              bytes(P.enc_master(1, P.MODE_CHARGER))) for k in range(3)]
+    if drop is not None:
+        rows.append(("V", t0 + drop, 0x18EFC000,
+                     bytes(P.enc_master(0, P.MODE_CHARGER))))
+    return sorted(rows, key=lambda r: r[1])
+
+
+def test_contactor_premise():
+    """The charge-interposer reviewer, 2026-12-31: at each start the BMS's
+    contactors close before the VCM's first command with the flow bit on, or
+    the case is NOT EXERCISED. A later start is judged on its own wake."""
+    import inspect
+    from pathlib import Path
+    import scratch_dir
+    good = _wake_rows(70, 6100, 9110, drop=11000)
+    ok, why = R.start_contactors(good)
+    assert ok and why.startswith("1 start,") and "closed at 6.10 s, the " \
+        "command at 9.11 s" in why, why
+    # the models until 2026.12.29 after a replug: 2 s after the handle
+    ok, why = R.start_contactors(good + _wake_rows(60000, 6100, 2000))
+    assert not ok and why.startswith("2 starts") and \
+        "NOT closed (bcm_mainc_stat 0) at the command at 2.00 s" in why, why
+    ok, why = R.start_contactors(good + _wake_rows(60000, 6100, 9100))
+    assert ok and why.count("closed at 6.10 s") == 2 and "9.10 s" in why, why
+    # they never close at the second wake: the first wake's 12 does not count,
+    # even with no 0x440 before the command
+    late = _wake_rows(60000, None, 9100)
+    assert not R.start_contactors(good + late)[0]
+    ok, why = R.start_contactors(good + [r for r in late if r[2] != 0x440])
+    assert not ok and "bcm_mainc_stat None" in why, why
+    assert not R.start_contactors(_wake_rows(0, 6100, 6000))[0]
+    # the flow bit off starts nothing, and a repeat of the command is no start
+    ok, why = R.start_contactors([r for r in good if r[2] != 0x18EFC000
+                                  or r[3][1] == 0])
+    assert not ok and "no command with the flow bit on" in why, why
+    # a trace with 0x440 but no 0x410 is judged, not an error
+    assert R.start_contactors([r for r in good if r[2] != 0x410])[0]
+    assert R.start_contactors(None) is None
+    src = inspect.getsource(R.run_one)
+    assert "fill=fill, closing=closing)" in src, "run_one does not pass it on"
+    assert 0 < src.find("closing = start_contactors(trace_rows(trace_path))") \
+        < src.find("l1 = check_flight_core(trace_path"), "read after the replay"
+    with scratch_dir.run("forced-order-contactors") as d:
+        logs = [Path(d) / n for n in ("v.log", "c.log", "i.log")]
+        for p in logs:
+            p.write_text("")
+        for closing, void in ((R.start_contactors(_wake_rows(0, None, 9100)),
+                               True), ((True, "x"), False), (None, False)):
+            res = R.evaluate(R.BY_NAME["normal-full"], *logs, False,
+                             closing=closing)
+            v, why = R.verdict_of(res)
+            assert (v == "NOT EXERCISED") == void, (v, why)
+            assert not void or "the contactors: 1 start" in why, why
+
+
 TESTS = [test_forced_order_premise, test_kvaser_premise, test_witness_premise,
-         test_fill_premise]
+         test_fill_premise, test_contactor_premise]
 
 
 # ---- can-fail -------------------------------------------------------------
@@ -356,6 +429,21 @@ _ORIG_WO = R.witness_outcome
 _ORIG_EVAL = R.evaluate
 _ORIG_FILL = R.fill_overlap
 _ORIG_FILL_V = R.FILL_VMAX_V
+_ORIG_CLOSING = R.start_contactors
+_ORIG_CLOSED = R.MAINC_CLOSED
+_ORIG_GAP = R.BMS_WAKE_GAP_MS
+
+
+def _closing_first_start(rows):
+    """start_contactors over the first 20 s alone."""
+    return (None if rows is None
+            else _ORIG_CLOSING([r for r in rows if r[1] < 20000]))
+
+
+def _closing_none_ok(rows):
+    """start_contactors that takes a trace with no start."""
+    got = _ORIG_CLOSING(rows)
+    return (True, got[1]) if got and "no command" in got[1] else got
 
 
 def _fill_first_wake(rows):
@@ -480,6 +568,21 @@ MUTANTS = {
          "the wake's premise dropped by evaluate"),
         ("verdict_of", lambda: _verdict_no_premises,
          "the wake's premise ignored by the verdict")],
+    "test_contactor_premise": [
+        ("start_contactors", lambda: (lambda rows: None if rows is None
+                                      else (True, _ORIG_CLOSING(rows)[1])),
+         "the contactors never judged"),
+        ("start_contactors", lambda: _closing_first_start,
+         "only the first start judged"),
+        ("start_contactors", lambda: _closing_none_ok,
+         "a trace with no start accepted"),
+        ("MAINC_CLOSED", lambda: (0, 11, 12), "open contactors taken as closed"),
+        ("BMS_WAKE_GAP_MS", lambda: 10**9,
+         "the last wake's closed contactors counted at the next"),
+        ("evaluate", lambda: (lambda *a, **k: _ORIG_EVAL(*a, **dict(k, closing=None))),
+         "the contactors' premise dropped by evaluate"),
+        ("verdict_of", lambda: _verdict_no_premises,
+         "the contactors' premise ignored by the verdict")],
 }
 
 
@@ -518,6 +621,9 @@ def main():
                 R.evaluate = _ORIG_EVAL
                 R.fill_overlap = _ORIG_FILL
                 R.FILL_VMAX_V = _ORIG_FILL_V
+                R.start_contactors = _ORIG_CLOSING
+                R.MAINC_CLOSED = _ORIG_CLOSED
+                R.BMS_WAKE_GAP_MS = _ORIG_GAP
                 _DC.DiagWitness = _ORIG_DW
     print("\n%d of %d %s" % (n - bad, n, "mutants caught" if can_fail else "passed"))
     return 1 if bad else 0

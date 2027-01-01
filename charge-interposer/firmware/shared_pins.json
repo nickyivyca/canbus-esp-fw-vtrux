@@ -45,8 +45,8 @@
     "digest": "d5e53cc14310e1e5f7cad9c77715acc549971e168b068931ba80a228010c5b3b"
   },
   "shared/models": {
-    "tag": "2026.12.29",
-    "commit": "1d147c7bd0c743a67d6becfb66be61ab8d1abdb8",
-    "digest": "276cdbb18d24b19f3fe4c3ee077438255ed2b0cb6ef5426d42c16defd8915e75"
+    "tag": "2026.12.31.2",
+    "commit": "3bf1ff92470a15dc38b50e56b144cf54fc82896c",
+    "digest": "8a8439db3f20b33e1dec9347aad18dd16b9f19ae090c60a4762336e93be21870"
   }
 }
