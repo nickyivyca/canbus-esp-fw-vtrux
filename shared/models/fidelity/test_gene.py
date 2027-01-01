@@ -34,6 +34,7 @@ class Gene(PlainGene):
         self.engine = None
         if rpm is None:
             self.engine = Engine(clock)
+            self.engine.set_input("extra_fuel", False)
             connect(self.engine, "rpm", self, "shaft_rpm")
             connect(self, "torque_nm", self.engine, "gen_torque_nm")
         else:
@@ -490,7 +491,7 @@ def set_run(seconds, load=None, engine=None, between=None, **kw):
     """[(t, stage, speed, torque, reference, throttle, failed starts)] of the set, a
     pass each 10 ms. load: (from, %, rpm); engine: f(t, engine)"""
     c = Clock()
-    g, out = GenSet(c, gen_command=dict(dict(start_at=0.5), **kw), between=between), []
+    g, out = GenSet(c, gen_command=dict(dict(start_at=0.5), **kw), between=between, extra_fuel=False), []
     while c.now() < seconds:
         c.advance(0.01)
         if load and c.now() >= load[0]:

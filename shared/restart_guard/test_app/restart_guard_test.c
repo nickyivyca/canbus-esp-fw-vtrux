@@ -52,9 +52,18 @@
 #include "restart_guard.h"
 #include "restart_guard_test.h"
 
-_Static_assert(CAN_STDBY_GPIO_NUM < 32,
-               "the snapshots read CAN_STDBY from GPIO_OUT_REG and "
-               "GPIO_ENABLE_REG, which cover GPIO0-31 only");
+/* CAN_STDBY's bit in the output and the enable registers. The first pair covers
+ * GPIO0-31 (the WiCAN OBD's GPIO6), the second, on a chip that has one,
+ * GPIO32 and up (the WiCAN Pro's GPIO38). */
+#if CAN_STDBY_GPIO_NUM < 32
+#define STDBY_OUT_REG   GPIO_OUT_REG
+#define STDBY_OE_REG    GPIO_ENABLE_REG
+#define STDBY_BIT       CAN_STDBY_GPIO_NUM
+#else
+#define STDBY_OUT_REG   GPIO_OUT1_REG
+#define STDBY_OE_REG    GPIO_ENABLE1_REG
+#define STDBY_BIT       (CAN_STDBY_GPIO_NUM - 32)
+#endif
 
 static const char *TAG = "gi_restart_test";
 
@@ -81,8 +90,8 @@ static void take_snap(snap_t *s, int64_t t_us)
 {
     s->taken     = true;
     s->t_us      = t_us;
-    s->stdby_out = (REG_READ(GPIO_OUT_REG) >> CAN_STDBY_GPIO_NUM) & 1u;
-    s->stdby_oe  = (REG_READ(GPIO_ENABLE_REG) >> CAN_STDBY_GPIO_NUM) & 1u;
+    s->stdby_out = (REG_READ(STDBY_OUT_REG) >> STDBY_BIT) & 1u;
+    s->stdby_oe  = (REG_READ(STDBY_OE_REG) >> STDBY_BIT) & 1u;
     s->twai_clk  = (REG_READ(SYSTEM_PERIP_CLK_EN0_REG) & SYSTEM_TWAI_CLK_EN) ? 1u : 0u;
     s->twai_rst  = (REG_READ(SYSTEM_PERIP_RST_EN0_REG) & SYSTEM_TWAI_RST) ? 1u : 0u;
     s->in_reset  = 0;
@@ -245,25 +254,70 @@ static void crash_task(void *arg)
 {
     const bool use_abort = (arg != NULL);
     vTaskDelay(pdMS_TO_TICKS(CRASH_MS));
-    ESP_LOGW(TAG, "test-only crash now (%s)", use_abort ? "abort" : "illegal");
+    ESP_LOGW(TAG, "test-only crash now (%s), core %d",
+             use_abort ? "abort" : "illegal", (int)xPortGetCoreID());
     if (use_abort)
     {
         abort();
     }
     /*
      * An illegal instruction: `unimp` is a write to a read-only CSR, which the
-     * C3 traps. If it ever returned there would be no restart, which the rig
-     * sees as a cycle with no boot -- a failure that cannot read as a pass.
+     * C3 traps; `ill` is the S3's own. If it ever returned there would be no
+     * restart, which the bench run sees as a cycle with no boot -- a failure
+     * that cannot read as a pass.
      */
+#if __XTENSA__
+    __asm__ volatile ("ill");
+#else
     __asm__ volatile ("unimp");
+#endif
     ESP_LOGE(TAG, "the illegal instruction did not trap");
     vTaskDelete(NULL);
+}
+
+/*
+ * WHICH CORE THE PANIC STARTS ON. On two cores the guard's stop first stalls
+ * the other core (twai_port T12), so a panic on one core is not the same case
+ * as on the other. So the crash task is always pinned, and the answer names its
+ * core. Without core= in the request it is the core that the scheduler gives a
+ * task with no affinity, as it was before: landing_task() finds it. The crash
+ * task itself could not say: with no affinity it can come back from its delay
+ * on the other core.
+ */
+#define LANDING_MS 100
+static volatile int s_landing;
+
+static void landing_task(void *arg)
+{
+    (void)arg;
+    s_landing = (int)xPortGetCoreID();
+    vTaskDelete(NULL);
+}
+
+/* 0 or 1, or -1: no memory for the task, or it did not run in LANDING_MS. */
+static int landing_core(void)
+{
+    if (portNUM_PROCESSORS == 1)
+    {
+        return 0;
+    }
+    s_landing = -1;
+    if (xTaskCreate(landing_task, "gi_landing", 2048, NULL, 5, NULL) != pdPASS)
+    {
+        return -1;
+    }
+    for (int ms = 0; ms < LANDING_MS && s_landing < 0; ms++)
+    {
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+    return s_landing;
 }
 
 static esp_err_t post_handler(httpd_req_t *req)
 {
     char query[64];
     char val[16];
+    int core;
 
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
         httpd_query_key_value(query, "crash", val, sizeof(val)) != ESP_OK)
@@ -279,21 +333,45 @@ static esp_err_t post_handler(httpd_req_t *req)
                             "crash must be illegal or abort");
         return ESP_FAIL;
     }
+    const esp_err_t given = httpd_query_key_value(query, "core", val, sizeof(val));
+    if (given == ESP_ERR_NOT_FOUND)
+    {
+        core = landing_core();
+    }
+    else if (given == ESP_OK && strcmp(val, "0") == 0)
+    {
+        core = 0;
+    }
+    else if (given == ESP_OK && strcmp(val, "1") == 0 && portNUM_PROCESSORS > 1)
+    {
+        core = 1;
+    }
+    else
+    {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                            portNUM_PROCESSORS > 1
+                                ? "core must be 0 or 1"
+                                : "core must be 0: this image has one core");
+        return ESP_FAIL;
+    }
     /*
-     * Answer first, then crash from a task of its own: the rig gets its 200 and
-     * the time it asked, and the fault happens in an ordinary task while the
-     * device carries on as it was -- live, if it was armed.
+     * Answer first, then crash from a task of its own: the bench run gets its
+     * 200 and the time it asked, and the fault happens in an ordinary task
+     * while the device carries on as it was -- live, if it was armed.
      */
-    if (xTaskCreate(crash_task, "gi_crash", 2048,
-                    use_abort ? (void *)1 : NULL, 5, NULL) != pdPASS)
+    if (core < 0
+        || xTaskCreatePinnedToCore(crash_task, "gi_crash", 2048,
+                                   use_abort ? (void *)1 : NULL, 5, NULL,
+                                   core) != pdPASS)
     {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
                             "could not start the crash task");
         return ESP_FAIL;
     }
     char out[64];
-    const int n = snprintf(out, sizeof(out), "{\"crash\":\"%s\",\"in_ms\":%d}\n",
-                           use_abort ? "abort" : "illegal", CRASH_MS);
+    const int n = snprintf(out, sizeof(out),
+                           "{\"crash\":\"%s\",\"in_ms\":%d,\"core\":%d}\n",
+                           use_abort ? "abort" : "illegal", CRASH_MS, core);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, out, n);
 }

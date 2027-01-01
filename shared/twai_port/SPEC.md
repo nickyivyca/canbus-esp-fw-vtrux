@@ -13,7 +13,18 @@ and the other project's reviewer reads it before it merges into
 `shared/main`. T14, T15 and T17 to T19 approved by the user on 2026-11-27,
 in the charge-interposer reviewer's session, and drafted that day by the
 charge-interposer reviewer for the interposer's stage (b), after the
-gen-inhibit reviewer's read. T16 is held (see T16).
+gen-inhibit reviewer's read. T16 is held (see T16). T22 approved by the user
+on 2026-12-29 (Q165), in the gen-inhibit reviewer's session, and drafted that
+day by the gen-inhibit reviewer, after the charge-interposer reviewer's read.
+T4's order of the transceiver and the controller approved by the user on
+2026-12-30 (Q192), in the gen-inhibit reviewer's session, and drafted that day
+by the gen-inhibit reviewer, after the charge-interposer reviewer's read.
+T23 approved by the user on 2026-12-30 (Q199), in the gen-inhibit reviewer's
+session, and drafted that day by the gen-inhibit reviewer, for the
+charge-interposer reviewer's read. What "empty" means in T8, T17 and T23
+approved by the user on 2026-12-31 (Q201), in the gen-inhibit reviewer's
+session, and drafted that day by the gen-inhibit reviewer, after the
+charge-interposer reviewer's read.
 
 - **Why** each requirement is written as it is: `VALIDATION.md`, beside
   this file.
@@ -25,7 +36,7 @@ gen-inhibit reviewer's read. T16 is held (see T16).
   split"), `shared/can_port/SPEC.md` and
   `shared/boards/SPEC.md`.
 
-Requirements are numbered T1 to T21. The numbers are stable.
+Requirements are numbered T1 to T23. The numbers are stable.
 
 - **T1. One component.** `shared/twai_port/` is one ESP-IDF component,
   `vtrux/twai_port`, in C on ESP-IDF APIs only (port plan goal 15). It is
@@ -49,7 +60,9 @@ Requirements are numbered T1 to T21. The numbers are stable.
   - on an install failure: abort (restart), or report and stay uninstalled;
   - a pre-teardown hook, run before every teardown;
   - an install hook, run before every install, which may replace the
-    acceptance filter for that install.
+    acceptance filter for that install;
+  - the core on which the driver may be installed (T22), or none (*added
+    2026-12-29, user, Q165*).
 - **T3. Teardown.** It runs the pre-teardown hook, then reads the
   controller's state. While the controller is recovering from bus-off it
   refuses, reports the refusal, and the driver stays installed and is
@@ -65,6 +78,22 @@ Requirements are numbered T1 to T21. The numbers are stable.
   (T2). A teardown discards both driver queues, TX and RX; the port reads
   how many frames were in each just before the uninstall and adds them to
   T7's counters.
+
+  **The transceiver is awake before the controller starts** (*added
+  2026-12-30, user, Q192*). An install takes the transceiver out of standby
+  and waits for it to wake. Only then does it start the controller. So the
+  controller looks for an idle bus with the transceiver in normal mode.
+  - The release comes after the driver's install, so the controller's reset
+    and the TX pin's connection happen with the transceiver in standby.
+  - The wait is longer than the longest wake time in the datasheet of each
+    supported board's transceiver.
+  - If a step after the release fails, the install puts the transceiver back
+    in standby.
+  - A board with no standby line gets no wait.
+  - An install of a kept-driver port whose recorded mode is listen-only is
+    the exception, T14's fallback included. Its driver starts in normal
+    mode. So on a board with a standby line, the transceiver stays in standby
+    until the switch to listen-only is done (T14).
 - **T5. The one alert reader.** The port is the only caller of
   `twai_read_alerts` and `twai_reconfigure_alerts`. It enables, from each
   install, the alerts its counters (T7) and its events need. It passes
@@ -112,6 +141,16 @@ Requirements are numbered T1 to T21. The numbers are stable.
   On a chip with no measured file, such as the S3, the component still
   builds, and the buffer state and the abort report themselves unsupported
   until a measurement is made there.
+
+  **What "empty" means** (*added 2026-12-31, user, Q201*). The buffer is
+  empty only when the controller has released it (TBS = 1) and is not
+  transmitting (TS = 0). While TS = 1 the state is "transmitting", also with
+  TBS = 1: an abort that lands as our frame starts can release the buffer
+  while that frame is still going out. After its own abort, a project must
+  not hand over a frame while the state is "transmitting". The new frame
+  would replace the rest of the frame on the wire, and the receivers can
+  accept the mixture. The state can also read "transmitting" just after a
+  start, while the controller waits for an idle bus.
 - **T9. Rules.** Every wait inside the port is bounded: none outlasts 1 s
   (gen-inhibit's refusal limit), and a receive waits no longer than its
   caller gives (gen-inhibit's is its 200 ms quiet-bus wait). The port takes
@@ -217,9 +256,9 @@ Requirements are numbered T1 to T21. The numbers are stable.
 
   At a T14 switch to listen-only, the switch first issues the abort command
   whenever the driver holds a frame, whatever the transmit buffer's state.
-  It then waits, bounded at 1 ms, until the buffer is free and the driver
-  holds no frame, before it puts the controller into reset mode. During
-  the wait, while the driver holds a frame, it issues the abort again at
+  It then waits, bounded at 1 ms, until the buffer is empty as T8 has it, so
+  TS = 0 too, and the driver holds no frame, before it puts the controller
+  into reset mode. During the wait, while the driver holds a frame, it issues the abort again at
   each read with TS = 0 and waits while TS = 1, as gen-inhibit spec 5.2
   item 4 does (added 2026-11-29, user). A frame
   that completes its transmission during the wait counts as sent. Where
@@ -227,6 +266,13 @@ Requirements are numbered T1 to T21. The numbers are stable.
   If the wait runs out, the switch falls back as T14 says, and the frames
   it held still count as frames discarded at a switch, not as T4's
   teardown discards (added 2026-11-28, user).
+
+  If the driver holds no frame but the state is "transmitting", the switch
+  waits in the same way and within the same 1 ms, with no abort command. It
+  counts no frame. If no frame was sent since the install, there is no wait.
+  Whenever a wait of this item runs out, the switch falls back as T14 says,
+  and the fallback can cut a frame that is still on the wire (*added
+  2026-12-31, user, Q201*).
 - **T18. The bus-error count is exact up to the switch.** Before a T14
   switch, the port polls its alerts once more after the controller stops
   sending, so T7's bus-error count includes every bus error up to the
@@ -259,3 +305,63 @@ Requirements are numbered T1 to T21. The numbers are stable.
   would recover the controller. A teardown and install the project asks for
   (T3, T4) still start it again, as gen-inhibit's re-arm does (its spec 7)
   (added 2026-12-04, user).
+- **T22. The driver is installed on the CAN core** (*added 2026-12-29, user,
+  Q165*). The controller's interrupt runs on the core that installs the
+  driver. A project may name that core when it sets up the port (T2;
+  `shared/boards` B12). Then the port refuses each call that would install
+  the driver, if the calling task is not pinned to that core:
+  - an install or a reinstall;
+  - a mode change (T4) and a change of settings (timing, mode, filter),
+    while the driver is up;
+  - a kept-driver switch (T14), because its fallback installs.
+
+  A task with no affinity is refused too, because it can move to the other
+  core during the call.
+
+  How a refusal works:
+  - The check comes first, before the pre-teardown hook and the teardown. So
+    the driver, the controller and the recorded mode stay as they were.
+  - The call returns an error of its own. The port writes none of its
+    records (the last step, the last switch report), because the port's
+    owner may be using them.
+  - It never aborts, even if the project chose abort for a failed install
+    (T2).
+
+  Not checked:
+  - the setup of the port;
+  - a change of mode or settings while the driver is down, which is only
+    recorded;
+  - a call that changes nothing (T4);
+  - a teardown on its own (T3). ESP-IDF frees the interrupt on its own core
+    whichever core asks (v5.4.2, `esp_intr_free()`).
+
+  With no core named, and in an image with one core, there is no check.
+- **T23. An abort in the arbitration field, for measurement** (*added
+  2026-12-30, user, Q199*). If its build switch
+  `TWAI_PORT_ABORT_IN_ARBITRATION` is set, the project's abort-if-awaiting
+  (T8) puts its abort command into our own frame's arbitration field:
+  - It applies to the first abort after each frame that the driver takes.
+    Every later abort for the same frame is T8's, unchanged.
+  - After the read says "awaiting", the call waits until TS reads 1. Then it
+    issues the abort at once, and returns "awaiting", as T8 does when it
+    issues an abort. The read, the wait and the command are one critical
+    section.
+  - If the buffer comes free during the wait, the call issues no abort and
+    returns "empty".
+  - The wait is at most 1 ms. If it runs out, the call reads the state again
+    and does what T8 does: it issues the abort only if the state is still
+    "awaiting", and returns that state.
+  - The port counts the aborts issued at TS = 1 and, apart from them, the
+    waits that ran out. It also gives the longest time from the first abort
+    of a frame to an empty buffer (T8). That time ends at the first call of the
+    project that finds the buffer empty (T8's state read or its
+    abort-if-awaiting), or at the next frame that the driver takes. So the
+    figure can be too long. It is never too short for a project that gives
+    the driver one frame at a time. With a second frame queued, the driver
+    can take it while the buffer is still full. The port adds no loop of its
+    own to look for the free buffer. A teardown (T3) drops a time that has not
+    ended, because the frame goes with the driver.
+
+  The aborts of the restart stop (T12) and of the kept-driver switch (T17)
+  do not change. The code is compiled in only when the build switch is set,
+  and never into a release image (`shared/tools` R20).

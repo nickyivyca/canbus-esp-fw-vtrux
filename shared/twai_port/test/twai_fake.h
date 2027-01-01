@@ -265,6 +265,61 @@ typedef enum {
     TWAI_FAKE_ARB_LOSS_KEPT,
 } twai_fake_arb_loss_t;
 void     twai_fake_set_arb_loss(twai_fake_arb_loss_t a);
+/*
+ * The next abort on a frame that awaits arbitration lands just after the
+ * controller has entered it: the caller's read said awaiting (TS = 0), and
+ * the command finds TS = 1. No critical section can stop the controller. The
+ * frame then loses `lose_after_us` after the abort, or at the end of its air
+ * time with 0, as twai_fake_set_arb_loss() says; with NONE it wins and is
+ * sent. One abort only. gen-inhibit SPEC 5.2 item 9 measured it on each
+ * board's chip: KEPT on the C3 (7 of 8), ABORTED on the WiCAN Pro's S3 (16 of
+ * 16). The choice is the test's, not the chip's. The X2's S3 gave both
+ * (above), and they separate by timing (charge-interposer reviewer's reading of
+ * its two T19 runs, 2026-12-30): an abort 2 to 4 us after the requested delay
+ * had no effect in 38 of 38, and one 9 or 10 us after it removed the frame in
+ * 5 of 5, as for a frame that awaits. So the X2's S3 behaves as the C3.
+ */
+void     twai_fake_race_next_abort(int64_t lose_after_us);
+/*
+ * The frame that awaits arbitration in the buffer (twai_fake_stall_next())
+ * enters it `in_us` from now, by itself: TS reads 1 from then, as a caller
+ * that polls the status sees it (twai_port T23). TIMED only.
+ *   lose_after_us 0     the frame wins and is sent one air time after the
+ *                       entry. With an abort pending, twai_fake_set_arb_loss()
+ *                       says what happens at that time;
+ *   lose_after_us > 0   the frame loses that long after the entry (less than
+ *                       its air time). With an abort pending it meets
+ *                       ABORTED, RESENT or KEPT, as set. With NONE, or with
+ *                       no abort pending, it awaits again, ARB_LOST is raised
+ *                       and twai_fake_entries_lost() counts it.
+ * One entry. A second call replaces one that is still to come. An entry that
+ * finds no frame awaiting at its time is spent.
+ */
+void     twai_fake_enter_arbitration(int64_t in_us, int64_t lose_after_us);
+uint32_t twai_fake_entries_lost(void);
+/*
+ * An abort that lands as the frame enters arbitration can free the buffer while
+ * the frame stays on the wire: TBS and TS both read 1, the driver books the
+ * frame as TX_SUCCESS at once, and loads its next one. Measured on the WiCAN
+ * Pro's S3, not on the C3 (twai_fake_assumptions()). With the knob set, an abort
+ * at most `within_us` after the frame's start does this (0: only at the start
+ * itself). A later abort does not: TBS stays 0 until the frame ends, as
+ * measured on both chips. Less than 0 (the default): never. TIMED only.
+ *   The window counts from the frame's first attempt. An abort in a retry of a
+ *   frame that nobody acknowledges is not an early free, so do not give a
+ *   window longer than one air time there: it has no meaning.
+ *   The frame then ends as it would have: sent, or lost as
+ *   twai_fake_race_next_abort(), twai_fake_enter_arbitration() and
+ *   twai_fake_set_arb_loss() say. A lost one is gone: ABORTED, RESENT and KEPT
+ *   are the same here, because the buffer no longer holds it.
+ *   A frame loaded before that end, by twai_transmit() or from the driver's
+ *   queue, spoils it: it never reaches the wire log, one bus error is raised,
+ *   and twai_fake_tx_spoilt() counts it. A healthy run keeps that at zero.
+ * twai_fake_tx_pending() and the driver's own count do not include the frame.
+ */
+void     twai_fake_set_early_free(int64_t within_us);
+uint32_t twai_fake_early_frees(void);
+uint32_t twai_fake_tx_spoilt(void);
 uint32_t twai_fake_arb_lost_aborted(void);
 uint32_t twai_fake_arb_lost_resent(void);
 uint32_t twai_fake_arb_lost_kept(void);
@@ -331,6 +386,22 @@ int      twai_fake_cpu_reset_misused(void);
 void     twai_fake_set_interrupts_off(bool off);
 int      twai_fake_isr_core(void);
 uint32_t twai_fake_isr_held(void);
+
+/*
+ * The calling task's core, for a port that installs only on the core the
+ * project names (twai_port T22). xTaskGetCoreID() (host/freertos/task.h) is
+ * the fake's, weak, so a build that defines its own keeps it: the core the
+ * task is pinned to, or tskNO_AFFINITY. twai_fake_set_core() pins the task to
+ * the core it names. twai_fake_set_unpinned(true) takes the pin away: the
+ * task still runs on that core, but could move, until twai_fake_set_core() or
+ * twai_fake_set_unpinned(false). On the C3 the call always gives 0, as
+ * ESP-IDF's does in an image with one core. Both are wiring: twai_fake_reset()
+ * keeps them. twai_fake_unpinned_installs() counts the driver's installs made
+ * by a task with no affinity on a chip with two cores: there the interrupt's
+ * core is luck, so a healthy run keeps it at zero.
+ */
+void     twai_fake_set_unpinned(bool unpinned);
+int      twai_fake_unpinned_installs(void);
 
 /* ----------------------------------------------------------- busy waits -- */
 

@@ -57,10 +57,13 @@
 #include "math.h"
 #include "dev_status.h"
 #include "hw_config.h"
+#include "wican_board.h"
 
 #define TAG 			  __func__
 
-#define ADC_UNIT          ADC_UNIT_1
+/* The supply voltage input is the board's (SPEC.md W22, shared/boards B5): its
+ * unit, its channel and its divider's ratio. */
+#define ADC_UNIT          BOARD_SUPPLY_ADC_UNIT
 #define ADC_CONV_MODE     ADC_CONV_SINGLE_UNIT_1
 #define ADC_ATTEN         ADC_ATTEN_DB_12  // 0-3.3V
 #define ADC_BIT_WIDTH     SOC_ADC_DIGI_MAX_BITWIDTH
@@ -71,7 +74,7 @@
 #define MQTT_CONNECTED_BIT 			BIT0
 #define PUB_SUCCESS_BIT     		BIT1
 
-static adc_channel_t voltage_adc_ch = ADC_CHANNEL_4;
+static adc_channel_t voltage_adc_ch = BOARD_SUPPLY_ADC_CHANNEL;
 static bool calibrated = false;
 static EventGroupHandle_t s_mqtt_event_group = NULL;
 static float sleep_voltage = 13.1f;
@@ -299,16 +302,8 @@ esp_err_t read_ss_adc_voltage(float *voltage_out)
 	{
         int avg_raw = sum_raw / valid_samples;
         int avg_voltage = sum_voltage / valid_samples;
-        float volt_rounded = 0;
-        
-    	if(project_hardware_rev == WICAN_V300)
-    	{
-    		volt_rounded = (avg_voltage*116)/(16*1000.0f);
-    	}
-    	else if(project_hardware_rev == WICAN_USB_V100)
-    	{
-    		volt_rounded = (avg_voltage*106.49f)/(6.49f*1000.0f);
-    	}
+        /* the pin's mV to the supply's V, by the board's divider (W22) */
+        float volt_rounded = (avg_voltage*BOARD_SUPPLY_RATIO_NUM)/(BOARD_SUPPLY_RATIO_DEN*1000.0f);
 
         volt_rounded = roundf(volt_rounded * 10.0f) / 10.0f;
         *voltage_out = volt_rounded;
@@ -368,10 +363,6 @@ static void adc_task(void *pvParameters)
 		}
     	
     	battery_voltage += 0.2;
-    	if(project_hardware_rev == WICAN_V210)
-    	{
-    		battery_voltage = -1;
-    	}
 
     	xQueueOverwrite( voltage_queue, &battery_voltage );
     	vTaskDelay(pdMS_TO_TICKS(1000));
@@ -404,7 +395,7 @@ int8_t sleep_mode_init(uint8_t enable, float sleep_volt)
 	ESP_LOGW(TAG, "sleep_volt: %2.2f", sleep_volt);
 	s_mqtt_event_group = xEventGroupCreate();
 	voltage_queue = xQueueCreate(1, sizeof( float) );
-	xTaskCreate(adc_task, "adc_task", 4096, (void*)AF_INET, 5, NULL);
+	xTaskCreatePinnedToCore(adc_task, "adc_task", 4096, (void*)AF_INET, 5, NULL, BOARD_CORE_NET);
 
 	return 1;
 }

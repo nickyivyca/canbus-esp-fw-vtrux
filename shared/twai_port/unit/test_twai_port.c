@@ -159,9 +159,12 @@ static void case_install(void)
     CHECK(twai_port_install() == ESP_OK);
 
     /* The hook before anything else; the board's pins for its port; the
-     * install, the start, the alerts, then out of standby. */
+     * install; the alerts, before the controller can raise one (T5); out of
+     * standby, the wait for the transceiver to wake (longer than the slower
+     * one's 47 us), and only then the start (T4). */
     CHECK(s_hook_calls == 1 && s_hook_saw != NULL && s_hook_saw[0] == '\0');
-    CHECK_CALLS("pins install start alerts standby_off");
+    CHECK_CALLS("pins install alerts standby_off start");
+    CHECK(stub.start_awake_us > 47 && stub.start_awake_us <= 1000);
     CHECK(stub.board_port == 1);
     CHECK(stub.g.tx_io == 5 && stub.g.rx_io == 4);
     CHECK(stub.g.mode == TWAI_MODE_LISTEN_ONLY);
@@ -177,6 +180,16 @@ static void case_install(void)
     stub.n_calls = 0;
     CHECK(twai_port_install() == ESP_OK);
     CHECK(stub.n_calls == 0 && s_hook_calls == 1);
+}
+
+/* A board with no standby line: the same order, and no wait. */
+static void case_install_no_standby_line(void)
+{
+    setup();
+    stub.standby_ret = ESP_ERR_NOT_SUPPORTED;
+    CHECK(twai_port_install() == ESP_OK);
+    CHECK_CALLS("pins install alerts standby_off start");
+    CHECK(stub_delays == 0 && twai_port_is_installed());
 }
 
 static void case_install_hook_replaces_filter(void)
@@ -217,7 +230,8 @@ static void case_modes(void)
 
 static void case_install_failures(void)
 {
-    /* Each step, with report chosen: the error back, uninstalled, the step. */
+    /* Each step, with report chosen: the error back, uninstalled, the step,
+     * and after the release the transceiver back in standby first (T4). */
     setup();
     stub.pins_ret = ESP_ERR_NOT_SUPPORTED;
     CHECK(twai_port_install() == ESP_ERR_NOT_SUPPORTED);
@@ -233,13 +247,13 @@ static void case_install_failures(void)
     reset(); setup();
     stub.start_ret = ESP_ERR_INVALID_STATE;
     CHECK(twai_port_install() == ESP_ERR_INVALID_STATE);
-    CHECK_CALLS("pins install start uninstall");
+    CHECK_CALLS("pins install alerts standby_off start standby_on uninstall");
     CHECK(!twai_port_is_installed() && twai_port_last_step() == TWAI_PORT_STEP_START);
 
     reset(); setup();
     stub.alerts_ret = ESP_ERR_INVALID_ARG;
     CHECK(twai_port_install() == ESP_ERR_INVALID_ARG);
-    CHECK_CALLS("pins install start alerts stop uninstall");
+    CHECK_CALLS("pins install alerts uninstall");   /* never released, never started */
     CHECK(!twai_port_is_installed() && twai_port_last_step() == TWAI_PORT_STEP_ALERTS);
     CHECK(status().bring_ups == 0);
 
@@ -263,7 +277,7 @@ static void case_install_failure_aborts(void)
         CHECK(!"returned from an aborting failure");
     }
     CHECK(stub.abort_err == ESP_ERR_INVALID_STATE);
-    CHECK_CALLS("pins install start uninstall ABORT");
+    CHECK_CALLS("pins install alerts standby_off start standby_on uninstall ABORT");
     stub.abort_to = NULL;
 }
 
@@ -364,7 +378,8 @@ static void case_set_mode(void)
     stub_status(2, seq);
     CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
     CHECK_CALLS("HOOK status standby_on stop status uninstall "
-                "pins install start alerts standby_off");
+                "pins install alerts standby_off start");
+    CHECK(stub.start_awake_us > 47);
     CHECK(stub.g.mode == TWAI_MODE_NORMAL && twai_port_mode() == CAN_PORT_MODE_NORMAL);
     CHECK(twai_port_is_installed());
 
@@ -749,9 +764,11 @@ static void case_c3_abort(void)
     CHECK(stub_twai_dev.abort_cmds == 0);
     CHECK(twai_port_abort_if_awaiting() == TWAI_PORT_BUF_AWAITING);
     CHECK(stub_twai_dev.abort_cmds == 1);
-    /* TBS wins over TS, as the register reads it. */
+    /* TS wins over TBS: an aborted frame is still going out, so nothing may be
+     * loaded yet, and there is nothing to abort. */
     stub_twai_dev.status = TWAI_LL_STATUS_TBS | TWAI_LL_STATUS_TS;
-    CHECK(twai_port_abort_if_awaiting() == TWAI_PORT_BUF_EMPTY);
+    CHECK(twai_port_buf_state() == TWAI_PORT_BUF_TRANSMITTING);
+    CHECK(twai_port_abort_if_awaiting() == TWAI_PORT_BUF_TRANSMITTING);
     CHECK(stub_twai_dev.abort_cmds == 1);
 }
 
@@ -886,10 +903,18 @@ static void case_restart_stop_aborts_every_poll(void)
 /*
  * R20's marks on the C3. TWAI_PORT_S3_PROBE's (twai_port_ll.h): defined with
  * the switch (the Makefile's test_twai_port_c3_probe). TWAI_PORT_FORCE_FALLBACK's
- * (twai_port.c): defined with its switch (test_twai_port_c3_force). Each is
- * absent without its switch, read through a weak reference that is NULL
- * when nothing defines it.
+ * (twai_port.c): defined with its switch (test_twai_port_c3_force).
+ * TWAI_PORT_ABORT_IN_ARBITRATION's (twai_port_ll_arb.h): defined with its
+ * switch (test_twai_port_c3_arb; arb_cases.h). Each is absent without its
+ * switch, read through a weak reference that is NULL when nothing defines it.
  */
+#if defined(TWAI_PORT_ABORT_IN_ARBITRATION) && TWAI_PORT_ABORT_IN_ARBITRATION
+#define ARB_UP() up()
+#include "arb_cases.h"
+#else
+#define ARB_CASES
+extern const char twai_port_abort_arb_build[] __attribute__((weak));
+#endif
 #if !(defined(TWAI_PORT_S3_PROBE) && TWAI_PORT_S3_PROBE)
 extern const char twai_port_s3_probe_build[] __attribute__((weak));
 #endif
@@ -910,6 +935,9 @@ static void case_build_marks(void)
 #else
     CHECK(twai_port_force_fallback_build == NULL);
 #endif
+#if !(defined(TWAI_PORT_ABORT_IN_ARBITRATION) && TWAI_PORT_ABORT_IN_ARBITRATION)
+    CHECK(twai_port_abort_arb_build == NULL);
+#endif
 }
 
 int main(void)
@@ -917,6 +945,7 @@ int main(void)
     static const struct { const char *name; void (*fn)(void); } cases[] = {
         { "setup", case_setup },
         { "install", case_install },
+        { "install_no_standby_line", case_install_no_standby_line },
         { "install_hook_replaces_filter", case_install_hook_replaces_filter },
         { "modes", case_modes },
         { "install_failures", case_install_failures },
@@ -942,6 +971,7 @@ int main(void)
         { "restart_stop_times_out", case_restart_stop_times_out },
         { "restart_stop_aborts_every_poll", case_restart_stop_aborts_every_poll },
         { "build_marks", case_build_marks },
+        ARB_CASES
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
     {

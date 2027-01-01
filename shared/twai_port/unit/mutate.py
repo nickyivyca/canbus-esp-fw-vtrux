@@ -2,10 +2,11 @@
 """Break twai_port one behaviour at a time; its unit tests must fail on each.
 
 The implementor's (SPEC.md T11), beside the unit tests it scores. Each mutant
-below undoes one behaviour in a copy of twai_port.c or a register file
-(twai_port_ll_esp32c3.c, twai_port_ll_esp32s3.c), and builds and runs the
-seven unit binaries against the copy; a mutant is caught when any of them
-fails. The run passes only if the unmutated build passes and every mutant
+below undoes one behaviour in a copy of twai_port.c, a register file
+(twai_port_ll_esp32c3.c, twai_port_ll_esp32s3.c) or T23's wait
+(twai_port_ll_arb.h), and builds and runs the ten unit binaries against the
+copy; a mutant is caught when any of them fails, or does not end in 20 s (a
+wait with no bound). The run passes only if the unmutated build passes and every mutant
 builds and fails. A mutant that does not build is not a catch, and one whose text does
 not occur exactly once ran nothing; either fails the run. Self-checks, not
 verification: acceptance is the testers', on the T10 fake in test/.
@@ -32,9 +33,20 @@ UNIT = "shared/twai_port/unit"
 TP = "shared/twai_port/twai_port.c"
 LL = "shared/twai_port/twai_port_ll_esp32c3.c"
 S3 = "shared/twai_port/twai_port_ll_esp32s3.c"
+ARB = "shared/twai_port/twai_port_ll_arb.h"
 BINS = ("test_twai_port", "test_twai_port_c3_probe", "test_twai_port_c3_force",
+        "test_twai_port_c3_arb",
         "test_twai_port_s3", "test_twai_port_s3_probe", "test_twai_port_s3_host",
-        "test_twai_port_s3_force")
+        "test_twai_port_s3_force", "test_twai_port_s3_arb", "test_twai_port_s3_2core")
+TEST_TIMEOUT_S = 20
+
+# T23 in twai_port.c: the call at a frame that the driver took, and the one
+# after the driver's uninstall.
+SENT = ("    const esp_err_t err = twai_transmit(&tx, wait);\n"
+        "    if (err == ESP_OK)\n    {\n"
+        "#if defined(TWAI_PORT_ABORT_IN_ARBITRATION) && TWAI_PORT_ABORT_IN_ARBITRATION\n")
+TAKEN = "        twai_port_ll_arb_taken();       /* T23, test only: this frame's first abort */\n"
+GONE = "    twai_port_ll_arb_gone();            /* T23, test only: its frame went with the driver */\n"
 
 # The wait's buffer read, with the abort again while the driver holds a
 # frame (the user's T17 ruling, 2026-11-29), as twai_port.c has it.
@@ -47,7 +59,25 @@ REABORT = ("        /* While the driver holds a frame, the abort again at each r
 # The wait's T21 read: whether the driver is still running (bus-off).
 BUSOFF_READ = "        *ended_bus_off = read && st.state != TWAI_STATE_RUNNING;\n"
 
-# (name, file, text, its replacement). Each text occurs once in its file.
+# The bring-up (T4, T5): the driver's install, the alerts' enable, the
+# transceiver's release and wait, the start after them, and the standby a
+# failed start goes back to.
+DRIVER_INSTALL = "    err = twai_driver_install(&g, &s_timing, &f);\n"
+ALERTS = ("    err = twai_reconfigure_alerts(TWAI_PORT_ALERTS, NULL);\n"
+          "    if (err != ESP_OK)\n    {\n"
+          "        (void)twai_driver_uninstall();\n"
+          "        return install_failed(TWAI_PORT_STEP_ALERTS, err);\n    }\n")
+RELEASE =("    const bool released = !kept_lom(s_mode);\n"
+           "    if (released && board_can_standby(s_cfg.board_port, false) == ESP_OK)\n"
+           "    {\n        esp_rom_delay_us(TRANSCEIVER_WAKE_WAIT_US);\n    }\n")
+START = "    err = twai_start();\n"
+STANDBY_ON = ("        if (released)\n        {\n"
+              "            (void)board_can_standby(s_cfg.board_port, true);\n        }\n")
+START_FAILED = ("        return install_failed(TWAI_PORT_STEP_START, err);\n    }\n")
+
+# (name, file, text, its replacement). Each text occurs once in its file. A
+# mutant that moves code gives two tuples of the same length, each text and
+# its own replacement, made in order: the removal first.
 MUTANTS = [
     ("hook skipped when down", TP,
      "    if (s_cfg.pre_teardown != NULL)\n    {\n        s_cfg.pre_teardown(s_cfg.hook_ctx);\n    }\n    if (!s_installed)\n    {\n        return ESP_OK;\n    }",
@@ -105,14 +135,14 @@ MUTANTS = [
     ("rtr never dropped", TP,
      "        if (!(s_cfg.drop_rtr && out->rtr))", "        if (1)"),
     ("alerts failure leaves it installed", TP,
-     "        (void)twai_stop();\n        (void)twai_driver_uninstall();\n        return install_failed(TWAI_PORT_STEP_ALERTS, err);",
+     "        (void)twai_driver_uninstall();\n        return install_failed(TWAI_PORT_STEP_ALERTS, err);",
      "        return install_failed(TWAI_PORT_STEP_ALERTS, err);"),
     ("install hook after install", TP,
      "    twai_port_filter_t filter = s_filter;\n    if (s_cfg.install_hook != NULL)\n    {\n        s_cfg.install_hook(s_cfg.hook_ctx, &filter);\n    }",
      "    twai_port_filter_t filter = s_filter;"),
     ("no standby release", TP,
-     "    (void)board_can_standby(s_cfg.board_port, false);\n    return ESP_OK;\n}",
-     "    return ESP_OK;\n}"),
+     "    if (released && board_can_standby(s_cfg.board_port, false) == ESP_OK)",
+     "    if (0)"),
     ("no abort on failure", TP, "        ESP_ERROR_CHECK(err);", "        (void)0;"),
     ("down status calls the driver", TP,
      "    if (s_installed)\n    {\n        const esp_err_t err = read_status(&st);",
@@ -123,9 +153,6 @@ MUTANTS = [
     ("abort while transmitting", LL,
      "    if (seen == TWAI_PORT_BUF_AWAITING)\n    {\n        twai_ll_set_cmd_abort_tx(hw);",
      "    if (seen != TWAI_PORT_BUF_EMPTY)\n    {\n        twai_ll_set_cmd_abort_tx(hw);"),
-    ("TS read before TBS", LL,
-     "    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }",
-     "    if (st & TWAI_LL_STATUS_TS) { return TWAI_PORT_BUF_TRANSMITTING; }\n    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }"),
     # T12, the restart stop.
     ("restart stop with the clock off", LL,
      "    if (!r->clock_on || r->held_in_reset)\n    {\n        return ESP_OK;\n    }",
@@ -209,8 +236,8 @@ MUTANTS = [
      "    const uint32_t tec_before = st.tx_error_counter;\n",
      "    uint32_t tec_before = 0;\n"),
     ("lost arbitration read from the bus-error count", TP,
-     "        if (read && st.arb_lost_count != arb_lost_before)",
-     "        (void)arb_lost_before;\n        if (read && st.bus_error_count != bus_errors_before)"),
+     "    const bool arb_lost = st.arb_lost_count != arb_lost_before;\n",
+     "    (void)arb_lost_before;\n    const bool arb_lost = st.bus_error_count != bus_errors_before;\n"),
     ("head's failure ignored", TP,
      "    rep->head_sent = gone && !failed\n", "    rep->head_sent = gone\n"),
     ("uncounted abort eats a later failure", TP,
@@ -248,14 +275,14 @@ MUTANTS = [
     ("counters from the driver", TP,
      "            twai_port_ll_counters(&out->tec, &out->rec);", "            (void)0;"),
     ("no bound on the abort wait", TP,
-     "            gone = true;\n            break;\n        }\n        if (waited >= SWITCH_ABORT_WAIT_MAX_US)\n",
-     "            gone = true;\n            break;\n        }\n        if (waited >= 100u * SWITCH_ABORT_WAIT_MAX_US)\n"),
+     "            break;\n        }\n        if (waited >= SWITCH_ABORT_WAIT_MAX_US)\n",
+     "            break;\n        }\n        if (waited >= 100u * SWITCH_ABORT_WAIT_MAX_US)\n"),
     ("abort wait summed from its steps", TP,
-     "        waited = esp_timer_get_time() - t0;\n        if (read && st.bus_error_count",
-     "        (void)t0;\n        waited += SWITCH_ABORT_WAIT_STEP_US;\n        if (read && st.bus_error_count"),
+     "        waited = esp_timer_get_time() - t0;\n        if (read && st.msgs_to_tx == 0",
+     "        (void)t0;\n        waited += SWITCH_ABORT_WAIT_STEP_US;\n        if (read && st.msgs_to_tx == 0"),
     ("abort wait from the first status read", TP,
-     "    const int64_t t0 = esp_timer_get_time();\n    int64_t waited = 0;\n    bool gone = false;\n    bool buf_empty = false;\n    bool bus_error = false;\n    bool arb_lost = false;\n    for (;;)\n    {\n        const bool read = read_status(&st) == ESP_OK;\n" + BUSOFF_READ + REABORT + "        waited = esp_timer_get_time() - t0;",
-     "    int64_t t0 = -1;\n    int64_t waited = 0;\n    bool gone = false;\n    bool buf_empty = false;\n    bool bus_error = false;\n    bool arb_lost = false;\n    for (;;)\n    {\n        const bool read = read_status(&st) == ESP_OK;\n" + BUSOFF_READ + REABORT + "        const int64_t now = esp_timer_get_time();\n        if (t0 < 0) { t0 = now; }\n        waited = now - t0;"),
+     "    const int64_t t0 = esp_timer_get_time();\n    int64_t waited = 0;\n    bool gone = false;\n    bool buf_empty = false;\n    for (;;)\n    {\n        const bool read = read_status(&st) == ESP_OK;\n" + BUSOFF_READ + REABORT + "        waited = esp_timer_get_time() - t0;",
+     "    int64_t t0 = -1;\n    int64_t waited = 0;\n    bool gone = false;\n    bool buf_empty = false;\n    for (;;)\n    {\n        const bool read = read_status(&st) == ESP_OK;\n" + BUSOFF_READ + REABORT + "        const int64_t now = esp_timer_get_time();\n        if (t0 < 0) { t0 = now; }\n        waited = now - t0;"),
     # The abort again during the wait (the user's ruling, 2026-11-29).
     ("no abort again in the wait", TP,
      "        buf_empty = ((read && st.msgs_to_tx > 0) ? twai_port_ll_reabort()\n",
@@ -377,6 +404,191 @@ MUTANTS = [
      "            return switch_not_made"),
     ("T21: start refusal not flagged", TP,
      "        rep.refused_bus_off = true;     /* T21, before the wait */\n", ""),
+    # T22, the driver is installed on the CAN core.
+    ("T22: install not checked", TP,
+     "    if (wrong_core())\n    {\n        return TWAI_PORT_ERR_WRONG_CORE;\n    }\n    s_last_step = TWAI_PORT_STEP_NONE;",
+     "    s_last_step = TWAI_PORT_STEP_NONE;"),
+    ("T22: install checked after its record", TP,
+     "    if (wrong_core())\n    {\n        return TWAI_PORT_ERR_WRONG_CORE;\n    }\n    s_last_step = TWAI_PORT_STEP_NONE;",
+     "    s_last_step = TWAI_PORT_STEP_NONE;\n    if (wrong_core())\n    {\n        return TWAI_PORT_ERR_WRONG_CORE;\n    }"),
+    ("T22: a refused install aborts", TP,
+     "    if (wrong_core())\n    {\n        return TWAI_PORT_ERR_WRONG_CORE;\n    }\n    s_last_step = TWAI_PORT_STEP_NONE;",
+     "    if (wrong_core())\n    {\n        return install_failed(TWAI_PORT_STEP_INSTALL, TWAI_PORT_ERR_WRONG_CORE);\n    }\n    s_last_step = TWAI_PORT_STEP_NONE;"),
+    ("T22: mode change checked at its install only", TP,
+     "    if (wrong_core())\n    {\n        return TWAI_PORT_ERR_WRONG_CORE;\n    }\n    if (kept_change(s_mode, mode))",
+     "    if (kept_change(s_mode, mode))"),
+    ("T22: kept-driver switch not checked", TP,
+     "    if (wrong_core())\n    {\n        return TWAI_PORT_ERR_WRONG_CORE;\n    }\n    if (kept_change(s_mode, mode))\n    {\n        return kept_switch(mode, true);\n    }",
+     "    if (kept_change(s_mode, mode))\n    {\n        return kept_switch(mode, true);\n    }\n    if (wrong_core())\n    {\n        return TWAI_PORT_ERR_WRONG_CORE;\n    }"),
+    ("T22: new settings checked at their install only", TP,
+     "        if (wrong_core())\n        {\n            return TWAI_PORT_ERR_WRONG_CORE;\n        }\n        const esp_err_t err = twai_port_teardown();",
+     "        const esp_err_t err = twai_port_teardown();"),
+    ("T22: a mode recorded while down is checked", TP,
+     "    if (!s_installed)\n    {\n        s_mode = mode;\n        return ESP_OK;\n    }\n    if (wrong_core())\n    {\n        return TWAI_PORT_ERR_WRONG_CORE;\n    }",
+     "    if (wrong_core())\n    {\n        return TWAI_PORT_ERR_WRONG_CORE;\n    }\n    if (!s_installed)\n    {\n        s_mode = mode;\n        return ESP_OK;\n    }"),
+    ("T22: a teardown on its own is checked", TP,
+     "esp_err_t twai_port_teardown(void)\n{\n",
+     "esp_err_t twai_port_teardown(void)\n{\n    if (wrong_core())\n    {\n        return TWAI_PORT_ERR_WRONG_CORE;\n    }\n"),
+    ("T22: a task with no affinity passes", TP,
+     "        && xTaskGetCoreID(NULL) != s_cfg.install_core)",
+     "        && xTaskGetCoreID(NULL) != tskNO_AFFINITY\n        && xTaskGetCoreID(NULL) != s_cfg.install_core)"),
+    ("T22: core 0 taken for none", TP,
+     "    if (s_cfg.install_core != TWAI_PORT_CORE_ANY\n",
+     "    if (s_cfg.install_core > 0\n"),
+    ("T22: checked with no core named", TP,
+     "    if (s_cfg.install_core != TWAI_PORT_CORE_ANY\n        && xTaskGetCoreID",
+     "    if (xTaskGetCoreID"),
+    ("T22: checked in an image with one core", TP,
+     "#if portNUM_PROCESSORS > 1\n", "#if 1\n"),
+    ("T22: a core named by default", TP,
+     "    cfg->install_core = TWAI_PORT_CORE_ANY;\n", "    cfg->install_core = 0;\n"),
+    # T4's bring-up order: out of standby, the wait, then the start.
+    ("order: started in standby", TP,
+     RELEASE + START, START + RELEASE),
+    ("order: no wait for the transceiver", TP,
+     "        esp_rom_delay_us(TRANSCEIVER_WAKE_WAIT_US);\n", "        (void)0;\n"),
+    ("order: the wait before the release", TP,
+     RELEASE,
+     "    esp_rom_delay_us(TRANSCEIVER_WAKE_WAIT_US);\n"
+     "    const bool released = !kept_lom(s_mode);\n"
+     "    if (released)\n    {\n"
+     "        (void)board_can_standby(s_cfg.board_port, false);\n    }\n"),
+    ("order: a wait with no standby line", TP,
+     "    if (released && board_can_standby(s_cfg.board_port, false) == ESP_OK)\n    {",
+     "    if (released)\n    {\n        (void)board_can_standby(s_cfg.board_port, false);"),
+    ("order: a failed start leaves it out of standby", TP,
+     STANDBY_ON + "        (void)twai_driver_uninstall();\n        return install_failed(TWAI_PORT_STEP_START, err);",
+     "        (void)twai_driver_uninstall();\n        return install_failed(TWAI_PORT_STEP_START, err);"),
+    # T5: enabled after the start, an alert raised between the two is lost.
+    ("order: alerts enabled after the start", TP,
+     (ALERTS, START_FAILED), ("", START_FAILED + ALERTS)),
+    ("order: alerts enabled between the release and the start", TP,
+     (ALERTS, START), ("", ALERTS + START)),
+    ("order: kept listen-only released before its switch", TP,
+     "    const bool released = !kept_lom(s_mode);", "    const bool released = true;"),
+    # The exception by the recorded mode: a first install after a mode change
+    # made while down, and T14's fallback, each on its own.
+    ("order: a first install's exception by the setup's mode", TP,
+     "    const bool released = !kept_lom(s_mode);",
+     "    const bool released = !kept_lom(s_count.bring_ups == 0 ? s_cfg.mode : s_mode);"),
+    ("order: a later install's exception by the setup's mode", TP,
+     "    const bool released = !kept_lom(s_mode);",
+     "    const bool released = !kept_lom(s_count.bring_ups != 0 ? s_cfg.mode : s_mode);"),
+    ("order: released before the driver's install", TP,
+     (RELEASE, DRIVER_INSTALL), ("", RELEASE + DRIVER_INSTALL)),
+    ("order: kept listen-only never released", TP,
+     "        (void)board_can_standby(s_cfg.board_port, false);\n    }\n    return ESP_OK;\n}",
+     "    }\n    return ESP_OK;\n}"),
+    # T23, an abort in the arbitration field, caught by the two arb builds.
+    ("T23: no wait", ARB,
+     "TWAI_PORT_BUF_AWAITING || !s_arb.armed)", "TWAI_PORT_BUF_AWAITING || 1)"),
+    ("T23: every abort waits", ARB,
+     "    s_arb.armed = false;\n    s_arb.open = true;\n", "    s_arb.open = true;\n"),
+    ("T23: no abort at TS = 1", ARB,
+     "            seen = TWAI_PORT_BUF_AWAITING;      /* the command follows */\n", ""),
+    ("T23: an abort at TS = 1 not counted", ARB,
+     "            s_arb.n.aborts_in_arbitration++;\n", ""),
+    ("T23: a clock read between TS = 1 and the abort", ARB,
+     "    s_arb.first_us = now;\n", "    s_arb.first_us = esp_timer_get_time();\n"),
+    ("T23: an abort with a buffer that came free", ARB,
+     "            return seen;            /* the frame is gone: nothing to abort */\n",
+     "            seen = TWAI_PORT_BUF_AWAITING;\n            break;\n"),
+    ("T23: a wait of 2 ms", ARB,
+     "#define ARB_WAIT_MAX_US 1000\n", "#define ARB_WAIT_MAX_US 2000\n"),
+    ("T23: a wait with no bound", ARB,
+     "        if (now - t0 >= ARB_WAIT_MAX_US)\n", "        if (now < t0)\n"),
+    ("T23: a wait that ran out not counted", ARB,
+     "            s_arb.n.waits_ran_out++;\n", ""),
+    ("T23: no new read when the wait ran out", ARB,
+     "            s_arb.n.waits_ran_out++;\n"
+     "            seen = buf_from_status(twai_ll_get_status(hw));\n",
+     "            s_arb.n.waits_ran_out++;\n"),
+    ("T23: no abort when the wait ran out", ARB,
+     "            if (seen != TWAI_PORT_BUF_AWAITING)\n            {\n",
+     "            if (seen == TWAI_PORT_BUF_AWAITING)\n            {\n"
+     "                return TWAI_PORT_BUF_TRANSMITTING;\n            }\n"
+     "            if (seen != TWAI_PORT_BUF_AWAITING)\n            {\n"),
+    ("T23: a call with no abort uses up the first one", ARB,
+     "                return seen;        /* no abort yet, so it stays armed */\n",
+     "                s_arb.armed = false;\n                return seen;\n"),
+    ("T23: the time from the call, not the abort", ARB,
+     "    s_arb.first_us = now;\n", "    s_arb.first_us = t0;\n"),
+    ("T23: a later abort starts the time again", ARB,
+     "    if (seen != TWAI_PORT_BUF_AWAITING || !s_arb.armed)\n    {\n",
+     "    if (seen != TWAI_PORT_BUF_AWAITING || !s_arb.armed)\n    {\n"
+     "        s_arb.first_us = (seen == TWAI_PORT_BUF_AWAITING) ? esp_timer_get_time()\n"
+     "                                                          : s_arb.first_us;\n"),
+    ("T23: a free buffer does not end the time", ARB,
+     "    s_arb.open = false;\n    const int64_t took", "    const int64_t took"),
+    ("T23: the last time, not the longest", ARB,
+     "    if (took > (int64_t)s_arb.n.free_max_us)\n", "    if (took >= 0)\n"),
+    ("T23: a long time wraps", ARB,
+     "(took > (int64_t)UINT32_MAX) ? UINT32_MAX : (uint32_t)took;", "(uint32_t)took;"),
+    ("T23: the abort-if-awaiting does not end the time", ARB,
+     "        arb_free();\n        return seen;\n", "        return seen;\n"),
+    ("T23: the next frame does not end the time", ARB,
+     "    arb_free();\n    s_arb.armed = true;\n",
+     "    s_arb.open = false;\n    s_arb.armed = true;\n"),
+    ("T23: a frame taken arms nothing", ARB,
+     "    arb_free();\n    s_arb.armed = true;\n", "    arb_free();\n"),
+    ("T23: a teardown keeps the open time", ARB,
+     "    s_arb.armed = false;\n    s_arb.open = false;\n    taskEXIT",
+     "    s_arb.armed = false;\n    taskEXIT"),
+    ("T23: a teardown keeps the wait armed", ARB,
+     "    s_arb.armed = false;\n    s_arb.open = false;\n    taskEXIT",
+     "    s_arb.open = false;\n    taskEXIT"),
+    ("T23: a refused send arms the wait", TP,
+     (TAKEN, SENT), ("", SENT.replace("    if (err", "    twai_port_ll_arb_taken();\n    if (err")
+                     .replace("    twai_port", "#if defined(TWAI_PORT_ABORT_IN_ARBITRATION)\n"
+                              "    twai_port").replace("taken();\n", "taken();\n#endif\n"))),
+    ("T23: a teardown not told", TP, GONE, ""),
+    ("T23: a refused teardown drops the time", TP,
+     "    err = twai_driver_uninstall();\n    if (err != ESP_OK)\n    {\n        ESP_LOGE",
+     "#if defined(TWAI_PORT_ABORT_IN_ARBITRATION)\n    twai_port_ll_arb_gone();\n#endif\n"
+     "    err = twai_driver_uninstall();\n    if (err != ESP_OK)\n    {\n        ESP_LOGE"),
+    ("T23: the restart stop's abort waits, C3", LL,
+     "    ARB_OFF();                  /* T23 build: T12's aborts are T8's, no wait */\n", ""),
+    ("T23: the restart stop's abort waits, S3", S3,
+     "    ARB_OFF();                  /* T23 build: T12's aborts are T8's, no wait */\n", ""),
+    ("T23: the restart stop keeps the open time", ARB,
+     "do { s_arb.armed = false; s_arb.open = false; } while (0)",
+     "do { s_arb.armed = false; } while (0)"),
+    ("T23: the state read does not end the time, C3", LL,
+     "    ARB_STATE_READ(seen);\n", ""),
+    ("T23: the state read does not end the time, S3", S3,
+     "    ARB_STATE_READ(seen);\n", ""),
+    ("T23: the switch's own abort waits, S3", S3,
+     "    const twai_port_buf_t seen = buf_from_status(twai_ll_get_status(hw));\n    twai_ll_set_cmd_abort_tx(hw);",
+     "    twai_port_buf_t seen = buf_from_status(twai_ll_get_status(hw));\n    ARB_WAIT(hw, seen);\n    twai_ll_set_cmd_abort_tx(hw);"),
+    # Q201: the buffer free with the frame still going out.
+    ("the old order: TBS before TS, C3", LL,
+     "    if (st & TWAI_LL_STATUS_TS)  { return TWAI_PORT_BUF_TRANSMITTING; }\n    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }\n",
+     "    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }\n    if (st & TWAI_LL_STATUS_TS)  { return TWAI_PORT_BUF_TRANSMITTING; }\n"),
+    ("the old order: TBS before TS, S3", S3,
+     "    if (st & TWAI_LL_STATUS_TS)  { return TWAI_PORT_BUF_TRANSMITTING; }\n    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }\n",
+     "    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }\n    if (st & TWAI_LL_STATUS_TS)  { return TWAI_PORT_BUF_TRANSMITTING; }\n"),
+    ("nothing held: no wait for the wire", TP,
+     "        return recorded == 0 || switch_wait_wire(rep, ended_bus_off);\n",
+     "        (void)switch_wait_wire;\n        return true;\n"),
+    ("nothing held: the wait has no bound", TP,
+     "            rep->abort_timed_out = true;\n            return false;\n", "            rep->abort_timed_out = true;\n            return true;\n"),
+    ("nothing held: the bus lost in the wait", TP,
+     "        *ended_bus_off = read_status(&st) == ESP_OK && st.state != TWAI_STATE_RUNNING;\n        rep->abort_wait_us",
+     "        (void)ended_bus_off;\n        (void)read_status(&st);\n        rep->abort_wait_us"),
+    ("nothing held: the wait not reported", TP,
+     "        if (waited >= SWITCH_ABORT_WAIT_MAX_US)\n        {\n            rep->abort_timed_out = true;\n",
+     "        rep->abort_wait_us = 0;\n        if (waited >= SWITCH_ABORT_WAIT_MAX_US)\n        {\n            rep->abort_timed_out = true;\n"),
+    # T17: no wait with no frame since the install, and the last status read.
+    ("no frame since the install: the wait all the same", TP,
+     "        return recorded == 0 || switch_wait_wire(rep, ended_bus_off);\n",
+     "        return switch_wait_wire(rep, ended_bus_off);\n"),
+    ("nothing held: no status read at the wait's end", TP,
+     "    }\n    *ended_bus_off = read_status(&st) == ESP_OK && st.state != TWAI_STATE_RUNNING;\n    return true;\n",
+     "    }\n    return true;\n"),
+    ("no status read after the frame is gone", TP,
+     "            (void)read_status(&st);     /* the last status read, above */\n", ""),
+    ("last status read: the bus state not taken", TP,
+     "            *ended_bus_off = st.state != TWAI_STATE_RUNNING;\n            break;\n", "            break;\n"),
 ]
 
 
@@ -407,9 +619,13 @@ def remove_tree(p):
     return True
 
 
-def run(cmd, cwd):
-    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE,
-                       stderr=subprocess.STDOUT, text=True)
+def run(cmd, cwd, timeout=None):
+    """The exit code and the output; the code is None if `timeout` ran out."""
+    try:
+        p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None, ""
     return p.returncode, p.stdout
 
 
@@ -420,7 +636,7 @@ def score(cc, copy, out):
     if rc != 0:
         return "did not build"
     for b in BINS:
-        rc, _ = run([os.path.join(out, b)], copy)
+        rc, _ = run([os.path.join(out, b)], copy, TEST_TIMEOUT_S)
         if rc != 0:
             return "fail"
     return "pass"
@@ -460,13 +676,16 @@ def main():
             p = os.path.join(copy, f)
             with open(p, encoding="utf-8", newline="") as fh:
                 s = fh.read()
-            n = s.count(old)
-            if n != 1:
-                print("M%02d %-40s BAD MUTANT: its text occurs %d times" % (i, name, n))
+            pairs = [(old, new)] if isinstance(old, str) else list(zip(old, new, strict=True))
+            bad = [s.count(o) for o, _ in pairs if s.count(o) != 1]
+            if bad:
+                print("M%02d %-40s BAD MUTANT: its text occurs %d times" % (i, name, bad[0]))
                 ok = False
                 continue
+            for o, r in pairs:
+                s = s.replace(o, r)
             with open(p, "w", encoding="utf-8", newline="") as fh:
-                fh.write(s.replace(old, new))
+                fh.write(s)
             verdict = score(a.cc, copy, os.path.join(run_dir, "bin"))
             killed = verdict == "fail"
             print("M%02d %-40s %s" % (i, name, "killed" if killed

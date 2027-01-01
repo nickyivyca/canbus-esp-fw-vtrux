@@ -97,6 +97,77 @@ verification"; charge-interposer reviewer, 2026-10-31).
   uncounted, the frames queued toward the vehicle. Reading the depths
   before the uninstall, as T7 does before bus-off recovery, counts them,
   and gives the stage (b) switch counting a starting point.
+- **The transceiver is awake before the controller starts** (user,
+  2026-12-30, Q192). Up to tag `2026.12.29.4`, the port started the
+  controller first and released the transceiver last, as the stock `can.c`
+  does.
+  - **Measured** (gen-inhibit tester, WiCAN Pro, 2026-12-30, 2400 arms under
+    replayed truck traffic, the two orders alternated): error frames on the
+    witness after an arm were 11 in 1200 with the old order, and 0 in 1200
+    with the new one (Fisher's exact test, two-sided, p = 0.001).
+  - **In all 11,** the controller reported a receive error 66 to 263 us after
+    its start, before it had received any whole frame. The errors were stuff
+    errors, and errors at the end of the CRC.
+  - **What this shows:** the controller took a frame on the bus as faulty, and
+    its error flag then destroyed that frame.
+  - **Why is not proven** (the likely cause is below). The first explanation was that the receive line of a
+    transceiver in standby always reads recessive, so that the controller
+    joined in the middle of a frame. It is contradicted (gen-inhibit tester,
+    2026-12-30):
+    - The TJA1044's datasheet (Rev. 8.0, 7.1.2 and 7.2) says that after a
+      wake-up request, the receive line follows the bus in standby too, but
+      for phases shorter than a filter time of 0.5 to 3 us.
+    - With the release 50 us after the start, it predicts an error frame in
+      about 9 of 100 arms, because a frame is on the bus for about 9 % of the
+      time. There were 3 in 100. If 9 % is right, 3 or fewer have a
+      probability of about 0.02.
+  - **Two hypotheses.** Both fit the counts:
+    - *A false idle.* A CAN controller joins only after 11 recessive bits in
+      a row. The standby filter can hide a single dominant bit (2 us). Then
+      two recessive runs in a frame can look like one run of 11, and the
+      controller joins in the middle of the frame.
+    - *A distorted frame* (charge-interposer reviewer). The controller waits
+      correctly for an idle bus. Then a frame starts while the transceiver is
+      still in standby or is changing mode, and the controller receives that
+      frame with wrong bits. With an assumed release 5 us after the start,
+      this predicts 4 to 15 in 1200 arms for a wake time of 25 to 47 us, and
+      2 to 3 in 100 with the late release.
+  - **The likely cause is the distorted frame,** from a model and not from a
+    direct reading (gen-inhibit tester, 2026-12-30; reverse-it
+    `projects/vtrux/notes/artifacts/gen-inhibit/runs/pro_bringup_20261229/start_model/`).
+    The model takes the replay's real frames bit by bit, a standby receive
+    line that is late by the filter time, and a release at one fitted time:
+    40 us after the start, and 90 us with the late release.
+    - With a filter under 2 us, no bit is hidden, so there is no false idle.
+      The model then gives 10.4 in 1200 (seen 11) and 3.1 in 100 (seen 3).
+    - It also gives the kinds of error that were seen. With a filter over
+      2 us, which makes false idles, the kinds of error do not fit: the
+      likelihood is about 3 million times lower.
+    - In the model, a frame starts while the receive line is still late. The
+      release removes that delay in the middle of the frame, and the
+      controller reads a wrong bit.
+    - *What does not fit:* the two times of some events, the first error and
+      the first whole frame.
+      - 5 of the 14 almost never come out: 0.16 expected events or fewer at
+        every setting tried.
+      - 2 more come out mainly at a release of 72 us or later. At 72 us the
+        model gives 27.7 bad arms in 1200, and 11 were seen. So one release
+        time does not fit both the counts and all the times.
+      - 1 more comes out only as a false idle.
+    - No more tests were made, because the order does not depend on the cause.
+  - **The wake times, from the datasheets:** TJA1044 (`wican_pro`) 7 us min,
+    25 us typical, 47 us max; MCP2561/2 (`wican_v3`) 5, 25 and 40 us. The
+    11 bits take 22 us at 500 kbit/s.
+  - **Not known:** why the WiCAN OBD, which has the same order, showed 0 in
+    421 arms.
+  - **The exception for the kept-driver port** keeps T14's order as it was:
+    released first, that port would be on the bus in normal mode for a
+    moment.
+  - **The release after the driver's install** (charge-interposer reviewer,
+    2026-12-30, reading of ESP-IDF v5.4.2, `twai_driver_install_v2()`): the
+    install resets the peripheral and routes the TX pin. With the transceiver
+    awake, a glitch there could reach the bus. The 1200 arms with the new
+    order ran in this order.
 - **Status:** validated.
 
 ### T5. The one alert reader
@@ -178,7 +249,37 @@ verification"; charge-interposer reviewer, 2026-10-31).
   where nothing is measured, and does not use the abort. Reporting it
   unsupported there, rather than shipping an unmeasured file, keeps the
   port from claiming behaviour nobody has checked.
-- **Status:** validated for the C3; unsupported elsewhere by design.
+- **"Empty" needs TS = 0 too** (user, 2026-12-31, Q201, in the gen-inhibit
+  reviewer's session). Until then "empty" was TBS = 1 alone.
+  - **What exposed it:** gen-inhibit's test build with T23, on the WiCAN Pro
+    (2026-12-30) and the WiCAN OBD (2026-12-31); gen-inhibit
+    `VERIFICATION.md` 12.4, `25838863` and `885ec416`. An abort that landed as
+    a page started released the buffer with the page still going out. The
+    project then loaded its next frame.
+  - **The effect, on the WiCAN OBD:** in 22 of 25 short arms one `0x051` was
+    the right answer up to a bit and then the last page's bits, with a good
+    CRC. Some of them had a torque command that nobody gave.
+  - **With TS = 0 in the rule** (`34d30c73`), the same test on the WiCAN OBD
+    gave no such frame, no error frame and no lost answer (gen-inhibit
+    `VERIFICATION.md` 12.4, `a309c337`).
+  - **The chip documents** do not describe the case, and none contradicts the
+    rule: the C3's and the S3's technical reference manuals (v1.4 and v1.8)
+    and both errata (v1.4).
+  - **Just after a start:** the SJA1000 data sheet, p. 30, note 3, says that
+    TS = 1 with RS = 1 can mean that the controller waits for an idle bus. The
+    state then reads "transmitting". That can delay a project's first frame.
+  - **The driver's own queue has no such look:** ESP-IDF loads its next queued
+    frame without reading TS (`twai.c:201, 235`). So the rule helps a project
+    that hands over one frame at a time. T17 clears the queue before its abort.
+  - **On the ESP32-S3:** the WiCAN Pro without the rule gave 668 and 655 error
+    frames, and 5 and 1 mixed frames, in two runs of 200 s. A trial with only
+    this rule added (`3e1ba86c`, 2026-12-30, one run) gave none of either
+    (reverse-it `projects/vtrux/notes/artifacts/gen-inhibit/runs/trial_empty_after_ts_3e1ba86c_20261230/`).
+    On the ESP32-CAN-X2, T19 showed the state TBS = 1 with TS = 1 (T17 below).
+    Neither the mixed frame nor the rule was measured on that board.
+- **Status:** validated for the C3. On the S3, T19 measured the abort. For
+  "empty", the S3's basis is the trial on the WiCAN Pro. The ESP32-CAN-X2 is
+  basis pending. Unsupported on other chips by design.
 
 ### T9. Rules
 - **Basis:** the contract: every wait inside the port is bounded within
@@ -454,9 +555,19 @@ verification"; charge-interposer reviewer, 2026-10-31).
   - **Why it stays:** at TEC 0 a success leaves the same register state.
     Counting those frames as removed would count most sends on a healthy
     bus as failed.
+- **The wait is for an empty buffer as T8 has it** (user, 2026-12-31, Q201):
+  the driver can hold no frame while an aborted frame is still going out, and
+  reset mode would cut that frame.
+  - **The state is not new** (charge-interposer reviewer, 2026-12-31): the
+    X2's T19 run `bench_t19_843558ae` entered reset mode with TBS = 1 and
+    TS = 1, in `held` and in the first switches of `switchloop-noack`.
+  - **No wait if no frame was sent since the install:** TS = 1 then means that
+    the controller waits for an idle bus.
 - **Status:** validated for the frames queued behind the head; basis
   pending for the abort and the wait: T19's no-acknowledge measurement on
-  the S3, of what an abort does during an attempt.
+  the S3, of what an abort does during an attempt. Also not measured: how
+  long TS stays 1 after such an abort with no acknowledge. The interposer
+  repeats T19's `held` and `switchloop-noack` before its next re-pin.
 
 ### T18. The bus-error count is exact up to the switch
 - **Basis:** requirement (f) (user, 2026-10-22, from the interposer's
@@ -506,4 +617,61 @@ verification"; charge-interposer reviewer, 2026-10-31).
   of a bus-off port would have broken that. The interposer keeps "until the
   board restarts" by requesting no switch or reinstall while its vehicle
   port is bus-off (its spec 2, B-7c).
+- **Status:** validated.
+
+### T22. The driver is installed on the CAN core
+- **Basis:** user, Q165, 2026-12-29, in the gen-inhibit reviewer's session,
+  for `shared/boards` B12.
+- **Reading** (ESP-IDF v5.4.2, `esp_hw_support/intr_alloc.c`):
+  `esp_intr_alloc()` gives the interrupt to the core that calls it, and
+  `esp_intr_free()` runs on the interrupt's own core, through an IPC call if
+  needed.
+- **Pinned, not "running on"** (charge-interposer reviewer, 2026-12-29): a
+  task with no affinity could pass a check of the running core, and move
+  before the interrupt is allocated.
+- **The check before the teardown** (the same): T4 and T14's fallback tear
+  down first, so a refusal at the install would leave the port down.
+- **No abort and no record** (the same): a refused caller runs beside the
+  port's owner.
+- **The setup and a change while the driver is down are not checked** (the
+  same): `slcan_can1` sets the port up from `app_main` on core 0 and installs
+  from its task on core 1.
+- **Both projects' own installs** are on their CAN task. The X2's bridge
+  passes the check by reading (charge-interposer reviewer, 2026-12-29).
+- **Status:** validated.
+
+### T23. An abort in the arbitration field, for measurement
+- **Basis:** user, Q199, 2026-12-30, in the gen-inhibit reviewer's session.
+  The user asked for a test that proves gen-inhibit's abort loop (its spec 5.2
+  item 4) on the hardware, for the two reactions of the chips.
+- **Why a switch:** T8 reads the state and issues the abort in one critical
+  section. So the controller has almost no time to enter arbitration between
+  the two, and normal traffic seldom shows this case.
+- **What T13 shows, and what it does not:** its probe has its own loop, and
+  its first abort ignores TS. On the WiCAN Pro, 11 of the 78 first aborts of
+  that loop landed at TS = 1, and each removed the frame (2026-12-29). The
+  probe does not run the project's scheduler, its queue or its counts.
+- **The time to a free buffer, seen only at the project's calls**
+  (gen-inhibit implementor, 2026-12-30): a loop of the port's own would change
+  the timing that the test measures. The error is on the safe side for a
+  limit. The stimulus must keep the bus busy after the abort, so that the
+  project's next call comes soon.
+- **A teardown drops an open time** (gen-inhibit implementor, 2026-12-30):
+  if not, the first frame after a mode change would give a false longest time.
+- **The reactions are not one per chip:** an abort at TS = 1 had no effect in
+  7 of 8 trials on the C3. On the ESP32-S3 both reactions were seen: on the
+  WiCAN Pro it removed the frame in 11 of 11, and on the X2 it had no effect
+  in 6 of 78 and 8 of 78 trials of the `contend` phase (T17 above). Why the
+  two boards differ is not known.
+- **Only the first abort for each frame:** if each abort waited for TS = 1,
+  the loop would seldom free the buffer on the C3, and its second abort is
+  what the test must show.
+- **What the call returns** (charge-interposer reviewer, 2026-12-30):
+  gen-inhibit's scheduler counts a command, and knows that one is under way,
+  only when the call returns "awaiting".
+- **No abort with a free buffer** (the same): the driver's handler asserts on
+  its count (T17 above, "Only while the driver holds a frame").
+- **What this build cannot measure** (the same): interrupts are off during the
+  wait, so its reply times and receive losses are not the product's. The wait
+  also counts towards the project's own limit for its loop.
 - **Status:** validated.

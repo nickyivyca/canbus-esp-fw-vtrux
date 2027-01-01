@@ -279,7 +279,9 @@ unless the code hash changes, which the reproducible test (R19) shows.
   cites (`shared/boards/SPEC.md` B3). A required choice is named when the
   profile sets exactly one of its members on, and in each folder that has
   the choice exactly one listed member is on, so a stale member list
-  fails.
+  fails. In a release build of a two-core network image, the check also holds
+  the core options to the values of `shared/boards` B12 (*added 2026-12-29,
+  user, Q168*).
   The options check (R18) applies it, on the finished release build; bench
   and dev builds are not checked.
 - **R30. Pins stay in the board.** From ninja's dependency records, no

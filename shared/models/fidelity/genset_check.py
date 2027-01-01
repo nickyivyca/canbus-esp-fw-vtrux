@@ -15,16 +15,16 @@ limit and the engine, connected (vtrux_models/genset.py), against the truck.
     python3.13 -B shared/models/fidelity/genset_check.py --pin NAMES.json
 
 HOW IT IS DRIVEN. G1 and G2 give the VCM the truck's speed, reference and
-throttle reading over stretches of 30 s. The loop is never set back to the truck's
+throttle reading over stretches of 30 s. The reading is 0x395 B7, the VCM's copy on the
+powertrain bus of what the ECM reads. The loop is never set back to the truck's
 command. In G4 the VCM hears the truck's speed. In G3 nothing comes from the truck
 but the peak of its crank torque.
 
 G5 runs CANsmog/generator_runner.py of reverse-it, the source that drove the truck,
 pinned by its sha256 in vcm/loop_pins.json. It gets a stand-in for python-can, and
 nothing else in it changes but the edge and the cap, which changed during the drive
-(SCRIPT). Its frames are the inverter's 0x051. The fuel cut-off and the cylinder mode are the
-truck's, and the fuel goes off LEAD_S before the cut-off bit, because the truck's torque
-does. A cycle runs from the truck's end of one push to the end of the next. A first push
+(SCRIPT). Its frames are the inverter's 0x051. The share of the fuel, the state with extra
+fuel and the cylinder mode are the truck's (fuel_state.py). A cycle runs from the truck's end of one push to the end of the next. A first push
 runs from the script's first frame. A push that ended because the VCM asked for power is
 left out. Each starts at the truck's speed, after 2 s with the
 shaft held at it.
@@ -34,9 +34,9 @@ generator made as `brake_limit_nm` while it fell short. The truck's VCM moves th
 throttle by what it sees, and a logged throttle cannot do that. So a long run on its own
 drifts off, and it is printed but not judged.
 
-LIMITS. G1's and G5's are gen-inhibit's, approved by the user on 2026-12-28 (Q136,
-Q141). The others have no approved limit: G2's, G3's, G4's and G6's marks are the
-modeler's proposals.
+LIMITS are gen-inhibit's, approved by the user: G1's and G5's on 2026-12-28 (Q136,
+Q141). G2's, G3's, G4's and G6's are provisional (user, 2026-12-29, Q150): they were
+set after the model was measured. G3 is judged at an idle speed of 750 rpm.
 
 THE HALVES are the ones of the loop's tuning, and not those of engine/pins.json. The
 sessions take turns in order of time. The loop's figures were tuned on the fit half, and G1
@@ -66,7 +66,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "python"))
 from vtrux_models import Clock, Frame                       # noqa: E402
 from vtrux_models.engine import engine as EN                # noqa: E402
 from vtrux_models.fidelity import captures                  # noqa: E402
-from vtrux_models.fidelity.engine_check import LEAD_S, hold, lin     # noqa: E402
+from vtrux_models.fidelity.engine_check import hold, lin     # noqa: E402
+from vtrux_models.fidelity.fuel_state import FUEL_ID, fuel_flow, fuel_state     # noqa: E402
 from vtrux_models.fidelity.parallel import pmap             # noqa: E402
 from vtrux_models.gene import gene as GM                    # noqa: E402
 from vtrux_models.genset import GenSet                      # noqa: E402
@@ -75,10 +76,10 @@ from vtrux_models.vcm import gen_command as GC              # noqa: E402
 from vtrux_models.vcm import speed_loop as SL               # noqa: E402
 
 PINS = os.path.join(os.path.dirname(HERE), "vcm", "loop_pins.json")
-IDS = {0x051, 0x054, 0x471, 0x0C9, 0x3D1, 0x644, 0x5A0}
+IDS = {0x051, 0x054, 0x471, 0x395, 0x0C9, 0x3D1, 0x644, 0x5A0}
 SCRIPT_FILE = "projects/vtrux/CANsmog/generator_runner.py"
 JOBS = 12
-N, Q, CMD, REF, B0, APP, CUT, HALF, CRANK, COUNT = range(10)
+N, Q, CMD, REF, B0, APP, CUT, FOUR, CRANK, COUNT, FUEL, EXTRA = range(12)
 SMOG = "vtrux_20260617_193900_T"
 # segment: the script's lower edge and its cap there, raw
 SCRIPT = {**{SMOG + str(t): (32420, 33110) for t in (15, 17, 18, 19, 20, 22, 23)},
@@ -89,10 +90,12 @@ ZERO = 32768
 BINS = range(700, 2750, 50)     # rpm: of G1
 IDLE_NM = 1.0                   # Nm: G1's limit
 END_RPM, CYCLE = 50, 0.20       # G5's limits
-LOAD = ((15, 70), (30, 90))     # G2, proposed: at least this share (%) within this (Nm)
+PROVISIONAL = "provisional (user, 2026-12-29, Q150)"     # G2, G3, G4 and G6
+LOAD = ((15, 70), (30, 90))     # G2: within this (Nm), at least this share (%)
 MOVES, MOVING = 15, ((30, 75),)  # and this while the throttle moves (counts in 1 s)
-STALL_S = 0.05                  # G4, proposed: each time within this
-HOT_NM, HOT_RPM = (15, 80), (450, 90)   # G6, proposed: the share of the commands within
+START_IDLE = 750.0              # rpm: G3 is judged at this idle speed
+STALL_S = 0.05                  # G4: each time within this
+HOT_NM, HOT_RPM = (15, 80), (450, 90)   # G6: the share of the commands within
                                 # this, and of the speeds after 1 s
 
 
@@ -101,16 +104,17 @@ HOT_NM, HOT_RPM = (15, 80), (450, 90)   # G6, proposed: the share of the command
 # --------------------------------------------------------------------------
 
 def grid(recs, channels):
-    """[rows of N ... COUNT] of each run of the engine in one log"""
+    """[rows of N ... EXTRA] of each run of the engine in one log. The fuel by
+    fuel_state.py where the log's pin has FUEL_ID, else by the cut-off bit"""
     d = recs["data"].copy().view("u1").reshape(-1, 8).astype(float)
 
     def of(can_id, bus="pt"):
         m = (recs["id"] == can_id) & np.isin(recs["bus"], channels[bus])
         o = np.argsort(recs["t"][m], kind="stable")
         return recs["t"][m][o], d[m][o]
-    g, q, c, s, k = (of(i) for i in (0x054, 0x471, 0x051, 0x644, 0x5A0))
+    g, q, c, s, k, a = (of(i) for i in (0x054, 0x471, 0x051, 0x644, 0x5A0, 0x395))
     e, x = of(0x0C9, "obd"), of(0x3D1, "obd")
-    if min(len(v[0]) for v in (g, q, c, e, x)) < 2:
+    if min(len(v[0]) for v in (g, q, c, a, e, x)) < 2:
         return []
     t0 = g[0][0]
     at = np.arange(0, (g[0][-1] - t0) / 1e6, 0.01)
@@ -120,8 +124,14 @@ def grid(recs, channels):
     y = np.column_stack([
         put(lin, g, lambda b: b[:, 0] + 256 * b[:, 1] - 0x7FFF), put(lin, q, lambda b: (b[:, 0] + 256 * b[:, 1] - ZERO) / 8),
         put(hold, c, lambda b: b[:, 1] + 256 * b[:, 2] - ZERO), put(hold, c, lambda b: b[:, 3] + 256 * b[:, 4] - 0x7FFF),
-        put(hold, c, lambda b: b[:, 0]), put(hold, e, lambda b: b[:, 4]), put(hold, x, lambda b: b[:, 2] // 64 % 2),
+        put(hold, c, lambda b: b[:, 0]), put(hold, a, lambda b: b[:, 7]), put(hold, x, lambda b: b[:, 2] // 64 % 2),
         put(hold, e, lambda b: b[:, 5] // 4 % 4 == 2), put(hold, s, lambda b: b[:, 6] == 0x90), put(hold, k, lambda b: b[:, 5], 0.6)])
+    f = of(FUEL_ID, "obd")
+    if len(f[0]):
+        share, extra = fuel_state(y[:, N], y[:, APP], y[:, CUT], y[:, FOUR], put(hold, f, fuel_flow, 0.1))
+    else:
+        share, extra = 1.0 - np.nan_to_num(y[:, CUT]), np.zeros(len(y))
+    y = np.column_stack([y, share, extra])
     near = np.convolve(np.nan_to_num(y[:, N]) > 50, np.ones(2001), "same") > 0
     e = np.flatnonzero(np.diff(np.concatenate([[0], near.astype(int), [0]])))
     return [y[a:b] for a, b in zip(e[::2], e[1::2]) if b - a > 700]
@@ -171,7 +181,7 @@ def loop_rows(z):
 def running(rpm, torque, between=None, idle=750.0):
     """The set with the engine running and the VCM long past the catch"""
     c = Clock()
-    g = GenSet(c, gen_command=dict(start_at=0.0), engine=dict(rpm=rpm, idle_rpm=idle), between=between)
+    g = GenSet(c, gen_command=dict(start_at=0.0), engine=dict(rpm=rpm, idle_rpm=idle), between=between, extra_fuel=False)
     k = g.vcm.gen_command
     k.stage, k.stage_t, k.rpm = "run", -100.0, int(rpm)
     k.loop._ff = 0.0
@@ -203,7 +213,7 @@ def starts(z):
 
 def model_start(peak, idle):
     c = Clock()
-    g = GenSet(c, gen_command=dict(start_at=0.5, peak=int(max(1600, min(1842, peak)))), engine=dict(idle_rpm=idle))
+    g = GenSet(c, gen_command=dict(start_at=0.5, peak=int(max(1600, min(1842, peak)))), engine=dict(idle_rpm=idle), extra_fuel=False)
     n, t0 = [], None
     while t0 is None or len(n) < 500:
         c.advance(0.01)
@@ -296,55 +306,61 @@ class Script(object):
         return [frame._replace(data=x) for x in self.out]
 
 
-def feed(g, r, cut):
-    g.engine.set_input("fueling", 1.0 - cut)
-    g.engine.set_input("half_cylinders", bool(r[HALF] == 1))
+def feed(g, r):
+    g.engine.set_input("fueling", float(np.nan_to_num(r[FUEL], nan=1.0)))
+    g.engine.set_input("extra_fuel", bool(r[EXTRA] == 1))
+    g.engine.set_input("four_cylinders", bool(r[FOUR] == 1))
     g.vcm.set_input("load_ref_rpm", float(r[REF]))
     g.vcm.set_input("load_throttle_pct", float(r[APP]) / SL.COUNTS)
     g.clock.advance(0.01)
     g.run_pass()
 
 
-def early(cut):
-    """the cut-off bit, LEAD_S early"""
-    out = np.nan_to_num(cut).copy()
-    for i in np.flatnonzero(np.diff(out) > 0) + 1:
-        out[max(0, i - int(LEAD_S * 100)):i] = 1
-    return out
-
-
-def pushes(z, edge, cap, source):
-    """G5: rows of (a cycle or not, truck's speed at the end, model's, truck's
-    length, model's, truck's lowest speed, model's)"""
-    raw, cut, out = np.nan_to_num(z[:, CMD]) + ZERO, early(z[:, CUT]), []
+def find_pushes(z, edge):
+    """The script's pushes in one run of the engine, from the truck's frames alone:
+    [(its first row, the row at which the truck ended it, a cycle or not)]. `edge`:
+    the script's lower edge there, raw (SCRIPT)"""
+    raw, out = np.nan_to_num(z[:, CMD]) + ZERO, []
     ends = [i for i in range(300, len(z)) if raw[i - 1] > 32850 and edge - 60 < raw[i] <= edge + 2 and z[i, REF] == 1000 and z[i, APP] <= 6 and z[i, N] > 2000]
     for j, e in enumerate(ends):
         s = ends[j - 1] if j else -1
-        cycle = s > 0 and e - s < 700 and np.nanmax(z[s:e, APP]) <= 6
+        cycle = bool(s > 0 and e - s < 700 and np.nanmax(z[s:e, APP]) <= 6)
         if not cycle:
             low = np.flatnonzero(raw[:e] == FIRST)
             if not len(low):
                 continue
             s = int(low[-1])
-        if s < 200 or not np.isfinite(z[s - 200:e, [N, Q, REF, APP, CUT, HALF]]).all():
-            continue
-        script = Script(source, edge, cap)
-        script.ns.update(armed=bool(cycle), running=bool(cycle), ramped_command=cap)
-        g = running(z[s - 200, N], z[s - 200, Q], between=script)
-        for i in range(s - 200, s):
-            feed(g, z[i], cut[i])
-            g.engine.rpm = float(z[i, N])
-            g.gene.torque = z[i, Q] * 8
-        script.ns["armed"] = True
-        n, was = [], script.raw
-        for i in range(s, min(len(z), e + 500)):
-            feed(g, z[i], cut[i])
-            n.append(g.engine.rpm)
-            if was > 32850 and script.raw < 32700 and len(n) > 100:
-                break
-            was = script.raw
-        else:
-            n = [np.nan]
+        if s >= 200 and np.isfinite(z[s - 200:e, [N, Q, REF, APP, CUT, FOUR, FUEL, EXTRA]]).all():
+            out.append((s, e, cycle))
+    return out
+
+
+def run_push(z, s, e, cycle, script):
+    """The three models and the script through one push: the model's speeds, one a
+    row from s until the script ends the push. [nan]: it never did"""
+    g = running(z[s - 200, N], z[s - 200, Q], between=script)
+    script.ns.update(armed=cycle, running=cycle, ramped_command=script.ns["coasting_torque_command"])
+    for i in range(s - 200, s):
+        feed(g, z[i])
+        g.engine.rpm = float(z[i, N])
+        g.gene.torque = z[i, Q] * 8
+    script.ns["armed"] = True
+    n, was = [], script.raw
+    for i in range(s, min(len(z), e + 500)):
+        feed(g, z[i])
+        n.append(g.engine.rpm)
+        if was > 32850 and script.raw < 32700 and len(n) > 100:
+            return n
+        was = script.raw
+    return [np.nan]
+
+
+def pushes(z, edge, cap, source):
+    """G5: rows of (a cycle or not, truck's speed at the end, model's, truck's
+    length, model's, truck's lowest speed, model's)"""
+    out = []
+    for s, e, cycle in find_pushes(z, edge):
+        n = run_push(z, s, e, cycle, Script(source, edge, cap))
         out.append((cycle, z[e, N], n[-1], (e - s) / 100, len(n) / 100 if n[-1] == n[-1] else np.nan, z[s:e, N].min(), min(n)))
     return out
 
@@ -373,7 +389,7 @@ def overheat(z, part=0, parts=1):
         n, c = np.zeros(b - a), np.zeros(b - a)
         for i in range(a, b):
             g.gene.set_input("brake_limit_nm", float(limit[i]) if limited else float("inf"))
-            feed(g, z[i], np.nan_to_num(z[i, CUT]))
+            feed(g, z[i])
             if i < start:
                 g.engine.rpm = float(z[i, N])
             n[i - a], c[i - a] = g.engine.rpm, g.vcm.gen_command._loop_nm
@@ -505,7 +521,7 @@ def starts_ok(s):
     """The model's figures up to the highest speed within the truck's middle 90 %"""
     t = np.array([x[1] for x in s])
     lo, hi = np.nanpercentile(t, [5, 95], axis=0)
-    k = np.array(model_start(np.median([x[0] for x in s]), 750.0))
+    k = np.array(model_start(np.median([x[0] for x in s]), START_IDLE))
     return bool(((k >= lo - 0.011) & (k <= hi + 0.011))[:4].all())
 
 
@@ -519,21 +535,22 @@ def report(m):
         print("    " + "; ".join("%d: %.1f %.1f (%d)" % x for x in b[::4]))
         w = m["loop"][m["loop"][:, 3] == 0]
         e = w[:, 2] - w[:, 1]
-        print("\nG2 the command under load, model less truck, %.1f h; proposed: %s: %s" % (len(w) / 360000, ", ".join("%d %% within %d Nm" % x[::-1] for x in LOAD), say("G2")))
+        print("\nG2 the command under load, model less truck, %.1f h; %s: %s: %s" % (len(w) / 360000, PROVISIONAL, ", ".join("%d %% within %d Nm" % x[::-1] for x in LOAD), say("G2")))
         print("    within 15 Nm %.1f %%, 30 Nm %.1f %%; p5 p50 p95 %s Nm" % (100 * (abs(e) <= 15).mean(), 100 * (abs(e) <= 30).mean(), " ".join("%+.1f" % x for x in np.percentile(e, [5, 50, 95]))))
         e = e[w[:, 4] == 1]
-        print("    with the throttle moving by %d counts or more in 1 s (%.0f s; proposed: %s): within 15 Nm %.1f %%, 30 Nm %.1f %%" % (
+        print("    with the throttle moving by %d counts or more in 1 s (%.0f s; provisional: %s): within 15 Nm %.1f %%, 30 Nm %.1f %%" % (
             MOVES, len(e) / 100, ", ".join("%d %% within %d Nm" % x[::-1] for x in MOVING), 100 * (abs(e) <= 15).mean(), 100 * (abs(e) <= 30).mean()))
     if "starts" in m:
         t = np.array([x[1] for x in m["starts"]])
-        print("\nG3 %d starts; proposed: the model within the truck's 5 to 95 %% up to the highest speed: %s" % (len(t), say("G3")))
-        ks = [model_start(np.median([x[0] for x in m["starts"]]), i) for i in (546.0, 750.0, 1060.0)]
+        print("\nG3 %d starts; %s: the model, judged at an idle of %.0f rpm, within the truck's 5 to 95 %% up to the highest speed: %s" % (
+            len(t), PROVISIONAL, START_IDLE, say("G3")))
+        ks = [model_start(np.median([x[0] for x in m["starts"]]), i) for i in (546.0, START_IDLE, 1060.0)]
         for i, what in enumerate(START_WHAT):
             print("    %-24s truck p5 p50 p95 %s | model, idling at 546, 750, 1060 rpm: %s" % (
                 what, " ".join("%7.2f" % x for x in np.nanpercentile(t[:, i], [5, 50, 95])), " ".join("%7.2f" % k[i] for k in ks)))
     if "stalls" in m:
         real, back = [x for x in m["stalls"] if x[0]], [x[1][0] for x in m["stalls"] if not x[0]]
-        print("\nG4 %d stalls; proposed: each time within %g s, and the same count: %s" % (len(real), STALL_S, say("G4")))
+        print("\nG4 %d stalls; %s: each time within %g s, and the same count: %s" % (len(real), PROVISIONAL, STALL_S, say("G4")))
         d = np.array([np.array(k) - t for t, k in real])
         for i, what in enumerate(("reference 100", "0x644 at 0x90", "B0 at 0x08", "the next request", "count up by")):
             t = np.array([x[0][i] for x in real])
@@ -554,7 +571,7 @@ def report(m):
             if not x[1]:
                 print("       first push %s: truck %.2f s, model %.2f s, end %.0f / %.0f" % (x[0][-3:], x[4], x[5], x[2], x[3]))
     if "overheat" in m:
-        print("\nG6 the overheat test; proposed: %d %% of the commands within %d Nm, %d %% of the speeds after 1 s within %d rpm: %s" % (*HOT_NM[::-1], *HOT_RPM[::-1], say("G6")))
+        print("\nG6 the overheat test; %s: %d %% of the commands within %d Nm, %d %% of the speeds after 1 s within %d rpm: %s" % (PROVISIONAL, *HOT_NM[::-1], *HOT_RPM[::-1], say("G6")))
         e, d = hot(m["overheat"])
         print("    the command on the truck's speed, %.0f s: within 15 Nm %.1f %%, 30 Nm %.1f %%; p5 p50 p95 %s Nm" % (
             len(e) / 100, 100 * (abs(e) <= 15).mean(), 100 * (abs(e) <= 30).mean(), " ".join("%+.1f" % x for x in np.percentile(e, [5, 50, 95]))))
@@ -610,13 +627,18 @@ def can_fail(data, caps, source, want):
     return caught == len(all_)
 
 
+def ids_of(use):
+    """The ids read of a log: G5 needs the fuel flow too"""
+    return IDS | ({FUEL_ID} if "script" in use else set())
+
+
 def load(pins, want=PARTS):
     caps = pins["captures"]
     names = [n for n in caps if parts_of(caps[n]) & set(want)]
 
     def one(i):
         try:
-            c = captures.read(names[i], {k: caps[names[i]][k] for k in ("frames",)}, IDS)
+            c = captures.read(names[i], {k: caps[names[i]][k] for k in ("frames",)}, ids_of(caps[names[i]]["use"]))
             return grid(c.recs, caps[names[i]]["channels"])
         except captures.CaptureError as e:
             return str(e)
@@ -635,7 +657,7 @@ def make_pins(path):
 
     def one(i):
         w = want[names[i]]
-        return dict(half=w["half"], use=w["use"], channels=w["channels"], **captures.make_frames_pin([w["log"]], IDS))
+        return dict(half=w["half"], use=w["use"], channels=w["channels"], **captures.make_frames_pin([w["log"]], ids_of(w["use"])))
     pins = pmap(one, len(names), jobs=JOBS)
     with open(captures.raw_path(SCRIPT_FILE), "rb") as f:
         script = dict(path=SCRIPT_FILE, sha256=hashlib.sha256(f.read()).hexdigest())

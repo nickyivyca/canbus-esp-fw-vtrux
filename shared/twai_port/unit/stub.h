@@ -51,6 +51,14 @@ typedef struct {
     TickType_t rx_waits[STUB_MAX_RX];
     bool standby[STUB_MAX_CALLS];   /* each standby call's `on` */
     int n_standby;
+    esp_err_t standby_ret;          /* ESP_ERR_NOT_SUPPORTED: a board with no standby line */
+    uint32_t standby_off_us;        /* delay_us_total at the last release from standby */
+    uint32_t start_awake_us;        /* at twai_start(): the waits made since that release */
+    int delays_at_start;            /* at twai_start(): every wait made so far */
+    /* At twai_start(): the last recorded standby call's `on` (1 or 0), or -1
+     * with none in `standby`. For a case whose waits fill the call log. */
+    int standby_at_start;
+    int mode_at_release;            /* at the last release from standby: stub_twai_dev.mode */
     int board_port;
     /* The abort path: ESP_ERROR_CHECK on a failure jumps here. */
     jmp_buf *abort_to;
@@ -78,6 +86,11 @@ typedef struct {
     int64_t timer_extra_us;
     int timer_reads;
 
+    /* T22: the core the calling task is pinned to (or tskNO_AFFINITY), and
+     * how many times the port asked. */
+    int task_core;
+    int task_core_reads;
+
     /*
      * A case's own hooks, each NULL unless the case sets it, as
      * stub_twai_dev's on_enter_reset and on_abort are. The stub keeps no
@@ -85,12 +98,15 @@ typedef struct {
      * (test_twai_port_s3.c, the driver model). on_transmit runs after a send
      * the stub accepts; on_status fills a status read and returns true to
      * take the script's place; on_driver_reset runs at an install, a start
-     * and a stop.
+     * and a stop; on_timer runs at each read of esp_timer, after its time has
+     * passed, so a case can change the status in a wait that has no steps
+     * (T23).
      */
     void (*on_transmit)(void);
     void (*on_clear_tx)(void);
     bool (*on_status)(twai_status_info_t *out);
     void (*on_driver_reset)(void);
+    void (*on_timer)(void);
 } stub_t;
 
 extern stub_t stub;

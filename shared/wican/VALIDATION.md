@@ -323,3 +323,21 @@ The readings for W12 to W14 are of `shared/main` `2ab5be6d`,
   station joins. A build switch in W7's form keeps every other project's
   behaviour, the interposer's included.
 - **Status:** validated.
+
+### W20 to W22. The port to the WiCAN Pro
+- **Basis:** user, Q165, 2026-12-29, in the gen-inhibit reviewer's session,
+  with `shared/boards` B12 and its values for `wican_pro`.
+- **Reading** (`shared/main` `b7b384bb`):
+  - W20: the component creates every task with `xTaskCreate()`, which gives
+    no core. On a chip with two cores such a task can run on the CAN core;
+  - W21: `config_server.c` mounts SPIFFS only
+    (`esp_vfs_spiffs_register()`). The Pro's `storage` partition is FAT, so
+    the mount would find no partition, and the config file could not be
+    opened. The long file names (user, Q175, 2026-12-29): ESP-IDF's default
+    is `CONFIG_FATFS_LFN_NONE`, where a name has at most 8 and 3 characters,
+    and `config.json` has an extension of 4;
+  - W22: `wican.c` drives the WiCAN OBD's LED pins and reads its
+    Bluetooth-enable pin, and the Pro has none of them. It takes every
+    project name without "usb" or "hv210" for the OBD model, and
+    `sleep_mode.c` computes the supply voltage from that.
+- **Status:** validated.

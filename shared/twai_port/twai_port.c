@@ -137,6 +137,23 @@ static twai_port_switch_report_t s_switch;
 #define SWITCH_ABORT_WAIT_MAX_US    1000u
 #define SWITCH_ABORT_WAIT_STEP_US   10u
 
+/*
+ * T4: the wait between the transceiver's release from standby and the
+ * controller's start (twai_port_install()). It is longer than the longest time
+ * a supported board's transceiver takes from standby to normal mode, by its
+ * datasheet:
+ *   - TJA1044 (wican_pro): td(stb-norm), 7 us min, 25 us typical, 47 us max
+ *     (NXP TJA1044, Rev. 7, 16 January 2023, and Rev. 5, 23 May 2016);
+ *   - MCP2561/2 (wican_v3): tWAKE, 5 us min, 25 us typical, 40 us max
+ *     (Microchip DS20005167C, AC characteristics, parameter 10).
+ * The x2 has no standby line, so it gets no wait. A new board with a slower
+ * transceiver raises both values.
+ */
+#define TRANSCEIVER_WAKE_MAX_US     47u
+#define TRANSCEIVER_WAKE_WAIT_US    100u
+_Static_assert(TRANSCEIVER_WAKE_WAIT_US > TRANSCEIVER_WAKE_MAX_US,
+               "the wait must outlast the slowest transceiver's wake time");
+
 /* ----------------------------------------------------------- helpers -- */
 
 static bool mode_to_twai(can_port_mode_t mode, twai_mode_t *out)
@@ -268,6 +285,7 @@ void twai_port_config_defaults(twai_port_config_t *cfg)
     cfg->recovery = TWAI_PORT_RECOVERY_NEVER;
     cfg->drop_rtr = false;
     cfg->on_install_fail = TWAI_PORT_INSTALL_FAIL_ABORT;
+    cfg->install_core = TWAI_PORT_CORE_ANY;
 }
 
 esp_err_t twai_port_setup(const twai_port_config_t *cfg)
@@ -309,6 +327,35 @@ esp_err_t twai_port_setup(const twai_port_config_t *cfg)
     return ESP_OK;
 }
 
+/* ------------------------------------------------ the CAN core, T22 --- */
+
+#ifndef portNUM_PROCESSORS
+#error "portNUM_PROCESSORS is not defined, so T22's core check would be left out"
+#endif
+
+/*
+ * T22: true if the calling task must not install the driver, because it is
+ * not pinned to the core the project named. Pinned, not "running on": a task
+ * with no affinity could move between this check and the interrupt's
+ * allocation in twai_driver_install(). Called before anything is touched, so
+ * a refused call leaves the hooks, the driver, the controller and every
+ * record of the port as they were; its caller may be running beside the
+ * port's owner. An image with one core has no check.
+ */
+static bool wrong_core(void)
+{
+#if portNUM_PROCESSORS > 1
+    if (s_cfg.install_core != TWAI_PORT_CORE_ANY
+        && xTaskGetCoreID(NULL) != s_cfg.install_core)
+    {
+        ESP_LOGE(TAG, "refused: the calling task is not pinned to core %d",
+                 s_cfg.install_core);
+        return true;
+    }
+#endif
+    return false;
+}
+
 /* ----------------------------------------------------- install, T4 ---- */
 
 static esp_err_t kept_switch(can_port_mode_t to, bool may_reinstall);
@@ -347,6 +394,10 @@ esp_err_t twai_port_install(void)
     if (s_installed)
     {
         return ESP_OK;
+    }
+    if (wrong_core())
+    {
+        return TWAI_PORT_ERR_WRONG_CORE;
     }
     s_last_step = TWAI_PORT_STEP_NONE;
 
@@ -394,23 +445,56 @@ esp_err_t twai_port_install(void)
     {
         return install_failed(TWAI_PORT_STEP_INSTALL, err);
     }
-    err = twai_start();
-    if (err != ESP_OK)
-    {
-        (void)twai_driver_uninstall();
-        return install_failed(TWAI_PORT_STEP_START, err);
-    }
+
     /*
      * T5: from every install, whoever is using the port, so the bus-off and
      * loss events are there for the stock path too. Before 1b can.c installed
      * with none and gen-inhibit enabled TX success and failure when it armed.
+     *
+     * Before the start: the driver records an alert only if it is enabled when
+     * it occurs, and this call clears those already recorded (IDF v5.4.2
+     * twai_alert_handler(), twai_reconfigure_alerts_v2()). The controller is
+     * on the bus from its start, so enabled after it, an alert raised between
+     * the two would be lost. None can be raised before the start: the
+     * controller is in reset mode.
      */
     err = twai_reconfigure_alerts(TWAI_PORT_ALERTS, NULL);
     if (err != ESP_OK)
     {
-        (void)twai_stop();
         (void)twai_driver_uninstall();
         return install_failed(TWAI_PORT_STEP_ALERTS, err);
+    }
+
+    /*
+     * T4: the transceiver is awake before the start, so the controller looks
+     * for an idle bus with the transceiver in normal mode (VALIDATION.md T4
+     * has the measurement).
+     *
+     * The transmitter is on from here to the start. The controller is in
+     * reset mode until twai_start() (IDF v5.4.2 twai_driver_install_v2()),
+     * where it transmits nothing, error signals included ("Reset Mode" in the
+     * TWAI chapters of the ESP32-C3 TRM v1.4 and the ESP32-S3 TRM v1.8); the
+     * peripheral's reset and the TX pin's routing are inside the install, with
+     * the transceiver still in standby.
+     *
+     * Not for a kept-driver port whose recorded mode is listen-only: its driver
+     * starts in normal mode, so the transceiver stays in standby until the switch
+     * below (T14). "Not supported" is a board with no standby line: no wait.
+     */
+    const bool released = !kept_lom(s_mode);
+    if (released && board_can_standby(s_cfg.board_port, false) == ESP_OK)
+    {
+        esp_rom_delay_us(TRANSCEIVER_WAKE_WAIT_US);
+    }
+    err = twai_start();
+    if (err != ESP_OK)
+    {
+        if (released)
+        {
+            (void)board_can_standby(s_cfg.board_port, true);
+        }
+        (void)twai_driver_uninstall();
+        return install_failed(TWAI_PORT_STEP_START, err);
     }
 
     taskENTER_CRITICAL(&s_lock);
@@ -426,9 +510,9 @@ esp_err_t twai_port_install(void)
     taskEXIT_CRITICAL(&s_lock);
 
     /*
-     * A kept-driver port set up in listen-only is switched there now, with
-     * the transceiver still in standby, so the controller is never on the
-     * bus in normal mode. Nothing has been sent, so nothing is held.
+     * A kept-driver port whose recorded mode is listen-only is switched there
+     * now, with the transceiver still in standby, so the controller is never on
+     * the bus in normal mode. Nothing has been sent, so nothing is held.
      */
     if (kept_lom(s_mode))
     {
@@ -439,10 +523,9 @@ esp_err_t twai_port_install(void)
                      esp_err_to_name(err));
             return err;
         }
+        /* Normal operation. "Not supported" is a board with no standby line. */
+        (void)board_can_standby(s_cfg.board_port, false);
     }
-
-    /* Normal operation. "Not supported" is a board with no standby line. */
-    (void)board_can_standby(s_cfg.board_port, false);
     return ESP_OK;
 }
 
@@ -526,6 +609,9 @@ static esp_err_t teardown(bool count_tx)
         (void)board_can_standby(s_cfg.board_port, false);
         return err;
     }
+#if defined(TWAI_PORT_ABORT_IN_ARBITRATION) && TWAI_PORT_ABORT_IN_ARBITRATION
+    twai_port_ll_arb_gone();            /* T23, test only: its frame went with the driver */
+#endif
 
     taskENTER_CRITICAL(&s_lock);
     s_count.tx_discarded_teardown += tx_gone;
@@ -639,6 +725,40 @@ static void force_done(void)
 #endif
 
 /*
+ * T17 WITH NOTHING HELD (Q201, user, 2026-12-31). An abort of the
+ * project's can have freed the buffer with its frame still going out: the
+ * driver then holds nothing, and reset mode would cut that frame. So the
+ * step waits, in the same bound, while the buffer reads "transmitting". There
+ * is no abort command, and nothing is counted: no frame of ours is left.
+ * Not called when no frame was sent since the install: TS = 1 then means that
+ * the controller waits for an idle bus, and there is no frame to cut.
+ * The bus state for T21 is from a read after the buffer read that ends the
+ * wait, so a frame that ends in bus-off just before that read is seen.
+ * Returns false if the wait ran out, for the fallback.
+ */
+static bool switch_wait_wire(twai_port_switch_report_t *rep, bool *ended_bus_off)
+{
+    twai_status_info_t st;
+    const int64_t t0 = esp_timer_get_time();
+    while (twai_port_ll_buf_state() == TWAI_PORT_BUF_TRANSMITTING)
+    {
+        const int64_t waited = esp_timer_get_time() - t0;
+        *ended_bus_off = read_status(&st) == ESP_OK && st.state != TWAI_STATE_RUNNING;
+        rep->abort_wait_us = (waited <= 0) ? 0u
+                           : (waited >= (int64_t)UINT32_MAX) ? UINT32_MAX
+                           : (uint32_t)waited;
+        if (waited >= SWITCH_ABORT_WAIT_MAX_US)
+        {
+            rep->abort_timed_out = true;
+            return false;
+        }
+        esp_rom_delay_us(SWITCH_ABORT_WAIT_STEP_US);
+    }
+    *ended_bus_off = read_status(&st) == ESP_OK && st.state != TWAI_STATE_RUNNING;
+    return true;
+}
+
+/*
  * T17, AT A SWITCH TO LISTEN-ONLY: the frames the driver holds are removed
  * while the controller is still in normal mode, with sends already refused,
  * so reset mode then meets an empty transmit buffer (the user's ruling,
@@ -670,13 +790,14 @@ static void force_done(void)
  * on the C3 for a frame awaiting (2026-09-27, reverse-it
  * projects/vtrux/notes/artifacts/gen-inhibit/runs/txabort_full.json). So
  * the port goes by the buffer's state the abort met:
- *   - awaiting: removed by the abort, never sent;
+ *   - awaiting: counted as removed by the abort. The frame can start between
+ *     the read and the command, and can then be sent: a known limit;
  *   - empty: it had ended before the abort: sent, unless the driver counted
  *     a failure (single-shot);
  *   - in transmission: the attempt runs to its end. Sent only if the driver
  *     counted no failure, no bus error and no lost arbitration in the wait,
- *     and TEC, read with the count and at the read that finds the frame
- *     gone, fell or stayed at 0. A success lowers TEC by 1 (to no less than
+ *     and TEC, read with the count and after the wait's last buffer read,
+ *     fell or stayed at 0. A success lowers TEC by 1 (to no less than
  *     0); a failed attempt raises it by 8, or leaves it as it was when
  *     error-passive and nobody acknowledges (ISO 11898-1's exception). The
  *     bus error alone is not enough on the S3: in T19 run
@@ -701,18 +822,24 @@ static void force_done(void)
  * transmit-success event is passed up.
  *
  * THE WAIT, until the driver holds no frame and the buffer reads empty
- * (TBS = 1), is elapsed time from esp_timer, not a sum of its steps: it runs
- * on a task with interrupts on, so an interrupt or another task can run
+ * (TBS = 1 with TS = 0), is elapsed time from esp_timer, not a sum of its
+ * steps: it runs on a task with interrupts on, so an interrupt or another task can run
  * between steps, and the status read takes time of its own. abort_wait_us is
  * T19's evidence for T16 and T17 (the charge-interposer reviewer,
  * 2026-11-28), and the 1 ms bound is 1 ms of elapsed time. Both are read
  * just after each status read, from just after the abort.
  *
+ * THE LAST STATUS READ comes after the buffer read that ends the wait. The
+ * driver can hold no frame while that frame is still going out (Q201), so it
+ * can fail, lose or take the controller to bus-off after the status read of
+ * the same turn. The errors, TEC and the bus state are from this last read.
+ *
  * `recorded` is s_ring_n with sends refused. Fills held, head_aborted,
  * head_sent, abort_wait_us, abort_timed_out and driver_tx_stuck. Returns
  * false if the wait ran out; the frame in the buffer is then still in held.
- * `ended_bus_off`: the step's last status read, the first one when there is
- * no wait, found the driver not running (bus-off or recovering), for T21.
+ * `ended_bus_off`: the step's last status read, the first one when no frame
+ * was sent since the install, found the driver not running (bus-off or
+ * recovering), for T21.
  */
 static bool switch_empty_buffer(twai_port_switch_report_t *rep,
                                 uint32_t recorded, bool *ended_bus_off)
@@ -739,7 +866,8 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
             return false;   /* T20: the fallback, without the wait */
         }
 #endif
-        return true;
+        /* No frame since the install: nothing to wait for (above). */
+        return recorded == 0 || switch_wait_wire(rep, ended_bus_off);
     }
 
     /* The events up to the abort, kept for the project (T18), so the head
@@ -758,8 +886,6 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
     int64_t waited = 0;
     bool gone = false;
     bool buf_empty = false;
-    bool bus_error = false;
-    bool arb_lost = false;
     for (;;)
     {
         const bool read = read_status(&st) == ESP_OK;
@@ -770,17 +896,11 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
                                                  : twai_port_ll_buf_state())
                     == TWAI_PORT_BUF_EMPTY;
         waited = esp_timer_get_time() - t0;
-        if (read && st.bus_error_count != bus_errors_before)
-        {
-            bus_error = true;
-        }
-        if (read && st.arb_lost_count != arb_lost_before)
-        {
-            arb_lost = true;
-        }
         if (read && st.msgs_to_tx == 0 && buf_empty && !FORCED_NOW())
         {
             gone = true;
+            (void)read_status(&st);     /* the last status read, above */
+            *ended_bus_off = st.state != TWAI_STATE_RUNNING;
             break;
         }
         if (waited >= SWITCH_ABORT_WAIT_MAX_US)
@@ -797,8 +917,10 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
      * refused and the queue empty, only the frame in the buffer can raise
      * either. */
     (void)switch_poll();
-    /* TEC from the read that found the frame gone: a success lowers it by 1
-     * or leaves it at 0 (see SENT OR REMOVED above). */
+    /* All three from the last status read. The driver's two counts only rise.
+     * A success lowers TEC by 1 or leaves it at 0 (see SENT OR REMOVED above). */
+    const bool bus_error = st.bus_error_count != bus_errors_before;
+    const bool arb_lost = st.arb_lost_count != arb_lost_before;
     const bool tec_says_sent = st.tx_error_counter < tec_before
                                || (tec_before == 0 && st.tx_error_counter == 0);
     taskENTER_CRITICAL(&s_lock);
@@ -1061,6 +1183,10 @@ esp_err_t twai_port_set_mode(can_port_mode_t mode)
         s_mode = mode;
         return ESP_OK;
     }
+    if (wrong_core())
+    {
+        return TWAI_PORT_ERR_WRONG_CORE;
+    }
     if (kept_change(s_mode, mode))
     {
         return kept_switch(mode, true);
@@ -1113,6 +1239,10 @@ esp_err_t twai_port_configure(const twai_timing_config_t *timing,
     const bool was_up = s_installed;
     if (was_up)
     {
+        if (wrong_core())
+        {
+            return TWAI_PORT_ERR_WRONG_CORE;
+        }
         const esp_err_t err = twai_port_teardown();
         if (err != ESP_OK)
         {
@@ -1198,6 +1328,9 @@ esp_err_t twai_port_send_tagged(const twai_message_t *m, TickType_t wait,
     const esp_err_t err = twai_transmit(&tx, wait);
     if (err == ESP_OK)
     {
+#if defined(TWAI_PORT_ABORT_IN_ARBITRATION) && TWAI_PORT_ABORT_IN_ARBITRATION
+        twai_port_ll_arb_taken();       /* T23, test only: this frame's first abort */
+#endif
         taskENTER_CRITICAL(&s_lock);
         s_count.tx_frames++;
         if (s_cfg.kept_driver_switch)

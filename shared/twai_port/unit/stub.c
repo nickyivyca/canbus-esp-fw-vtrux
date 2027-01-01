@@ -64,6 +64,10 @@ int64_t esp_timer_get_time(void)
 {
     stub.timer_reads++;
     stub.timer_extra_us += stub.timer_per_read_us;
+    if (stub.on_timer != NULL)
+    {
+        stub.on_timer();
+    }
     return (int64_t)stub.delay_us_total + stub.timer_extra_us;
 }
 
@@ -142,6 +146,13 @@ TickType_t xTaskGetTickCount(void)
     return stub.tick;
 }
 
+BaseType_t xTaskGetCoreID(void *task)
+{
+    (void)task;
+    stub.task_core_reads++;
+    return stub.task_core;
+}
+
 esp_err_t board_twai_pins(int port, board_twai_pins_t *out)
 {
     call("pins");
@@ -158,7 +169,12 @@ esp_err_t board_can_standby(int port, bool on)
     {
         stub.standby[stub.n_standby++] = on;
     }
-    return ESP_OK;
+    if (!on)
+    {
+        stub.standby_off_us = stub.delay_us_total;
+        stub.mode_at_release = stub_twai_dev.mode;
+    }
+    return stub.standby_ret;
 }
 
 esp_err_t twai_driver_install(const twai_general_config_t *g,
@@ -182,6 +198,10 @@ esp_err_t twai_driver_uninstall(void)
 esp_err_t twai_start(void)
 {
     call("start");
+    stub.start_awake_us = stub.delay_us_total - stub.standby_off_us;
+    stub.delays_at_start = stub_delays;
+    stub.standby_at_start = (stub.n_standby == 0) ? -1
+                                                  : stub.standby[stub.n_standby - 1];
     driver_reset();
     return stub.start_ret;
 }

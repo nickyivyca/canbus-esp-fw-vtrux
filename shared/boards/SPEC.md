@@ -19,7 +19,11 @@ SPI3 2026-11-03, the move to SPI2 set for the interposer's port stage
 gen-inhibit reviewer and approved by the user on 2026-12-12 (Q78, Q80), in
 that reviewer's session; the charge-interposer reviewer read the design and
 the text the same day, and B11 was amended after its read (Q81, Q82), and again on 2026-12-13
-(Q86, the check at each resume). As a
+(Q86, the check at each resume). B12, the core layout, and with it B5's core
+constants and supply voltage input, the core options in sections 3 and 4, and
+section 4's values for the stock WiCAN code, were drafted by the gen-inhibit
+reviewer and approved by the user on 2026-12-29 (Q165), in that reviewer's
+session, after the charge-interposer reviewer's read. As a
 shared component's spec this follows port plan goal 20: the reviewer whose
 project needs a section drafts it, the user rules in that reviewer's
 session, and the other project's reviewer reads it before it merges into
@@ -33,7 +37,7 @@ session, and the other project's reviewer reads it before it merges into
   `$REVERSE_IT_DIR/projects/vtrux/notes/plans/esp-shared-code-port.md`
   (goal 5, Layer 1 of "The split"), and `shared/tools/SPEC.md` R21 and R22.
 
-Requirements in section 1 are numbered B1 to B11. The numbers are stable.
+Requirements in section 1 are numbered B1 to B12. The numbers are stable.
 
 ## 1. Common
 
@@ -102,6 +106,10 @@ Requirements in section 1 are numbered B1 to B11. The numbers are stable.
     such as WiCAN's filesystem mount point and hotspot address, are macros
     in `include/board.h`, under the names that code uses, so a second model
     of the family needs no change to project code.
+  - `BOARD_CORE_NET` and `BOARD_CORE_CAN`: the network core and the CAN core
+    (B12) (*added 2026-12-29, user, Q165*).
+  - The supply voltage input, where the board has one: its ADC channel and
+    the divider's ratio (*added 2026-12-29, user, Q165*).
 - **B6. Pins live in `include/board_pins.h`.** `board.c` includes it, and so
   may test equipment such as gen-inhibit's X2 jammer. A project file may
   include it only if it is on that project's list of stock files that still
@@ -159,6 +167,36 @@ Requirements in section 1 are numbered B1 to B11. The numbers are stable.
   The run checks each such board again at each resume after a pause,
   before the next check that uses that board, in the same way (*user,
   2026-12-13, Q86*).
+- **B12. The core layout** (*added 2026-12-29, user, Q165*). An image that
+  starts the network (Wi-Fi, the HTTP server) on a board with two cores uses
+  this layout:
+  - the network core is core 0. The Wi-Fi task, the TCP/IP task, the HTTP
+    server, the OTA upload, the health gate and the FreeRTOS timer task run
+    on it. The project gives this core to `shared/web_ota` (its N9);
+  - the CAN core is core 1. The task that owns the CAN ports runs on it, and
+    so does the interrupt of the chip's own CAN controller
+    (`shared/twai_port` T22).
+
+  `include/board.h` gives both as constants, `BOARD_CORE_NET` and
+  `BOARD_CORE_CAN`. On a board with one core, both are 0. A project names a
+  core only by these constants. So the same source builds for one core and
+  for two. That it also runs well on one core is each project's to show.
+
+  The values in such a two-core image, for `x2` and `wican_pro`:
+  - `CONFIG_FREERTOS_UNICORE` off;
+  - `CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_0` on;
+  - `CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0` on;
+  - `CONFIG_FREERTOS_TIMER_TASK_AFFINITY_CPU0` on.
+
+  An image with no network is not held to this layout. Test images are of
+  this kind. An image starts the network if its program contains the call that
+  starts Wi-Fi or the web server: its ELF defines `esp_wifi_start` or
+  `httpd_start` (*added 2026-12-29, user, Q168*).
+
+  A project may build a one-core image for `wican_pro`, for a measurement or
+  as a fallback, and for `x2` for a measurement only. Then
+  `CONFIG_FREERTOS_UNICORE` is on, both constants are 0, and the other three
+  options do not apply.
 
 ## 2. `wican_v3`: MeatPi WiCAN OBD, hardware v3
 
@@ -201,7 +239,9 @@ Requirements in section 1 are numbered B1 to B11. The numbers are stable.
   the receiver and transmitter off, and low is normal. The transceiver's
   pull-up holds it in standby while the pin floats. No SPI CAN.
 - **Offered:** LEDs `connected` (GPIO8), `active` (GPIO9) and `power`
-  (GPIO7); the Bluetooth-enable input (GPIO5, low is enabled).
+  (GPIO7); the Bluetooth-enable input (GPIO5, low is enabled); the supply
+  voltage input: ADC1 channel 4, with 16/116 of the supply on it, as stock
+  WiCAN computes it (*added 2026-12-29, user, Q165*).
 - **Console hardware:** the board's internal USB connector reaches the C3's
   USB-Serial/JTAG. Which console a project uses is project data.
 - **Per-model values** (B5): the filesystem mount point `FS_MOUNT_POINT`,
@@ -255,7 +295,10 @@ session.
     its mode is fixed here when a project first turns it on;
   - where a core dump goes: the `ESP_COREDUMP_TO_FLASH_OR_UART` choice
     (`CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH`, `_TO_UART` or `_TO_NONE`),
-    since the table has a `coredump` partition.
+    since the table has a `coredump` partition;
+  - for an image that starts the network, one core or two:
+    `CONFIG_FREERTOS_UNICORE`. If it is off, the other three options of B12
+    too (*added 2026-12-29, user, Q165*).
 - **CAN:** two ports. Port 0 is the S3's TWAI, TX on GPIO7 and RX on GPIO6.
   Port 1 is an MCP2515 on SPI2 (`SPI2_HOST`): CS GPIO10, SCK GPIO12, MISO
   GPIO13, MOSI GPIO11, INT GPIO3 (active low), with a 16 MHz crystal.
@@ -274,8 +317,8 @@ session.
 Approved by the user on 2026-12-10, in the charge-interposer reviewer's
 session. The first user is the WiCAN jammer test image
 (`shared/wican_test_images` W1), on the bench in the WiCAN OBD's place.
-gen-inhibit has no plan to build for the Pro, and would use this entry if
-it did (gen-inhibit reviewer, 2026-12-10).
+gen-inhibit builds for the Pro from its port on (user, 2026-12-28 and
+2026-12-29).
 
 The USB 5 V output switch and the USB switch's GPIO added 2026-12-10 (user,
 option A for the Pro's USB).
@@ -320,6 +363,14 @@ option A for the Pro's USB).
     USB cable and its I/O supply from the board, so it is on USB only while
     the cable has its 5 V and the board has its 12 V (observed 2026-12-10;
     corrected 2026-12-11, user).
+  - the supply voltage input: GPIO4, ADC1 channel 3, through a divider of
+    620 k and 62 k, so the pin has 1/11 of the supply (from the schematic,
+    not measured; *added 2026-12-29, user, Q165*).
+
+  Not offered yet: the colour LED, which is behind an I2C driver (AW2023, SDA
+  GPIO5, SCL GPIO6). There is no Bluetooth-enable input.
+- **`POWER_DOWN`** is GPIO9. The published schematic sheet does not show what
+  it does. No image drives it (*added 2026-12-29, user, Q165*).
 - **The USB 5 V output switch** (`USB_5V_OUT_EN`, GPIO10) can put the
   board's own 5 V onto the USB cable. R267 pulls its enable up, so the
   switch is on unless GPIO10 or Q12 (gate `USB_ID`, from the USB-C
@@ -329,5 +380,7 @@ option A for the Pro's USB).
   the bootloader, at each reset, GPIO10 is not driven.
 - **Console hardware:** the USB-C connector, through the switch above; the
   CH342F side by default. Which console a project uses is project data.
-- **Per-model values** (B5): not set until a project builds stock WiCAN code
-  for the Pro.
+- **Per-model values** (B5; *set 2026-12-29, user, Q165*): the filesystem
+  mount point `FS_MOUNT_POINT`, `/fatfs` (the `storage` partition, FAT); the
+  hotspot address 192.168.80.1, which is also the gateway, with netmask
+  255.255.255.0, as for `wican_v3`.

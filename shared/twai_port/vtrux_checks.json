@@ -27,6 +27,20 @@
       "kind": "computed value",
       "chips": ["esp32s3"]
     },
+    "TWAI_PORT_ABORT_IN_ARBITRATION": {
+      "class": "test-only",
+      "reason": "T23's abort in the arbitration field, for measurement (user, 2026-12-30, Q199): CMakeLists.txt makes it a PUBLIC define when the build sets it. The C3's and the S3's register files then compile the wait for TS = 1 before the first abort of each frame (twai_port_ll_arb.h), with interrupts off for up to 1 ms, and twai_port.c calls twai_port_ll_arb_taken at each frame that the driver takes. The row names that function, twai_port_ll_arb_gone, the counts' function twai_port_abort_arb_counts and the mark twai_port_abort_arb_build. The linker keeps the counts' function only where a project calls it. twai_port_setup() keeps the mark, so an image built with the switch defines it whatever the project calls. The row names no chip: both chips' files include the header, and the file for any other chip stops the compile with #error",
+      "refusal": [
+        {
+          "elf_symbols_absent": [
+            "twai_port_abort_arb_build",
+            "twai_port_abort_arb_counts",
+            "twai_port_ll_arb_taken",
+            "twai_port_ll_arb_gone"
+          ]
+        }
+      ]
+    },
     "TWAI_PORT_FORCE_FALLBACK": {
       "class": "test-only",
       "reason": "T20's forced fallback, for measurement (added 2026-12-03, user): CMakeLists.txt makes it a PUBLIC define when the build sets it, and twai_port.c then compiles twai_port_force_fallback, which arms the next n kept-driver switches to fall back, twai_port_force_left and twai_port_forced_fallbacks, and the implementor's mark twai_port_force_fallback_build. The row names the three functions and the mark (the charge-interposer reviewer, 2026-12-03). The linker keeps the functions only where a project calls them. twai_port_setup() keeps the mark (1418949f), so an image built with the switch defines it even where the project calls none of the three, as gen-inhibit's C3 images do. In the charge-interposer's looptime image, built with the switch, all four are defined; in its bridge image, built without, none of the four is. In gen-inhibit's C3 images (gen-inhibit/main a282f7b6 with this component at 6e4ea448), built with the switch, the mark is defined and the three functions are not; built without, none of the four is. The row names no chip: twai_port.c is compiled on every chip (R20, shared/main 2026.12.03). test/test_switch_rows.py checks the row",
@@ -86,6 +100,11 @@
           ]
         }
       ]
+    },
+    "portNUM_PROCESSORS": {
+      "class": "not a switch",
+      "reason": "FreeRTOS's number of cores in the image; ESP-IDF's FreeRTOSConfig.h defines it from the project's FreeRTOS settings. twai_port.c compiles T22's core check only where it is above 1, and stops the compile with #error where it is not defined. The entry names no chip: twai_port.c is compiled on every chip",
+      "kind": "library macro"
     },
     "c_dir": {
       "class": "not a switch",

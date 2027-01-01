@@ -2,7 +2,7 @@
 what it leaves out.
 
 The shaft turns by J dw/dt = the engine's torque + the generator's. Fueling is an
-input, anywhere from fueled to cut off, and so is whether it runs on half of its
+input, anywhere from fueled to cut off, and so is whether it runs on four of its six
 cylinders: the model does not predict what the ECM does there. Torque is in Nm at
 the shaft, speed in rpm.
 """
@@ -24,12 +24,16 @@ STOP_NM = -38.0                  # and below 1000 rpm, as it runs down to rest
 TURN_NM, TURN_RPM = -90.0, 450.0
 
 # Fuel on, throttle closed: the idle governor aims at idle_rpm. It adds up to
-# GOV_MAX, and the engine's torque never goes below the floor. From 2500 rpm the
-# floor rises again: the truck ran away there
+# GOV_MAX, and the engine's torque never goes below the floor. The ECM has two
+# states there: the normal one, and one with about 30 % more fuel (extra_fuel).
+# With the extra fuel the floor rises again from 2500 rpm: the truck ran away there
 FLOOR_RPM = (500, 1300, 1700, 2100, 2500, 3000, 4000, 4300, 4800)
-FLOOR_NM = (-1, -4, -15, -26, -28, -14, -13, -17, -27)
+FLOOR_NM = (-1, -5, -22, -29, -31, -33, -35, -36, -38)
+EXTRA_NM = (-1, -2, -8, -17, -23, -16, -16, -18, -24)
 GOV_P, GOV_I = 0.070, 0.050      # Nm per rpm, and per rpm and second
 GOV_NM, GOV_MAX = 33.0, 80.0     # at the start: about what the VCM's idle load takes
+LEARN_RPM = 100.0                # after a closing it learns downward from this near on,
+SLOWING_NM = -3.0                # or once the shaft slows with less than this: 100 rpm/s
 
 # Fuel on, a throttle reading above IDLE_PCT: torque by speed and reading (%)
 IDLE_PCT = 2.4                   # up to here (6 counts) the ECM idles
@@ -47,13 +51,16 @@ MAP_NM = (
     (32, 55, 77, 101, 124, 156, 201, 281, 339, 363),
 )
 
-# On half of its cylinders the ECM keeps the valves of the others shut: what that
+# On four cylinders the ECM keeps the valves of the other two shut: what that
 # adds to the torque with the fuel off, at the floor and in the map
-HALF_CUT_NM, HALF_FLOOR_NM, HALF_MAP_NM = 11.5, 8.0, -19.0
+FOUR_CUT_NM, FOUR_FLOOR_NM, FOUR_MAP_NM = 11.5, 3.0, -19.0
 
 # How fast the torque follows
 THROTTLE_DELAY_S = 0.05          # from the throttle wire to the first change
 AIR_LAG_S = 0.07
+# As the throttle closes to a reading under SHUT_PCT (44 counts), the torque falls
+# with this lag instead, for CLOSING_S after the reading last fell
+SHUT_PCT, SHUT_LAG_S, CLOSING_S = 17.3, 0.28, 1.0
 FUEL_LAG_S = 0.01                # from the fueling input to the torque
 
 # Running
@@ -73,26 +80,26 @@ def interp(x, xs, ys):
     return ys[-1]
 
 
-def cut_torque(rpm, half=False):
+def cut_torque(rpm, four=False):
     """The torque with the fuel cut off, at a turning shaft."""
-    more = HALF_CUT_NM if half else 0.0
+    more = FOUR_CUT_NM if four else 0.0
     if rpm < CUT_RPM[0]:
         return more + interp(rpm, (1000, CUT_RPM[0]), (STOP_NM, CUT_NM[0]))
     return more + interp(rpm, CUT_RPM, CUT_NM)
 
 
-def floor_torque(rpm, half=False):
-    """The least torque with the fuel on, throttle closed."""
-    return interp(rpm, FLOOR_RPM, FLOOR_NM) + (HALF_FLOOR_NM if half else 0.0)
+def floor_torque(rpm, four=False, extra=False):
+    """The least torque with the fuel on, throttle closed, in either state."""
+    return interp(rpm, FLOOR_RPM, EXTRA_NM if extra else FLOOR_NM) + (FOUR_FLOOR_NM if four else 0.0)
 
 
-def map_torque(rpm, pct, half=False):
+def map_torque(rpm, pct, four=False):
     """The torque with the fuel on, at a throttle reading above IDLE_PCT. Below
-    the map's first column it runs down to the floor."""
-    more = HALF_MAP_NM if half else 0.0
+    the map's first column it runs down to the floor of the normal state."""
+    more = FOUR_MAP_NM if four else 0.0
     if pct < MAP_PCT[0]:
         f = max(0.0, pct - IDLE_PCT) / (MAP_PCT[0] - IDLE_PCT)
-        return (1 - f) * floor_torque(rpm, half) + f * (more + interp(rpm, MAP_RPM, [r[0] for r in MAP_NM]))
+        return (1 - f) * floor_torque(rpm, four) + f * (more + interp(rpm, MAP_RPM, [r[0] for r in MAP_NM]))
     j = next((k for k in range(1, len(MAP_PCT)) if pct < MAP_PCT[k]), len(MAP_PCT) - 1)
     f = min(1.0, (pct - MAP_PCT[j - 1]) / (MAP_PCT[j] - MAP_PCT[j - 1]))
     return more + interp(rpm, MAP_RPM, [(1 - f) * r[j - 1] + f * r[j] for r in MAP_NM])
@@ -113,7 +120,9 @@ class Engine(Model):
         "gen_torque_nm": Signal("Nm", "the shaft: the generator's torque on it, above 0 when it drives the engine"),
         "throttle_pct": Signal("%", "the throttle wire from the VCM, as the ECM reads it", 0.0),
         "fueling": Signal("0..1", "1 fueled, 0 cut off, and anything between", 1.0),
-        "half_cylinders": Signal("bool", "the ECM runs it on half of its cylinders, the valves of the others shut", False),
+        "four_cylinders": Signal("bool", "the ECM runs it on four of its six cylinders, the valves of the other two shut", False),
+        "extra_fuel": Signal("bool", "at a closed throttle the ECM gives about 30 % more fuel, and the floor is higher. No default: "
+                                     "a runaway needs it, so a harness must choose"),
         "ecm_shift_nm": Signal("Nm", "what the ECM adds or takes by itself, for a harness that varies it", 0.0),
         "run": Signal("bool", "the ECM may run the engine; False stops it", True),
     }
@@ -131,9 +140,13 @@ class Engine(Model):
         self.governor_nm = GOV_NM        # what the governor has learned
         self.fuel = 1.0                  # the fueling, as far as it acts
         self._wire = [(clock.now() - 1.0, 0.0)]     # the throttle wire's changes
+        self._pct = 0.0                  # the reading that acted in the last step
+        self._closing_s = 0.0
+        self._run_down = False           # the throttle shut, and idle is not reached yet
         self._above_s = 0.0
         self._flare_s = 0.0
-        self.half = False                # half_cylinders, in this step
+        self.four = False                # four_cylinders, in this step
+        self.extra = False               # and extra_fuel
         self.air_nm = self._demand(0.0) if self.running else 0.0
         self.torque_nm = self.air_nm
 
@@ -147,16 +160,17 @@ class Engine(Model):
     def _demand(self, pct):
         """The torque that the ECM's air and fuel settle at."""
         n = self.rpm
-        low = floor_torque(n, self.half)
+        low = floor_torque(n, self.four, self.extra and pct <= IDLE_PCT)
         gov = max(low, min(GOV_MAX, self.governor_nm + GOV_P * (self.idle_rpm - n)))
-        return max(gov, map_torque(n, pct, self.half)) if pct > IDLE_PCT else gov
+        return max(gov, map_torque(n, pct, self.four)) if pct > IDLE_PCT else gov
 
     def _on_step(self, t, dt):
         pct = max(0.0, min(100.0, self.inputs.throttle_pct))
         if pct != self._wire[-1][1]:
             self._wire.append((t - dt, pct))
         gen, fueling = self.inputs.gen_torque_nm, max(0.0, min(1.0, self.inputs.fueling))
-        shift, run, self.half = self.inputs.ecm_shift_nm, self.inputs.run, bool(self.inputs.half_cylinders)
+        shift, run, self.four = self.inputs.ecm_shift_nm, self.inputs.run, bool(self.inputs.four_cylinders)
+        self.extra = bool(self.inputs.extra_fuel)
         n = max(1, math.ceil(dt / STEP_S - 1e-9))
         for k in range(n if dt > 0 else 0):
             h = dt / n
@@ -166,13 +180,19 @@ class Engine(Model):
         self._ignite(h, run)
         self.fuel += (fueling - self.fuel) * min(1.0, h / FUEL_LAG_S)
         pct = self._throttle(t)
+        self._closing_s = CLOSING_S if IDLE_PCT < self._pct > pct else max(0.0, self._closing_s - h)
+        self._run_down = pct <= IDLE_PCT and (self._run_down or self._pct > IDLE_PCT)
+        self._pct = pct
         if self.running:
-            self.air_nm += (self._demand(pct) - self.air_nm) * min(1.0, h / AIR_LAG_S)
+            aim = self._demand(pct)
+            closing = self._closing_s > 0 and pct < SHUT_PCT and aim < self.air_nm
+            lag = SHUT_LAG_S if closing else AIR_LAG_S
+            self.air_nm += (aim - self.air_nm) * min(1.0, h / lag)
             if pct <= IDLE_PCT and self.fuel > 0.5:
-                self._learn(h)
+                self._learn(h, self.torque_nm + gen < SLOWING_NM)
             fired = self.air_nm + shift + (FLARE_NM if self._flare_s > 0 else 0.0)
             self._flare_s = max(0.0, self._flare_s - h)
-            self.torque_nm = self.fuel * fired + (1 - self.fuel) * (cut_torque(self.rpm, self.half) + min(0.0, shift))
+            self.torque_nm = self.fuel * fired + (1 - self.fuel) * (cut_torque(self.rpm, self.four) + min(0.0, shift))
         else:
             self.torque_nm = TURN_NM if self.rpm < TURN_RPM and gen > 0 else cut_torque(self.rpm)
             if self.rpm <= 0 and gen <= -TURN_NM:
@@ -180,12 +200,15 @@ class Engine(Model):
                 return
         self.rpm = max(0.0, self.rpm + (self.torque_nm + gen) / INERTIA * h / RPM)
 
-    def _learn(self, h):
+    def _learn(self, h, slowing):
         """The governor's slow part. It rests while the floor or GOV_MAX holds
-        the torque."""
+        the torque, and while the engine runs down after a closing: until the
+        speed is near idle or hardly falls."""
         off = self.idle_rpm - self.rpm
+        if off > -LEARN_RPM or self._closing_s <= 0 and not slowing:
+            self._run_down = False
         want = self.governor_nm + GOV_P * off
-        if (off < 0 and want > floor_torque(self.rpm, self.half)) or (off > 0 and want < GOV_MAX):
+        if (off < 0 and want > floor_torque(self.rpm, self.four, self.extra) and not self._run_down) or (off > 0 and want < GOV_MAX):
             self.governor_nm += GOV_I * off * h
 
     def _ignite(self, h, run):

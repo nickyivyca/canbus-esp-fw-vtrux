@@ -101,15 +101,26 @@ static portMUX_TYPE s_abort_lock = portMUX_INITIALIZER_UNLOCKED;
 
 static IRAM_ATTR twai_port_buf_t buf_from_status(uint32_t st)
 {
-    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }
+    /*
+     * TS FIRST (Q201, user, 2026-12-31): TS = 1 is "transmitting"
+     * also with TBS = 1. An abort that meets our frame as it starts frees the
+     * buffer at once, while the frame is still going out. A frame loaded then
+     * takes the place of the running one on the wire: error frames, lost
+     * answers and frames with one frame's ID and the other's data (gen-inhibit
+     * VERIFICATION 12.4, 885ec416). So "empty" needs TBS = 1 with TS = 0.
+     */
     if (st & TWAI_LL_STATUS_TS)  { return TWAI_PORT_BUF_TRANSMITTING; }
+    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }
     return TWAI_PORT_BUF_AWAITING;
 }
+
+#include "twai_port_ll_arb.h"           /* T23, test only: ARB_, else empty */
 
 /* The read and the abort, with no lock: the caller makes it indivisible. */
 static IRAM_ATTR twai_port_buf_t abort_if_awaiting_raw(twai_dev_t *hw)
 {
-    const twai_port_buf_t seen = buf_from_status(twai_ll_get_status(hw));
+    twai_port_buf_t seen = buf_from_status(twai_ll_get_status(hw));
+    ARB_WAIT(hw, seen);
     if (seen == TWAI_PORT_BUF_AWAITING)
     {
         twai_ll_set_cmd_abort_tx(hw);
@@ -123,7 +134,9 @@ twai_port_buf_t twai_port_buf_state(void)
     {
         return TWAI_PORT_BUF_UNSUPPORTED;
     }
-    return buf_from_status(twai_ll_get_status(TWAI_LL_GET_HW(0)));
+    const twai_port_buf_t seen = buf_from_status(twai_ll_get_status(TWAI_LL_GET_HW(0)));
+    ARB_STATE_READ(seen);
+    return seen;
 }
 
 /*
@@ -236,6 +249,7 @@ void twai_port_ll_build_marks(void)
 #if defined(TWAI_PORT_HOST_SWITCH) && TWAI_PORT_HOST_SWITCH
     __asm__ volatile("" : : "r"(twai_port_host_switch_build) : "memory");
 #endif
+    ARB_MARK();
 }
 
 /*
@@ -263,6 +277,7 @@ IRAM_ATTR esp_err_t twai_port_restart_stop(can_port_restart_report_t *r)
     {
         esp_cpu_stall(other);
     }
+    ARB_OFF();                  /* T23 build: T12's aborts are T8's, no wait */
 
     r->clock_on        = (REG_READ(SYSTEM_PERIP_CLK_EN0_REG) & SYSTEM_TWAI_CLK_EN) != 0;
     r->held_in_reset   = (REG_READ(SYSTEM_PERIP_RST_EN0_REG) & SYSTEM_TWAI_RST) != 0;
@@ -348,7 +363,8 @@ twai_port_buf_t twai_port_ll_abort(void)
  * with TS = 1 can have no effect: a frame that then loses arbitration is
  * resent (T19 run bench_probe_35b59913, phase contend: 6 of 78 still in the
  * buffer 20 ms later). Issued again once TS reads 0, it removed the frame
- * in 78 of 78 (phase retry). With TBS = 1 it has nothing to remove.
+ * in 78 of 78 (phase retry). With TBS = 1 it has nothing to remove. With TS = 1
+ * too, the aborted frame is still going out, and there is no command.
  */
 twai_port_buf_t twai_port_ll_reabort(void)
 {

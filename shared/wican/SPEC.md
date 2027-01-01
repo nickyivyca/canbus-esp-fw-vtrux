@@ -12,7 +12,8 @@ handler's failure paths; W15 added 2026-11-21, for gen-inhibit's stage
 stage (b): the upload handlers' multipart start; W1, W2, W4, W5, W7, W8,
 W12 to W14 and W16 amended and W17 added 2026-12-04, for the move of the
 web server, Wi-Fi and OTA into `shared/web_ota` (user, 2026-12-04; that
-spec's status line gives the rulings). As
+spec's status line gives the rulings); W2, W10 amended and W20 to W22 added
+2026-12-29, for gen-inhibit's port to the WiCAN Pro (user, Q165). As
 a shared component's spec this follows port plan goal 20: the reviewer whose
 project needs a change drafts it, the user rules in that reviewer's session,
 and the other project's reviewer reads it before it merges into
@@ -27,7 +28,7 @@ and the other project's reviewer reads it before it merges into
   (goal 18, and "Stock WiCAN code" under Layer 4 of "The split"), and
   `shared/boards/SPEC.md`.
 
-Requirements are numbered W1 to W19. The numbers are stable.
+Requirements are numbered W1 to W22. The numbers are stable.
 
 - **W1. One component.** `shared/wican/` is one ESP-IDF component,
   `vtrux/wican`, which a project takes at a pinned tag through the
@@ -49,7 +50,7 @@ Requirements are numbered W1 to W19. The numbers are stable.
   file system.
 - **W2. It starts as a move.** The component's files start as the files of
   `gen-inhibit/main` at the commit the move is made from, byte for byte,
-  and change only as W3 to W10, W12 to W14, W16 and W17 say, and as
+  and change only as W3 to W10, W12 to W14 and W16 to W22 say, and as
   the move into `vtrux/web_ota` says (`shared/web_ota` N2). **Stock behaviour** in this spec means
   that code's behaviour, which includes gen-inhibit's changes made before
   the port: the 403 replies, the removed sleep state machine, the
@@ -131,7 +132,8 @@ Requirements are numbered W1 to W19. The numbers are stable.
   `board.h`, `board_hw_name()` and pins, and names no board itself.
 - **W10. Pins.** The component's files that include `board_pins.h` are
   listed in the component (the start-up file, for the LEDs and the
-  Bluetooth-enable input), and `shared/tools` R30 checks the list.
+  Bluetooth-enable input), and `shared/tools` R30 checks the list. A file
+  leaves the list when W22 moves it to board calls.
 - **W11. Ownership** is recorded per file in the component's `README.md`:
   its files are product code, owned by the implementor of the project that
   needs the change; a check's data, if any, by that project's tester.
@@ -181,3 +183,22 @@ Requirements are numbered W1 to W19. The numbers are stable.
   option of the component in W7's form, on by default, as upstream. Off,
   the Wi-Fi start brings up the access point only, whatever the stored
   `wifi_mode` says, and the station is never enabled.
+- **W20. The tasks run on the network core** (*added 2026-12-29, user,
+  Q165*). Every task that this component starts (the CAN receive and send
+  tasks, the TCP and UDP server, the websocket, the voltage sampler, and
+  those of the features of W7) is pinned to `BOARD_CORE_NET`
+  (`shared/boards` B12). On a chip with one core this changes nothing. The
+  stock CAN tasks go there too: they stand down while the project owns the
+  bus (W5).
+- **W21. The settings' filesystem is the board's** (*added 2026-12-29, user,
+  Q165*). `config.json` is on the `storage` partition, mounted as the board
+  says: SPIFFS on `wican_v3`, FAT on `wican_pro`. A partition that does not
+  mount is formatted, as today, and the defaults are written. On a board
+  with FAT, the project's build must turn on long file names
+  (`CONFIG_FATFS_LFN_HEAP` or `CONFIG_FATFS_LFN_STACK`), and the build stops
+  without them (*added 2026-12-29, user, Q175*). Without them, FAT cannot
+  hold the name `config.json`, and no setting is saved.
+- **W22. LEDs, inputs and the supply voltage come from the board** (*added
+  2026-12-29, user, Q165*). The component uses an LED or an input only if the
+  board has it. It reads the supply voltage with the board's ADC channel and
+  ratio (`shared/boards` B5), not by stock's model number.

@@ -4,6 +4,7 @@
  *
  * Project code asks the board for a port, never for a pin. The pins are in
  * board_pins.h, which project code does not include (B6, shared/tools R30).
+ * The per-model values stock code uses at compile time are macros here.
  *
  * Start-up: the board layer drives the USB 5 V output switch's enable
  * (GPIO10) low before app_main, by itself, in every image that links this
@@ -18,6 +19,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "sdkconfig.h"
 #include "esp_err.h"
 #include "hal/gpio_types.h"
 #include "hal/spi_types.h"
@@ -86,8 +88,10 @@ esp_err_t board_can_standby(int port, bool on);
 
 /* Offered (B3.3): the OBD co-processor's reset (GPIO41, its NRST). true
  * holds the co-processor in reset (the pin low); false lets it run (the pin
- * high). Sets the pin up as an output on first use. */
+ * high). Sets the pin up as an output on first use. BOARD_HAS_OBD_RESET is 1:
+ * a WiCAN with no co-processor has 0, and no board_obd_reset(). */
 esp_err_t board_obd_reset(bool hold);
+#define BOARD_HAS_OBD_RESET         1
 
 /* Offered (B3.3): the USB switch's select line (ESP_USB_EN, GPIO11): which
  * chip the USB-C connector reaches. The board's pull-down selects the
@@ -100,11 +104,39 @@ typedef enum {
 
 esp_err_t board_usb_select(board_usb_t to);
 
+/* Offered: the supply voltage input. GPIO4, ADC1 channel 3 (hal/adc_types.h's
+ * names), through 620 k and 62 k, so the pin has 1/11 of the supply: supply =
+ * pin * NUM / DEN. The ratio is from the schematic, not measured. The user of
+ * the ADC sets the channel up. */
+#define BOARD_SUPPLY_ADC_UNIT       ADC_UNIT_1
+#define BOARD_SUPPLY_ADC_CHANNEL    ADC_CHANNEL_3
+#define BOARD_SUPPLY_RATIO_NUM      11
+#define BOARD_SUPPLY_RATIO_DEN      1
+
+/* 0: the board has none of the WiCAN OBD's three LEDs, so there is no
+ * board_led(). Its colour LED is not offered yet (section 4). */
+#define BOARD_HAS_WICAN_LEDS        0
+
 /* The hardware name, which a status page shows: "WiCAN Pro". */
 const char *board_hw_name(void);
 
-/* Per-model values (B5): none yet. Section 4 sets them when a project builds
- * stock WiCAN code for the Pro. */
+/* The network core and the CAN core (B12): 0 and 1, or both 0 in an image
+ * built for one core (CONFIG_FREERTOS_UNICORE). */
+#define BOARD_CORE_NET              0
+#if CONFIG_FREERTOS_UNICORE
+#define BOARD_CORE_CAN              0
+#else
+#define BOARD_CORE_CAN              1
+#endif
+
+/* Per-model values (B5, section 4), which upstream code sets per WiCAN model
+ * and uses at compile time. FS_MOUNT_POINT is upstream's name; the others
+ * have none upstream. The hotspot's are the WiCAN OBD's, as dotted strings
+ * for esp_netif_str_to_ip4(). */
+#define FS_MOUNT_POINT              "/fatfs"            /* the storage partition */
+#define BOARD_FS_FAT                1                   /* it is FAT, not SPIFFS */
+#define BOARD_AP_IP_ADDR            "192.168.80.1"      /* also the gateway */
+#define BOARD_AP_NETMASK            "255.255.255.0"
 
 #ifdef __cplusplus
 }

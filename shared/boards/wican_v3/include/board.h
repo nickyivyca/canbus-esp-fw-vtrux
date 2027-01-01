@@ -92,17 +92,39 @@ typedef enum {
 
 esp_err_t board_led(board_led_t led, bool on);
 
+/* 1: the board has the three LEDs above, which stock WiCAN code uses; 0 on a
+ * WiCAN that has none, whose board.h then has no board_led(). */
+#define BOARD_HAS_WICAN_LEDS        1
+
+/* 0: the board has no OBD co-processor, so there is no board_obd_reset(),
+ * which wican_pro's board.h has. */
+#define BOARD_HAS_OBD_RESET         0
+
 /* The Bluetooth-enable input (GPIO5): true when it asks for Bluetooth on,
  * which is the pin low. */
 bool board_ble_enable_input(void);
 
+/* Offered: the supply voltage input. ADC1 channel 4 (hal/adc_types.h's
+ * names), with 16/116 of the supply on it: supply = pin * NUM / DEN, as
+ * stock WiCAN computes it. The user of the ADC sets the channel up. */
+#define BOARD_SUPPLY_ADC_UNIT       ADC_UNIT_1
+#define BOARD_SUPPLY_ADC_CHANNEL    ADC_CHANNEL_4
+#define BOARD_SUPPLY_RATIO_NUM      116
+#define BOARD_SUPPLY_RATIO_DEN      16
+
 /* The hardware name, which a status page shows: "OBD". */
 const char *board_hw_name(void);
 
+/* The network core and the CAN core (B12). The C3 has one core: both are 0. */
+#define BOARD_CORE_NET              0
+#define BOARD_CORE_CAN              0
+
 /* Per-model values (B5, section 2), which upstream code sets per WiCAN model
- * and uses at compile time. FS_MOUNT_POINT is upstream's name; the hotspot's
- * have none upstream, and are dotted strings for esp_netif_str_to_ip4(). */
+ * and uses at compile time. FS_MOUNT_POINT is upstream's name; the others
+ * have none upstream. The hotspot's are dotted strings for
+ * esp_netif_str_to_ip4(). */
 #define FS_MOUNT_POINT              "/spiffs"           /* the storage partition */
+#define BOARD_FS_FAT                0                   /* it is SPIFFS, not FAT */
 #define BOARD_AP_IP_ADDR            "192.168.80.1"      /* also the gateway */
 #define BOARD_AP_NETMASK            "255.255.255.0"
 

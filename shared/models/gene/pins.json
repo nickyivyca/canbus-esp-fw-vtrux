@@ -89,14 +89,15 @@
      "canarchive://vtrux/vtruxgeneratoroverheattest.log"
     ],
     "bus": "all",
-    "ids": "040 041 042 043 044 051 053 054 0C9 1E5 410 420 430 440 471 500 5A0 617 644 18EFC000 18FFD4C0 18FFD7C0",
-    "count": 3077090,
-    "sha256": "8ef32b790dca511381a09c873fc32deab50b37021a1c3a32fb29d940935c07f6"
+    "ids": "051 053 054 410 420 430 440 471 5A0 617 644 18EFC000 18FFD4C0 18FFD7C0",
+    "count": 1390708,
+    "sha256": "6aba16dd781bb1b9f877f065a07bb1b09a19076e600b1e1c57c930776332b54c",
+    "no_frame": "18EFC000 18FFD4C0 18FFD7C0"
    },
    "for": [
     "C6"
    ]
   }
  },
- "reference_sha256": "0a722eff9eb99599745afd1a79376d8dfb112e98c03ae5bd3b084034f6b574c9"
+ "reference_sha256": "a58a48a1e0464a7725189ded93791f1f7813e00e80eb7840cce0355f2386a182"
 }

@@ -68,6 +68,12 @@ project's one shared/boards/* component, read from managed_components/
             fails. A member absent from a folder is not judged: a member whose
             Kconfig dependencies are not met is not written (gen-inhibit reviewer's
             reading, 2026-10-27).
+            A setting with conditions ("when") is judged only if they all hold: an
+            image that starts the network is one whose ELF defines esp_wifi_start or
+            httpd_start, and an option's condition is read from the app's build
+            folder. A setting to which the board's spec gives a value ("value") has
+            that value in the profile and in the app's build folder (shared/boards
+            B12; gen-inhibit reviewer, 2026-12-29).
 
 Release builds only; bench and dev builds are not checked. The check does
 not tell them apart: run it on a finished release build.
@@ -81,6 +87,7 @@ from vtrux_build.builddir import BuildDir, BuildDirError
 
 from . import boarddata
 from .scope import build_folders
+from .switches import SwitchesError, elf_defined_symbols
 
 DATA_FILE = "vtrux_checks.json"
 KEY = "release_profile"
@@ -97,6 +104,9 @@ R28 = {"CONFIG_LOG_DEFAULT_LEVEL": (0, "R28"), "CONFIG_LOG_MAXIMUM_LEVEL": (0, "
 ARDUHAL = "CONFIG_ARDUHAL_LOG_DEFAULT_LEVEL"
 ARDUHAL_VALUE = 0
 TICK = "CONFIG_FREERTOS_HZ"
+# An image that starts the network (shared/boards B12) defines one of these. No option tells:
+# CONFIG_ESP_WIFI_ENABLED is on in images that never start Wi-Fi.
+NETWORK_SYMBOLS = ("esp_wifi_start", "httpd_start")
 _ARDUINO_COMPONENT = re.compile(r"^(?:[A-Za-z0-9_.-]+__)?arduino(?:[-_]esp32)?$", re.I)
 _LOG_DEFINE = re.compile(r"(?<![A-Za-z0-9_])-D\s*(CORE_DEBUG_LEVEL|LOG_LOCAL_LEVEL)(?![A-Za-z0-9_])")
 
@@ -188,18 +198,53 @@ def judge_fixed(fixed, options, app):
     return judge({name: (want, None) for name, want in fixed.items()}, options, app)
 
 
-def judge_required(required, profile, options, app):
+def asks_network(required):
+    """Whether any of the board's settings depends on the image starting the network."""
+    return any(boarddata.NETWORK in r.get("when", {}) for r in required)
+
+
+def starts_network(symbols):
+    """Whether an image starts the network (shared/boards B12), from the names its ELF defines."""
+    return any(s in symbols for s in NETWORK_SYMBOLS)
+
+
+def not_asked(r, app_opts, network):
+    """Why this build is not held to a required setting: its first condition that does not hold;
+    None if it is held to it. network: starts_network()'s answer, needed only if a condition
+    asks for it."""
+    for k, want in sorted(r.get("when", {}).items(), key=lambda kv: kv[0] != boarddata.NETWORK):
+        if k == boarddata.NETWORK:
+            if network is None:
+                raise OptionsError("%s: whether the image starts the network is not known" % r["setting"])
+            if not network:
+                return "the image starts no network"
+        elif not meets(want, app_opts.get(k[len("CONFIG_"):], ABSENT)):
+            return "%s is not %s" % (k, label(want))
+    return None
+
+
+def judge_required(required, profile, options, app, network=None):
     """R29, settings required of the project. required: boarddata.read()'s "required"; app: as
-    judge_fixed's. [reason] for each one the profile does not name, or the build cannot show."""
+    judge_fixed's; network: as not_asked()'s. [reason] for each one the profile does not name or
+    names at another value than the board's spec sets, or the build cannot show."""
     bad = []
     app_opts = options.get(app, {})
     for r in required:
         opts, what = r["options"], r["setting"]
+        if not_asked(r, app_opts, network):
+            continue
         if r["kind"] == "option":
-            if opts[0][len("CONFIG_"):] not in app_opts:
+            got = app_opts.get(opts[0][len("CONFIG_"):], ABSENT)
+            if got is ABSENT:
                 bad.append("%s: %s is not in the app's build folder's options" % (what, opts[0]))
+            elif "value" in r and not meets(r["value"], got):
+                bad.append("%s: %s is %s in the app's build folder, the board's spec says %s" % (
+                    what, opts[0], show(got), label(r["value"])))
             if opts[0] not in profile:
                 bad.append("%s: the profile does not name %s" % (what, opts[0]))
+            elif "value" in r and not same(profile[opts[0]][0], r["value"]):
+                bad.append("%s: the profile sets %s to %s, the board's spec says %s" % (
+                    what, opts[0], label(profile[opts[0]][0]), label(r["value"])))
             continue
         # a member whose Kconfig dependencies are not met is absent, such as the secondary
         # console's USB-Serial/JTAG beside a USB-Serial/JTAG primary: not judged
@@ -354,12 +399,21 @@ def main(args):
     else:
         print("PASS R27: %s %s (%s)" % (TICK, show(profile[TICK][0]), profile[TICK][1]))
 
-    if not board_settings(project, options, profile, folders, app):
+    if not board_settings(project, options, profile, folders, app, build_folders(args.build)[0]):
         failed = True
     return 1 if failed else 0
 
 
-def board_settings(project, options, profile, folders, app):
+def image_starts_network(app_folder):
+    """starts_network() for the app of a build folder. Raises OptionsError if its ELF cannot be read."""
+    try:
+        with open(BuildDir(app_folder).app_elf(), "rb") as f:
+            return starts_network(elf_defined_symbols(f.read()))
+    except (OSError, BuildDirError, SwitchesError) as e:
+        raise OptionsError("the app's ELF cannot be read (%s)" % e)
+
+
+def board_settings(project, options, profile, folders, app, app_folder):
     """R29, printed; True when it passes."""
     try:
         name, folder = boarddata.find(project)
@@ -368,6 +422,13 @@ def board_settings(project, options, profile, folders, app):
     except boarddata.BoardError as e:
         print("FAIL R29: cannot read the board: %s" % e)
         return False
+    network = None
+    if asks_network(board["required"]):
+        try:
+            network = image_starts_network(app_folder)
+        except OptionsError as e:
+            print("FAIL R29: %s, so whether the image starts the network is not known" % e)
+            return False
     print("R29 board settings: %s (%s)" % (name, os.path.relpath(folder, project).replace(os.sep, "/")))
     print("  fixed by the board (%s), absent from a folder other than the app's is not judged there:"
           % boarddata.SDKCONFIG_BOARD)
@@ -375,11 +436,19 @@ def board_settings(project, options, profile, folders, app):
         got = ", ".join("%s %s" % (f, show(options[f].get(opt[len("CONFIG_"):], ABSENT))) for f in folders)
         print("  %-44s board   %-8s  %s" % (opt, label(want), got))
     print("  required of the project (%s):" % boarddata.BOARD_JSON)
+    if network is not None:
+        print("  the image starts the network (its ELF defines %s): %s" % (
+            " or ".join(NETWORK_SYMBOLS), "yes" if network else "no"))
     for r in board["required"]:
+        why = not_asked(r, options.get(app, {}), network)
+        if why:
+            print("  %-44s not asked: %s" % (r["setting"], why))
+            continue
         named = ["%s %s" % (o, label(profile[o][0])) for o in r["options"] if o in profile]
-        print("  %-44s profile %s" % (r["setting"], ", ".join(named) or "names none of " + ", ".join(r["options"])))
+        print("  %-44s profile %s%s" % (r["setting"], ", ".join(named) or "names none of " + ", ".join(r["options"]),
+                                        "; the board's spec says %s" % label(r["value"]) if "value" in r else ""))
     bad_fixed = judge_fixed(fixed, options, app)
-    bad_req = judge_required(board["required"], profile, options, app)
+    bad_req = judge_required(board["required"], profile, options, app, network)
     if not bad_fixed and not bad_req:
         print("PASS R29")
         return True

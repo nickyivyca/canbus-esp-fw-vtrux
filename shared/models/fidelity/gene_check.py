@@ -20,7 +20,7 @@
                not tell a counter rule from the newest frame: C1 does
 
   C6 speed     the scale and the zero of 0x054, against the shaft's position
-               and the ECM's speed (gene_speed.py)
+               (gene_speed.py)
   C7 zero      the zero of the VCM's speed reference, 0x051 B3-B4, from the
                values that the VCM sets (gene_speed.py)
 
@@ -85,7 +85,6 @@ STEP = 0.010                            # the harness's pass
 PHASES = (0.0, 0.0025, 0.005, 0.0075)   # of the inverter's tick, not known
 IDS = (0x051, 0x053, 0x054, 0x471, 0x5A0, 0x617, 0x644)
 IDS_READ = frozenset(IDS) | captures.PT_ANCHORS     # what a frames pin covers
-IDS_ECM = SP.OBD_ANCHORS | SP.VEHICLE_ONLY | {SP.ECM_ID}    # and for C6
 FREE, HELD, MIRRORED = "free", "blocked, B0 0x08", "blocked, B0 0x0B"
 KINDS = (HELD, MIRRORED, FREE)
 RULES = {"answer_b0": True}             # switched off by a can-fail
@@ -97,10 +96,8 @@ RULES = {"answer_b0": True}             # switched off by a can-fail
 
 def read_capture(name, cap):
     """{id: [(t, data)]} of the powertrain bus of a pinned capture, by time.
-    With C6 among its checks, 0x0C9 of the OBD bus is there too, where it has
-    one. Times are of the UTC day: gene_speed.flat() has a grid on the clock."""
-    ecm = "C6" in cap["for"]
-    c = captures.read(name, cap, IDS_READ | (IDS_ECM if ecm else set()))
+    Times are of the UTC day."""
+    c = captures.read(name, cap, IDS_READ)
     # of the day: a float holds a UTC time to 0.24 us only, and C7's 0.3 s of 30
     # frames then falls on either side
     buses, t0 = {}, (c.t0_us or 0) % 86400000000 / 1e6
@@ -108,10 +105,7 @@ def read_capture(name, cap):
         buses.setdefault(bus, {}).setdefault(i, []).append((t0 + t, d))
     pt = buses[c.pt_bus()[0]]
     # a log can have a frame earlier than the one before it
-    out = {i: sorted(pt.get(i, []), key=_t) for i in IDS}
-    obd = SP.obd_bus(buses) if ecm else None
-    out[SP.ECM_ID] = sorted(buses[obd].get(SP.ECM_ID, []), key=_t) if obd else []
-    return out
+    return {i: sorted(pt.get(i, []), key=_t) for i in IDS}
 
 
 def _t(x):
@@ -487,7 +481,6 @@ def give_up(r, tag):
 def analyse(name, cap):
     """Every figure of one capture, and of the models on its frames."""
     r = read_capture(name, cap)
-    ecm = r.pop(SP.ECM_ID)
     out = {"name": name, "count": {"%03X" % i: len(v) for i, v in r.items()},
            "fuse_out": not r[0x471]}
     if out["fuse_out"]:
@@ -503,8 +496,8 @@ def analyse(name, cap):
         out["x5a0_gap_ms"] = st.median(b - a for a, b in zip(x, x[1:])) * 1e3
         out["x5a0_dlc"] = sorted({len(d) for _, d in r[0x5A0]})
     if "C6" in cap["for"]:
-        out["c6"] = SP.measure(r[0x054], ecm)
-        out["c6_mutants"] = {m: SP.measure(r[0x054], ecm, f) for m, f in SP.MUTANTS.items()}
+        out["c6"] = SP.measure(r[0x054])
+        out["c6_mutants"] = {m: SP.measure(r[0x054], f) for m, f in SP.MUTANTS.items()}
     if "C1" not in cap["for"]:
         return out
     out["c1"], out["c2"] = [], []

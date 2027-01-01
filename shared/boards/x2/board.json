@@ -15,7 +15,15 @@
     {"setting": "PSRAM on or off", "option": "CONFIG_SPIRAM"},
     {"setting": "where a core dump goes",
      "choice": ["CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH", "CONFIG_ESP_COREDUMP_ENABLE_TO_UART",
-                "CONFIG_ESP_COREDUMP_ENABLE_TO_NONE"]}
+                "CONFIG_ESP_COREDUMP_ENABLE_TO_NONE"]},
+    {"setting": "one core or two", "option": "CONFIG_FREERTOS_UNICORE", "value": "unset",
+     "when": {"network": true}},
+    {"setting": "the Wi-Fi task on the network core", "option": "CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_0",
+     "value": true, "when": {"network": true, "CONFIG_FREERTOS_UNICORE": "unset"}},
+    {"setting": "the TCP/IP task on the network core", "option": "CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0",
+     "value": true, "when": {"network": true, "CONFIG_FREERTOS_UNICORE": "unset"}},
+    {"setting": "the FreeRTOS timer task on the network core", "option": "CONFIG_FREERTOS_TIMER_TASK_AFFINITY_CPU0",
+     "value": true, "when": {"network": true, "CONFIG_FREERTOS_UNICORE": "unset"}}
   ],
   "hardware_name": "ESP32-CAN-X2"
 }

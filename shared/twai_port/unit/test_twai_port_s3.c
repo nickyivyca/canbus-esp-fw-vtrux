@@ -4,14 +4,20 @@
  * The S3 file is supported in every build since T19's measurement passed:
  * the kept-driver switch (T14, T15, T17, T18, with T16's place and no
  * wait), T8's buffer state and abort, and T12's restart stop with the other
- * core stalled first and its abort inline. Built four times (Makefile):
+ * core stalled first and its abort inline. T22's core check is here too,
+ * since only this chip has two cores. Built six times (Makefile):
  *   - with neither switch, a release build;
  *   - with TWAI_PORT_S3_PROBE=1, the T19 measurement build, which adds the
  *     stall record and its R20 mark;
  *   - with TWAI_PORT_HOST_SWITCH=1 only, the testers' host build on the
  *     fake, which adds its R20 mark;
  *   - with TWAI_PORT_FORCE_FALLBACK=1, the forced fallback's measurement
- *     build, which adds the armed switches and its R20 mark.
+ *     build, which adds the armed switches and its R20 mark;
+ *   - with TWAI_PORT_ABORT_IN_ARBITRATION=1, T23's measurement build, which
+ *     adds the wait before a frame's first abort (arb_cases.h) and its R20
+ *     mark. The other cases run in it too, so T12 and T17 are shown unchanged;
+ *   - with portNUM_PROCESSORS=2, an image with two cores, which has T22's
+ *     check. The other five are images with one core, which have none.
  * Self-checks for the implementor, not verification.
  */
 #include "../twai_port.c"
@@ -23,6 +29,9 @@
 #endif
 #ifndef TWAI_PORT_FORCE_FALLBACK
 #define TWAI_PORT_FORCE_FALLBACK 0
+#endif
+#ifndef TWAI_PORT_ABORT_IN_ARBITRATION
+#define TWAI_PORT_ABORT_IN_ARBITRATION 0
 #endif
 
 #include <stdio.h>
@@ -120,6 +129,9 @@ static void up(can_port_mode_t mode)
     CHECK(twai_port_setup(&c) == ESP_OK);
     CHECK(twai_port_install() == ESP_OK);
     clear_log();
+    /* The bring-up's wait for the transceiver is not the case's. */
+    stub_delays = 0;
+    stub.delay_us_total = 0;
 }
 
 static void send_ids(uint32_t first, int n)
@@ -168,7 +180,8 @@ static void case_install_listen_only(void)
     CHECK(twai_port_setup(&c) == ESP_OK);
     CHECK(twai_port_install() == ESP_OK);
     CHECK(stub.g.mode == TWAI_MODE_NORMAL);
-    CHECK_CALLS("pins install start alerts status status clear_tx read_alerts standby_off");
+    CHECK_CALLS("pins install alerts start status status clear_tx read_alerts standby_off");
+    CHECK(stub.delays_at_start == 0);       /* no release, so no wait before it */
     CHECK(stub_twai_dev.abort_cmds == 0);   /* nothing held: no abort */
     CHECK(stub_twai_dev.mode == TWAI_MODE_LISTEN_ONLY && stub_twai_dev.mode_set_in_reset);
     CHECK(stub_twai_dev.rec == 128 && stub_twai_dev.rec_set_in_reset);
@@ -185,6 +198,33 @@ static void case_install_listen_only(void)
     CHECK(twai_port_send(&m, 0) == ESP_ERR_INVALID_STATE);
     CHECK_CALLS("");
     CHECK(s_count.tx_refused == 1 && s_count.tx_frames == 0);
+}
+
+/* T4's exception goes by the recorded mode, not by the setup's: the mode
+ * changed while the port is down, each way, before the first install. */
+static void case_install_after_mode_change_down(void)
+{
+    twai_port_config_t c;
+    twai_port_config_defaults(&c);
+    c.on_install_fail = TWAI_PORT_INSTALL_FAIL_REPORT;
+    c.kept_driver_switch = true;
+    c.mode = CAN_PORT_MODE_NORMAL;
+    CHECK(twai_port_setup(&c) == ESP_OK);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(twai_port_install() == ESP_OK);
+    /* In standby through the start and the switch, released last. */
+    CHECK_CALLS("pins install alerts start status status clear_tx read_alerts standby_off");
+    CHECK(stub.delays_at_start == 0);
+    CHECK(stub.mode_at_release == TWAI_MODE_LISTEN_ONLY && s_tx_block);
+
+    reset();
+    c.mode = CAN_PORT_MODE_LISTEN_ONLY;
+    CHECK(twai_port_setup(&c) == ESP_OK);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
+    CHECK(twai_port_install() == ESP_OK);
+    /* No exception: released, awake, then started. */
+    CHECK_CALLS("pins install alerts standby_off start");
+    CHECK(stub.start_awake_us > 47 && !s_tx_block);
 }
 
 /*
@@ -217,7 +257,7 @@ static void case_switch_to_listen_only(void)
     stub.alerts_then = TWAI_ALERT_TX_SUCCESS;
     CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
 
-    CHECK_CALLS("status status clear_tx read_alerts status status read_alerts "
+    CHECK_CALLS("status status clear_tx read_alerts status status status read_alerts "
                 "read_alerts HOOK HOOK");
     CHECK(stub_twai_dev.abort_cmds == 1);
     CHECK(stub_twai_dev.status_at_enter == ST_TBS);   /* the buffer empty */
@@ -274,7 +314,7 @@ static void case_switch_aborts_head(void)
     stub.alerts = 0;
     stub.alerts_then = TWAI_ALERT_TX_SUCCESS;
     CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
-    CHECK_CALLS("status status clear_tx read_alerts status status read_alerts "
+    CHECK_CALLS("status status clear_tx read_alerts status status status read_alerts "
                 "read_alerts HOOK HOOK");
     twai_port_switch_report_t r = last();
     CHECK(r.held == 2 && r.head_aborted && !r.head_sent);
@@ -599,6 +639,10 @@ static void case_switch_driver_stuck(void)
     CHECK(s_resets == 3 && stub.g.mode == TWAI_MODE_NORMAL);
     CHECK(s_count.bring_ups == 2 && s_installed);
     CHECK(stub.n_standby == 2 && stub.standby[0] && !stub.standby[1]);
+    /* T4's exception: the port was set up in normal mode, and the fallback's
+     * install starts in standby all the same, released once listen-only. */
+    CHECK(stub.standby_at_start == 1);
+    CHECK(stub.mode_at_release == TWAI_MODE_LISTEN_ONLY);
     CHECK(stub_twai_dev.enter_reset_cmds == 1);     /* the install's switch */
     CHECK(stub_twai_dev.mode == TWAI_MODE_LISTEN_ONLY && stub_twai_dev.rec == 128);
     CHECK(r.rec_written == 128 && r.rec_read_back == 128);
@@ -1007,6 +1051,26 @@ static void case_t21_bus_off_when_wait_ends(void)
 #endif
 }
 
+/* The same, with the bus lost in the wait: step 2's first read says running. */
+static void case_t21_bus_off_in_a_wait_that_runs_out(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    send_ids(0x20, 1);
+    clear_log();
+    const twai_status_info_t seq[] = {
+        st(TWAI_STATE_RUNNING, 1),
+        st(TWAI_STATE_RUNNING, 1),
+        st(TWAI_STATE_RUNNING, 1),
+        st(TWAI_STATE_BUS_OFF, 1),
+    };
+    stub_status(4, seq);
+    stub_twai_dev.status = ST_TS;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_ERR_INVALID_STATE);
+    const twai_port_switch_report_t r = last();
+    CHECK(r.abort_timed_out && r.refused_bus_off && !r.reinstalled);
+    CHECK(s_count.switch_fallbacks == 0 && s_count.bring_ups == 1);
+}
+
 /* The same with recovery auto: T21 does not apply, and the wait that runs
  * out falls back as T14 says. */
 static void case_t21_auto_still_falls_back(void)
@@ -1132,6 +1196,271 @@ static void case_s3_abort(void)
     stub_twai_dev.status = 0;
     CHECK(twai_port_abort_if_awaiting() == TWAI_PORT_BUF_AWAITING);
     CHECK(stub_twai_dev.abort_cmds == 1);
+    /* TS wins over TBS, as on the C3. */
+    stub_twai_dev.status = ST_TBS | ST_TS;
+    CHECK(twai_port_buf_state() == TWAI_PORT_BUF_TRANSMITTING);
+    CHECK(twai_port_abort_if_awaiting() == TWAI_PORT_BUF_TRANSMITTING);
+    CHECK(stub_twai_dev.abort_cmds == 1);
+}
+
+/*
+ * T17, THE BUFFER FREE BEFORE THE FRAME ENDS (Q201). The abort meets the head
+ * as it starts: TBS = 1 at once and the driver holds nothing, with TS = 1 for
+ * two more waits. Reset mode only after that, and no second abort. The head is
+ * then counted by what the bus says of it: sent; not acknowledged (a bus error);
+ * lost in arbitration.
+ */
+static void case_switch_early_free(void)
+{
+    for (int how = 0; how < 3; how++)
+    {
+        reset();
+        up(CAN_PORT_MODE_NORMAL);
+        send_ids(0x60, 1);
+        clear_log();
+        const twai_status_info_t seq[] = {
+            st(TWAI_STATE_RUNNING, 1),
+            st(TWAI_STATE_RUNNING, 1),
+            st(TWAI_STATE_RUNNING, 0),
+        };
+        stub_status(3, seq);
+        stub.status[2].bus_error_count = (how == 1) ? 1 : 0;
+        stub.status[2].arb_lost_count = (how == 2) ? 1 : 0;
+        stub_twai_dev.status = ST_TBS | ST_TS;
+        stub.status_change_at = 2;
+        stub.status_after = ST_TBS;
+        CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+        const twai_port_switch_report_t r = last();
+        CHECK(stub_twai_dev.status_at_enter == ST_TBS && stub_twai_dev.delays_at_enter == 2);
+        CHECK(stub_twai_dev.abort_cmds == 1);
+        CHECK(r.abort_wait_us == 2 * SWITCH_ABORT_WAIT_STEP_US && !r.abort_timed_out);
+        CHECK(!r.reinstalled && !r.driver_tx_stuck);
+        CHECK(r.head_sent == (how == 0) && r.head_aborted == (how != 0));
+        CHECK(r.held == (how == 0 ? 0u : 1u));
+        CHECK(s_count.tx_discarded_switch == (how == 0 ? 0u : 1u));
+    }
+}
+
+/* T17 with nothing held (Q201): a frame that the project aborted is still going
+ * out. The switch waits for its end, with no abort and nothing counted. */
+static void case_switch_nothing_held_waits(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    send_ids(0x60, 1);      /* sent and gone: the driver holds nothing */
+    clear_log();
+    const twai_status_info_t seq[] = { st(TWAI_STATE_RUNNING, 0) };
+    stub_status(1, seq);
+    stub_twai_dev.status = ST_TBS | ST_TS;
+    stub.status_change_at = 3;
+    stub.status_after = ST_TBS;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    twai_port_switch_report_t r = last();
+    CHECK(stub_twai_dev.status_at_enter == ST_TBS && stub_twai_dev.delays_at_enter == 3);
+    CHECK(stub_twai_dev.abort_cmds == 0 && stub_twai_dev.enter_reset_cmds == 1);
+    CHECK(r.held == 0 && !r.head_sent && !r.head_aborted);
+    CHECK(!r.abort_timed_out && !r.reinstalled);
+    CHECK(r.abort_wait_us == 2 * SWITCH_ABORT_WAIT_STEP_US);    /* at the last look that said no */
+    CHECK(s_seen == 0 && s_count.tx_discarded_switch == 0 && s_count.switch_fallbacks == 0);
+
+    /* The buffer awaiting, or free with no frame: no wait. */
+    static const uint32_t go[] = { ST_TBS, 0 };
+    for (unsigned i = 0; i < 2; i++)
+    {
+        reset();
+        up(CAN_PORT_MODE_NORMAL);
+        send_ids(0x60, 1);
+        clear_log();
+        stub_status(1, seq);
+        stub_twai_dev.status = go[i];
+        CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+        CHECK(stub.delay_us_total == 0 && last().abort_wait_us == 0);
+    }
+}
+
+/* It never ends: the bound, then the fallback, with nothing handed back. */
+static void case_switch_nothing_held_runs_out(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    send_ids(0x60, 1);      /* sent and gone: the driver holds nothing */
+    clear_log();
+    s_resets = 0;
+    stub.on_driver_reset = count_reset;
+    const twai_status_info_t seq[] = { st(TWAI_STATE_RUNNING, 0) };
+    stub_status(1, seq);
+    stub_twai_dev.status = ST_TBS | ST_TS;
+    /* The bus goes quiet with the new install's start. */
+    stub.status_change_at = (int)(SWITCH_ABORT_WAIT_MAX_US / SWITCH_ABORT_WAIT_STEP_US) + 1;
+    stub.status_after = ST_TBS;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    twai_port_switch_report_t r = last();
+    CHECK(r.abort_timed_out && r.abort_wait_us == SWITCH_ABORT_WAIT_MAX_US && r.reinstalled);
+    CHECK(!r.driver_tx_stuck && r.held == 0 && stub_twai_dev.abort_cmds == 0);
+    CHECK(s_resets == 3 && s_count.switch_fallbacks == 1);
+    CHECK(s_seen == 0 && s_count.tx_discarded_switch == 0);
+    CHECK(twai_port_mode() == CAN_PORT_MODE_LISTEN_ONLY);
+}
+
+/* T21: the bus lost in that wait refuses the switch, as in the other one. */
+static void case_switch_nothing_held_bus_off(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    send_ids(0x60, 1);      /* sent and gone: the driver holds nothing */
+    const twai_status_info_t seq[] = {
+        st(TWAI_STATE_RUNNING, 0),
+        st(TWAI_STATE_RUNNING, 0),
+        st(TWAI_STATE_RUNNING, 0),
+        st(TWAI_STATE_BUS_OFF, 0),
+    };
+    stub_status(4, seq);
+    stub_twai_dev.status = ST_TBS | ST_TS;
+    stub.status_change_at = 2;
+    stub.status_after = ST_TBS;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_ERR_INVALID_STATE);
+    CHECK(last().refused_bus_off && !last().reinstalled);
+    CHECK(stub_twai_dev.enter_reset_cmds == 0 && !s_tx_block);
+}
+
+/* The same when the wait runs out: no fallback, which would recover the bus. */
+static void case_switch_nothing_held_bus_off_runs_out(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    send_ids(0x60, 1);
+    const twai_status_info_t seq[] = {
+        st(TWAI_STATE_RUNNING, 0),
+        st(TWAI_STATE_RUNNING, 0),
+        st(TWAI_STATE_BUS_OFF, 0),
+    };
+    stub_status(3, seq);
+    stub_twai_dev.status = ST_TBS | ST_TS;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_ERR_INVALID_STATE);
+    CHECK(last().abort_timed_out && last().refused_bus_off && !last().reinstalled);
+}
+
+/* And when the bus is lost between the status read and the buffer read that
+ * ends the wait, in the same turn. */
+static void case_switch_nothing_held_bus_off_at_the_end(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    send_ids(0x60, 1);
+    const twai_status_info_t seq[] = {
+        st(TWAI_STATE_RUNNING, 0),
+        st(TWAI_STATE_RUNNING, 0),
+        st(TWAI_STATE_RUNNING, 0),
+        st(TWAI_STATE_BUS_OFF, 0),
+    };
+    stub_status(4, seq);
+    stub_twai_dev.status = ST_TBS | ST_TS;
+    stub_twai_dev.change_at_read = stub_twai_dev.status_reads + 2;
+    stub_twai_dev.change_to = ST_TBS;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_ERR_INVALID_STATE);
+    CHECK(last().refused_bus_off && !last().reinstalled);
+    CHECK(stub_twai_dev.enter_reset_cmds == 0 && !s_tx_block);
+}
+
+/*
+ * NO WAIT WITH NO FRAME SENT SINCE THE INSTALL (the interposer reviewer,
+ * 2026-12-31). TS = 1 just after a start can mean "waiting for an idle bus", and
+ * on a bus that is never idle it stays. An install in listen-only must still be
+ * made, and so must the one that a fallback runs.
+ */
+static void case_switch_no_frame_no_wait(void)
+{
+    twai_port_config_t c;
+    twai_port_config_defaults(&c);
+    c.on_install_fail = TWAI_PORT_INSTALL_FAIL_REPORT;
+    c.kept_driver_switch = true;
+    c.mode = CAN_PORT_MODE_LISTEN_ONLY;
+    CHECK(twai_port_setup(&c) == ESP_OK);
+    stub_twai_dev.status = ST_TBS | ST_TS | ST_RS;
+    CHECK(twai_port_install() == ESP_OK);
+    twai_port_switch_report_t r = last();
+    CHECK(r.result == ESP_OK && !r.abort_timed_out && r.abort_wait_us == 0);
+    CHECK(stub_twai_dev.mode == TWAI_MODE_LISTEN_ONLY);
+
+    reset();
+    up(CAN_PORT_MODE_NORMAL);
+    send_ids(0x60, 1);
+    clear_log();
+    const twai_status_info_t seq[] = {
+        st(TWAI_STATE_RUNNING, 1),
+        st(TWAI_STATE_RUNNING, 1),
+        st(TWAI_STATE_RUNNING, 0),
+    };
+    stub_status(3, seq);
+    stub_twai_dev.status = ST_TBS | ST_TS | ST_RS;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    r = last();
+    CHECK(r.result == ESP_OK && r.reinstalled && r.abort_timed_out);
+    CHECK(s_count.switch_fallbacks == 1 && r.held == 1);
+    CHECK(twai_port_mode() == CAN_PORT_MODE_LISTEN_ONLY);
+    CHECK(stub_twai_dev.mode == TWAI_MODE_LISTEN_ONLY);
+}
+
+/*
+ * THE LAST STATUS READ (the interposer reviewer, 2026-12-31). The driver holds no
+ * frame, but the frame is still going out. It fails, or loses, or takes the
+ * controller to bus-off between a turn's status read and its buffer read, so
+ * only a status read after that buffer read shows it.
+ */
+static void case_switch_fails_at_the_end(void)
+{
+    for (int how = 0; how < 5; how++)
+    {
+        reset();
+        up(CAN_PORT_MODE_NORMAL);
+        send_ids(0x60, 1);
+        clear_log();
+        twai_status_info_t seq[] = {
+            st(TWAI_STATE_RUNNING, 1),
+            st(TWAI_STATE_RUNNING, 1),
+            st(TWAI_STATE_RUNNING, 0),
+            st(TWAI_STATE_RUNNING, 0),
+        };
+        if (how == 1) { seq[3].arb_lost_count = 1; }
+        if (how == 2) { seq[3].bus_error_count = 1; }
+        if (how == 3) { seq[3].tx_error_counter = 8; }
+        if (how == 4) { seq[3].state = TWAI_STATE_BUS_OFF; }
+        stub_status(4, seq);
+        stub_twai_dev.status = ST_TBS | ST_TS;
+        stub_twai_dev.change_at_read = stub_twai_dev.status_reads + 2;
+        stub_twai_dev.change_to = ST_TBS;
+        CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY)
+              == (how == 4 ? ESP_ERR_INVALID_STATE : ESP_OK));
+        const twai_port_switch_report_t r = last();
+        CHECK(!r.abort_timed_out && !r.reinstalled);
+        CHECK(r.refused_bus_off == (how == 4));
+        if (how < 4)
+        {
+            CHECK(r.head_sent == (how == 0) && r.head_aborted == (how != 0));
+            CHECK(r.held == (how == 0 ? 0u : 1u));
+            CHECK(s_count.tx_discarded_switch == (how == 0 ? 0u : 1u));
+        }
+    }
+}
+
+/* A known limit: the abort's read says "awaiting", the frame starts before the
+ * command and is sent. The port cannot tell, so it counts it as removed. */
+static void case_switch_starts_at_the_command(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    send_ids(0x60, 1);
+    clear_log();
+    const twai_status_info_t seq[] = {
+        st(TWAI_STATE_RUNNING, 1),
+        st(TWAI_STATE_RUNNING, 1),
+        st(TWAI_STATE_RUNNING, 0),
+    };
+    stub_status(3, seq);
+    stub_twai_dev.status = 0;
+    stub_twai_dev.change_at_read = stub_twai_dev.status_reads + 2;
+    stub_twai_dev.change_to = ST_TBS | ST_TS;
+    stub.status_change_at = 3;
+    stub.status_after = ST_TBS;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    const twai_port_switch_report_t r = last();
+    CHECK(stub_twai_dev.status_at_enter == ST_TBS && !r.abort_timed_out);
+    CHECK(!r.head_sent && r.head_aborted && r.held == 1);
+    CHECK(s_count.tx_discarded_switch == 1);
 }
 
 /* T12 on the S3: the other core stalled and not reset (the user's ruling,
@@ -1408,11 +1737,249 @@ static void case_force_mark(void)
 }
 #endif
 
+/* ------------------------------------------------ T22, the CAN core -- */
+
+static int s_t22_hooks;
+
+HELPER void t22_install_hook(void *ctx, twai_port_filter_t *f)
+{
+    (void)ctx;
+    (void)f;
+    s_t22_hooks++;
+}
+
+HELPER void t22_pre_teardown(void *ctx)
+{
+    (void)ctx;
+    s_t22_hooks++;
+}
+
+/* Set up with `core` named, abort chosen for a failed install, and both
+ * hooks. The stub's task is pinned to core 0 until the case says otherwise. */
+HELPER void t22_setup(int core, bool kept)
+{
+    twai_port_config_t c;
+    twai_port_config_defaults(&c);
+    CHECK(c.install_core == TWAI_PORT_CORE_ANY);
+    c.install_core = core;
+    c.kept_driver_switch = kept;
+    c.install_hook = t22_install_hook;
+    c.pre_teardown = t22_pre_teardown;
+    CHECK(twai_port_setup(&c) == ESP_OK);   /* the setup: not checked */
+    CHECK(stub.task_core_reads == 0);
+}
+
+/* The same, then installed from the core named; the logs cleared. */
+HELPER void t22_up(int core, bool kept)
+{
+    t22_setup(core, kept);
+    stub.task_core = core;
+    CHECK(twai_port_install() == ESP_OK);
+    clear_log();
+    s_t22_hooks = 0;
+}
+
+#if portNUM_PROCESSORS > 1
+
+/* Every record a refusal must leave as it was. */
+typedef struct {
+    can_port_mode_t mode;
+    twai_timing_config_t timing;
+    twai_port_filter_t filter;
+    twai_port_step_t step;
+    twai_port_switch_report_t sw;
+    can_port_status_t count;
+    bool installed, tx_block;
+    uint32_t gen;
+} t22_records_t;
+
+static t22_records_t t22_records(void)
+{
+    t22_records_t r;
+    memset(&r, 0, sizeof(r));
+    r.mode = s_mode;
+    r.timing = s_timing;
+    r.filter = s_filter;
+    r.step = s_last_step;
+    memcpy(&r.sw, &s_switch, sizeof(r.sw));
+    memcpy(&r.count, &s_count, sizeof(r.count));
+    r.installed = s_installed;
+    r.tx_block = s_tx_block;
+    r.gen = s_gen;
+    return r;
+}
+
+/* `call` is refused: its own error, no hook, no driver or board call, no
+ * abort, no register touched, and every record as it was. */
+#define CHECK_REFUSED(call) do { \
+    clear_log(); \
+    s_t22_hooks = 0; \
+    const t22_records_t before = t22_records(); \
+    const twai_dev_t dev = stub_twai_dev; \
+    CHECK((call) == TWAI_PORT_ERR_WRONG_CORE); \
+    const t22_records_t after = t22_records(); \
+    CHECK_CALLS(""); \
+    CHECK(s_t22_hooks == 0); \
+    CHECK(memcmp(&before, &after, sizeof(before)) == 0); \
+    CHECK(memcmp(&dev, &stub_twai_dev, sizeof(dev)) == 0); \
+} while (0)
+
+/* The callers that are refused on a port that names core 1: pinned to the
+ * other core, and not pinned at all. */
+static const int s_t22_wrong[] = { 0, tskNO_AFFINITY };
+#define T22_WRONG   (sizeof(s_t22_wrong) / sizeof(s_t22_wrong[0]))
+
+static void case_t22_install(void)
+{
+    t22_setup(1, false);
+    s_last_step = TWAI_PORT_STEP_START;     /* an earlier failure's record */
+    for (unsigned i = 0; i < T22_WRONG; i++)
+    {
+        stub.task_core = s_t22_wrong[i];
+        CHECK_REFUSED(twai_port_install());
+        CHECK_REFUSED(twai_port_ops.up(NULL));
+    }
+    stub.task_core = 1;
+    CHECK(twai_port_install() == ESP_OK);
+    CHECK_CALLS("pins install alerts standby_off start");
+    CHECK(s_t22_hooks == 1);
+
+    /* Already up: it installs nothing, so it is not checked. */
+    clear_log();
+    stub.task_core = 0;
+    CHECK(twai_port_install() == ESP_OK);
+    CHECK_CALLS("");
+}
+
+/* T4's mode change and new settings, while the driver is up. */
+static void case_t22_reinstalls(void)
+{
+    t22_up(1, false);
+    twai_timing_config_t t = s_timing;
+    t.brp += 2;
+    twai_port_filter_t f = s_filter;
+    f.acceptance_code = 0x51;
+    for (unsigned i = 0; i < T22_WRONG; i++)
+    {
+        stub.task_core = s_t22_wrong[i];
+        CHECK_REFUSED(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY));
+        CHECK_REFUSED(twai_port_set_mode(CAN_PORT_MODE_NO_ACK_SELF_TEST));
+        CHECK_REFUSED(twai_port_configure(&t, s_mode, &s_filter));
+        CHECK_REFUSED(twai_port_configure(&s_timing, CAN_PORT_MODE_LISTEN_ONLY, &s_filter));
+        CHECK_REFUSED(twai_port_configure(&s_timing, s_mode, &f));
+
+        /* Calls that change nothing (T4), and bad arguments. */
+        CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
+        CHECK(twai_port_configure(&s_timing, s_mode, &s_filter) == ESP_OK);
+        CHECK(twai_port_set_mode((can_port_mode_t)7) == ESP_ERR_INVALID_ARG);
+        CHECK_CALLS("");
+    }
+    stub.task_core = 1;
+    clear_log();
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(stub_count("uninstall") == 1 && stub_count("install") == 1);
+    CHECK(twai_port_configure(&t, s_mode, &f) == ESP_OK);
+    CHECK(stub_count("uninstall") == 2 && stub_count("install") == 2);
+    CHECK(s_timing.brp == t.brp && s_filter.acceptance_code == 0x51);
+}
+
+/* The kept-driver switch, both ways: refused before its first status read,
+ * so also in place of the refusal in bus-off, and with no report. */
+static void case_t22_kept_switch(void)
+{
+    t22_up(1, true);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(last().seq == 1);
+    for (unsigned i = 0; i < T22_WRONG; i++)
+    {
+        stub.task_core = s_t22_wrong[i];
+        CHECK_REFUSED(twai_port_set_mode(CAN_PORT_MODE_NORMAL));
+    }
+    stub.task_core = 1;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
+    CHECK(last().seq == 2);
+    const twai_status_info_t off[] = { st(TWAI_STATE_BUS_OFF, 0) };
+    stub_status(1, off);
+    for (unsigned i = 0; i < T22_WRONG; i++)
+    {
+        stub.task_core = s_t22_wrong[i];
+        CHECK_REFUSED(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY));
+        CHECK_REFUSED(twai_port_set_mode(CAN_PORT_MODE_NO_ACK_SELF_TEST));
+    }
+    CHECK(last().seq == 2 && !last().refused_bus_off);
+}
+
+/* A teardown on its own, and a change while the driver is down, from any
+ * task; the next install is checked, and takes the settings recorded. */
+static void case_t22_not_checked(void)
+{
+    t22_up(1, false);
+    stub.task_core = 0;
+    stub.task_core_reads = 0;
+    CHECK(twai_port_teardown() == ESP_OK);
+    CHECK(!twai_port_is_installed() && s_t22_hooks == 1);
+    clear_log();
+    stub.task_core = tskNO_AFFINITY;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    twai_port_filter_t f = s_filter;
+    f.acceptance_code = 0x51;
+    CHECK(twai_port_configure(&s_timing, CAN_PORT_MODE_LISTEN_ONLY, &f) == ESP_OK);
+    CHECK_CALLS("");
+    CHECK(stub.task_core_reads == 0);
+    CHECK_REFUSED(twai_port_install());
+    stub.task_core = 1;
+    CHECK(twai_port_install() == ESP_OK);
+    CHECK(stub.g.mode == TWAI_MODE_LISTEN_ONLY && stub.f.acceptance_code == 0x51);
+}
+
+/* No core named: no check, so a task with no affinity installs. */
+static void case_t22_no_core_named(void)
+{
+    t22_setup(TWAI_PORT_CORE_ANY, true);
+    stub.task_core = tskNO_AFFINITY;
+    CHECK(twai_port_install() == ESP_OK);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NO_ACK_SELF_TEST) == ESP_OK);
+    CHECK(stub.task_core_reads == 0);
+}
+
+/* Core 0 named: it is a core like the other, not "none". */
+static void case_t22_core_0(void)
+{
+    t22_setup(0, false);
+    stub.task_core = 1;
+    CHECK_REFUSED(twai_port_install());
+    stub.task_core = 0;
+    CHECK(twai_port_install() == ESP_OK);
+}
+
+#else
+
+/* An image with one core: no check, whatever core is named. */
+static void case_t22_one_core(void)
+{
+    t22_up(1, true);
+    stub.task_core = 0;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NO_ACK_SELF_TEST) == ESP_OK);
+    CHECK(twai_port_teardown() == ESP_OK);
+    CHECK(twai_port_install() == ESP_OK);
+    CHECK(stub.task_core_reads == 0);
+}
+
+#endif
+
+#if TWAI_PORT_ABORT_IN_ARBITRATION
+#define ARB_UP() up(CAN_PORT_MODE_NORMAL)
+#include "arb_cases.h"
+#endif
+
 int main(void)
 {
     static const struct { const char *name; void (*fn)(void); } cases[] = {
         { "setup", case_setup },
         { "install_listen_only", case_install_listen_only },
+        { "install_after_mode_change_down", case_install_after_mode_change_down },
         { "switch_to_listen_only", case_switch_to_listen_only },
         { "switch_aborts_head", case_switch_aborts_head },
         { "switch_head_attempt_fails", case_switch_head_attempt_fails },
@@ -1432,6 +1999,7 @@ int main(void)
         { "switch_refused_bus_off", case_switch_refused_bus_off },
         { "t21_before_wait_auto", case_t21_before_wait_auto },
         { "t21_bus_off_when_wait_ends", case_t21_bus_off_when_wait_ends },
+        { "t21_bus_off_in_a_wait_that_runs_out", case_t21_bus_off_in_a_wait_that_runs_out },
         { "t21_auto_still_falls_back", case_t21_auto_still_falls_back },
         { "t21_bus_off_buffer_emptied", case_t21_bus_off_buffer_emptied },
         { "t21_bus_off_nothing_held", case_t21_bus_off_nothing_held },
@@ -1439,6 +2007,15 @@ int main(void)
         { "counters_from_registers", case_counters_from_registers },
         { "ring_wraps", case_ring_wraps },
         { "s3_abort", case_s3_abort },
+        { "switch_early_free", case_switch_early_free },
+        { "switch_nothing_held_waits", case_switch_nothing_held_waits },
+        { "switch_nothing_held_runs_out", case_switch_nothing_held_runs_out },
+        { "switch_nothing_held_bus_off", case_switch_nothing_held_bus_off },
+        { "switch_nothing_held_bus_off_runs_out", case_switch_nothing_held_bus_off_runs_out },
+        { "switch_nothing_held_bus_off_at_the_end", case_switch_nothing_held_bus_off_at_the_end },
+        { "switch_no_frame_no_wait", case_switch_no_frame_no_wait },
+        { "switch_fails_at_the_end", case_switch_fails_at_the_end },
+        { "switch_starts_at_the_command", case_switch_starts_at_the_command },
         { "s3_restart_stop", case_s3_restart_stop },
 #if TWAI_PORT_S3_PROBE
         { "s3_stall_record", case_s3_stall_record },
@@ -1453,6 +2030,19 @@ int main(void)
         { "force_armings", case_force_armings },
         { "force_mark", case_force_mark },
 #endif
+#if TWAI_PORT_ABORT_IN_ARBITRATION
+        ARB_CASES
+#endif
+#if portNUM_PROCESSORS > 1
+        { "t22_install", case_t22_install },
+        { "t22_reinstalls", case_t22_reinstalls },
+        { "t22_kept_switch", case_t22_kept_switch },
+        { "t22_not_checked", case_t22_not_checked },
+        { "t22_no_core_named", case_t22_no_core_named },
+        { "t22_core_0", case_t22_core_0 },
+#else
+        { "t22_one_core", case_t22_one_core },
+#endif
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
     {
@@ -1464,6 +2054,8 @@ int main(void)
            s_checks, s_fail, (unsigned)(sizeof(cases) / sizeof(cases[0])),
            TWAI_PORT_S3_PROBE ? ", measurement build"
            : TWAI_PORT_HOST_SWITCH ? ", host switch"
-           : TWAI_PORT_FORCE_FALLBACK ? ", forced fallback" : "");
+           : TWAI_PORT_FORCE_FALLBACK ? ", forced fallback"
+           : TWAI_PORT_ABORT_IN_ARBITRATION ? ", abort in arbitration"
+           : portNUM_PROCESSORS > 1 ? ", two cores" : "");
     return s_fail ? 1 : 0;
 }

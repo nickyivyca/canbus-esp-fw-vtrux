@@ -51,11 +51,9 @@
 #include "autopid.h"
 #include "wc_mdns.h"
 #include "hw_config.h"
-/* The LEDs and the Bluetooth-enable input below still go by pin, so this file
- * is on this component's list of files that use pins, pins.json (SPEC.md
- * W10; shared/tools SPEC R30, shared/boards B6). The CAN port goes through
- * board.h. */
-#include "board_pins.h"
+/* The LEDs go through the board (SPEC.md W22) and so does the CAN port: no file
+ * of this component includes board_pins.h (W10). */
+#include "wican_board.h"
 #include "dev_status.h"
 #include "ota_health.h"
 #include "wican.h"
@@ -64,10 +62,6 @@
 #include "debug_logs_config.h"
 
 #define TAG 		__func__
-
-#define GPIO_OUTPUT_PIN_SEL  ((1ULL<<CONNECTED_LED_GPIO_NUM) | (1ULL<<ACTIVE_LED_GPIO_NUM) | (1ULL<<PWR_LED_GPIO_NUM))
-#define BLE_EN_PIN_SEL		(1ULL<<BLE_EN_PIN_NUM)
-#define BLE_Enabled()		(!gpio_get_level(BLE_EN_PIN_NUM))
 
 static QueueHandle_t xMsg_Tx_Queue, xMsg_Rx_Queue, xmsg_ws_tx_queue, xmsg_uart_tx_queue;
 #if WICAN_FEATURE_ELM327
@@ -221,7 +215,7 @@ static void process_led(bool state)
 
 	if(!can_is_enabled())
 	{
-		gpio_set_level(ACTIVE_LED_GPIO_NUM, 1);
+		wican_led(WICAN_LED_ACTIVE, 1);
 		current_state = 0;
 		last_change = esp_timer_get_time();
 	}
@@ -241,11 +235,11 @@ static void process_led(bool state)
 	}
 	if(state == 1)
 	{
-		gpio_set_level(ACTIVE_LED_GPIO_NUM, 0);
+		wican_led(WICAN_LED_ACTIVE, 0);
 	}
 	else
 	{
-		gpio_set_level(ACTIVE_LED_GPIO_NUM, 1);
+		wican_led(WICAN_LED_ACTIVE, 1);
 	}
 }
 
@@ -607,22 +601,11 @@ void wican_init(void)
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
 
-    gpio_config_t io_conf = {};
-    //disable interrupt
-    io_conf.intr_type = GPIO_INTR_DISABLE;
-    //set as output mode
-    io_conf.mode = GPIO_MODE_OUTPUT;
-    //bit mask of the pins that you want to set,e.g.GPIO18/19
-    io_conf.pin_bit_mask = GPIO_OUTPUT_PIN_SEL;
-    //disable pull-down mode
-    io_conf.pull_down_en = 0;
-    //disable pull-up mode
-    io_conf.pull_up_en = 0;
-    //configure GPIO with the given settings
-    gpio_config(&io_conf);
-
-	gpio_set_level(CONNECTED_LED_GPIO_NUM, 1);
-	gpio_set_level(ACTIVE_LED_GPIO_NUM, 1);
+	/* The board sets each LED's pin up as an output on its first use, here
+	 * (W22). The power LED's stays low until wican_start(), as in stock. */
+	wican_led(WICAN_LED_POWER, 0);
+	wican_led(WICAN_LED_CONNECTED, 1);
+	wican_led(WICAN_LED_ACTIVE, 1);
 
     /* The CAN port's standby line, an output in standby until can_enable()
      * (shared/boards B5). "Not supported" is a board with no standby line. */
@@ -644,7 +627,7 @@ void wican_init(void)
             derived_mac_addr[0], derived_mac_addr[1], derived_mac_addr[2],
             derived_mac_addr[3], derived_mac_addr[4], derived_mac_addr[5]);
 	
-	config_server_start(&xmsg_ws_tx_queue, &xMsg_Rx_Queue, CONNECTED_LED_GPIO_NUM, (char*)&uid[0]);
+	config_server_start(&xmsg_ws_tx_queue, &xMsg_Rx_Queue, WICAN_LED_CONNECTED, (char*)&uid[0]);
 	slcan_init(&send_to_host);
 
 	can_datarate = config_server_get_can_rate();
@@ -727,7 +710,7 @@ void wican_start(void)
 		can_set_bitrate(can_datarate);
 		xmsg_mqtt_rx_queue = xQueueCreate(32, sizeof(mqtt_can_message_t) );
 		can_enable();
-		mqtt_init((char*)&uid[0], CONNECTED_LED_GPIO_NUM, &xmsg_mqtt_rx_queue);
+		mqtt_init((char*)&uid[0], WICAN_LED_CONNECTED, &xmsg_mqtt_rx_queue);
 	}
 #endif
 //	else if(protocol == MQTT)
@@ -736,7 +719,7 @@ void wican_start(void)
 //		can_init(CAN_500K);
 //		can_enable();
 //
-//		mqtt_init((char*)&uid[0], CONNECTED_LED_GPIO_NUM, &xmsg_mqtt_rx_queue);
+//		mqtt_init((char*)&uid[0], WICAN_LED_CONNECTED, &xmsg_mqtt_rx_queue);
 //	}
 
 
@@ -752,11 +735,11 @@ void wican_start(void)
 	{
 		if(config_server_get_port_type() == UDP_PORT)
 		{
-			tcp_server_init(port, &xMsg_Tx_Queue, &xMsg_Rx_Queue, CONNECTED_LED_GPIO_NUM, 1);
+			tcp_server_init(port, &xMsg_Tx_Queue, &xMsg_Rx_Queue, WICAN_LED_CONNECTED, 1);
 		}
 		else
 		{
-			tcp_server_init(port, &xMsg_Tx_Queue, &xMsg_Rx_Queue, CONNECTED_LED_GPIO_NUM, 0);
+			tcp_server_init(port, &xMsg_Tx_Queue, &xMsg_Rx_Queue, WICAN_LED_CONNECTED, 0);
 		}
 	}
 	
@@ -785,7 +768,7 @@ void wican_start(void)
         	if(!config_server_mqtt_en_config())
         	{
         	    xmsg_uart_tx_queue = xQueueCreate(32, sizeof( xdev_buffer) );
-        		wc_uart_init(&xmsg_uart_tx_queue, &xMsg_Rx_Queue, CONNECTED_LED_GPIO_NUM);
+        		wc_uart_init(&xmsg_uart_tx_queue, &xMsg_Rx_Queue, WICAN_LED_CONNECTED);
         	}
 
         }
@@ -803,8 +786,10 @@ void wican_start(void)
         }
     }
 	wc_mdns_init((char*)uid, hardware_version, firmware_version);
-    xTaskCreate(can_rx_task, "can_rx_task", 1024*3, (void*)AF_INET, 5, NULL);
-    xTaskCreate(can_tx_task, "can_tx_task", 1024*3, (void*)AF_INET, 5, NULL);
+    /* On the network core like the rest (W20): they stand down while the
+     * project owns the bus (W5). */
+    xTaskCreatePinnedToCore(can_rx_task, "can_rx_task", 1024*3, (void*)AF_INET, 5, NULL, BOARD_CORE_NET);
+    xTaskCreatePinnedToCore(can_tx_task, "can_tx_task", 1024*3, (void*)AF_INET, 5, NULL, BOARD_CORE_NET);
 
     if(project_hardware_rev != WICAN_V210)
     {
@@ -831,7 +816,7 @@ void wican_start(void)
     	sleep_mode_init(0, 13.1f);
     }
 
-    gpio_set_level(PWR_LED_GPIO_NUM, 1);
+    wican_led(WICAN_LED_POWER, 1);
     
 
 	// xEventTask = xEventGroupCreate();
