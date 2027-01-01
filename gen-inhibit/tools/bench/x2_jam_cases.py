@@ -267,7 +267,27 @@ def judge_threshold(errs, samples, ph, n_cmd, interval_s, window_s=10.0,
 #   - a pulse neither witness saw is a short delivery: re-sent as before when nothing latched; if
 #     trip 6 latched there and err_n read 200 at the latch, the arm FAILs (both witnesses under 200
 #     events within 10 s and the device's own count at 200).
+# The gen-inhibit reviewer, 2026-12-31 (after bench run dc15): a pulse on the last bit of a frame's end
+# of frame is an error for the frame's sender only; a receiver accepts the frame and sends an overload
+# frame (CAN). So at such a pulse the device's count and a witness's count differ, and each is right:
+#   - a frame the PCAN sent: the PCAN reports a form error in the end of frame, the Kvaser nothing, and
+#     the device (a receiver, as the Kvaser is) need not count it. Whether the Kvaser shows the frame
+#     sent again is recorded, not required;
+#   - a frame the device sent: no witness sees an error, and the device may count one. This needs proof
+#     that the device saw the error: its frame is on the wire twice. Without it the pulse stays one that
+#     no witness saw (2026-12-17's rule).
+# The class of a pulse comes from the witnesses only, never from the device's count. count_bounds gives
+# the least and the most the device may count. Where 200 lies between them, the arm is judged on the
+# device's err_n (judge_bounds), and it is no proof that 200 events trip: at least one arm of the call
+# must have a least count of 200 (case_threshold).
 EVENT_W_S = 200e-6        # spec 7's event: every error within 200 us of its first (Q65)
+PCAN_FORM = 2             # the PCAN's error frame: its id is the error type, data[0] the direction
+PCAN_SENT = 0             # (0 the PCAN sent the frame), data[1] the SJA1000's segment code
+SEG_END_OF_FRAME = 0x1A
+DEVICE_END_S = 40e-6      # a pulse no witness saw, this near a frame the PCAN received: its end
+REPEAT_S = 300e-6         # a frame sent again after an error: the same id and data within this
+REPEAT_SLACK_S = 0.015    # the Kvaser's clock against the PCAN's, each mapped from its receipt times
+NO_MUST_TRIP = "no arm of this call had to trip"
 PCAN_CLOCK = "the PCAN witness's clock"
 PCAN_NONE = "no PCAN witness record"
 PCAN_THREAD = "the PCAN witness's thread"
@@ -318,10 +338,98 @@ def first_latch(samples, p0):
                  and s.get("abort_latched")), None)
 
 
-def judge_two(errs, pcan, samples, ph, n_cmd, interval_s, window_s=10.0, thread_void=None, cut=None):
+def repeats(wire):
+    """[(t, id)]: each frame of the Kvaser's wire [(t, id, hex)] whose id and data are on it again within
+    REPEAT_S, at its first time."""
+    last, out = {}, []
+    for t, i, h in sorted(tuple(x[:3]) for x in wire or []):
+        if (i, h) in last and t - last[(i, h)] <= REPEAT_S:
+            out.append((last[(i, h)], i))
+        last[(i, h)] = t
+    return out
+
+
+def count_bounds(tw, ep, pcan, fit, n_cmd, interval_s, wire=None):
+    """{"low", "high", "sender_only", "device_end", "unseen_unproven"}: the least and the most error
+    events the device may count for the pulses. wire: the Kvaser's frames [(t, id, hex)].
+    sender_only: [pulse (from 1), id of the frame the Kvaser shows twice there or None]: the pulses the
+    Kvaser missed and the PCAN reports as a form error in the end of frame of a frame it sent: seen, but
+    not required of the device. device_end: [pulse, id]: the pulses no witness saw that fell at the end
+    of a frame the PCAN received (within DEVICE_END_S of its stamp; the device's own, the only other
+    sender) where the PCAN received another within REPEAT_S and the Kvaser shows the same id and data
+    twice: the device may count them. unseen_unproven: every other pulse no witness saw. An unseen pulse
+    is placed only between the first and the last pulse of the train, both seen."""
+    again = repeats(wire)
+
+    def twice(t):
+        return next((i for r, i in again if abs(r - t) <= REPEAT_SLACK_S), None)
+    det = pcan.get("error_detail") or []
+    ends = []
+    for d in det:
+        b = bytes.fromhex(d[2])
+        if d[1] == PCAN_FORM and len(b) >= 2 and b[0] == PCAN_SENT and b[1] == SEG_END_OF_FRAME:
+            ends.append(WC.mapped(fit, d[3]))
+    times = tw["times"]
+    sender = [[k, twice(times[k - 1])] for k in tw["kvaser_missed"]
+              if any(abs(times[k - 1] - e) <= EVENT_W_S for e in ends)]
+    device, unproven = [], []
+    slots = [int(round((t - times[0]) / interval_s)) for t in times]
+    if slots and slots[-1] == n_cmd - 1 and len(ep) > 1:
+        at = [(int(round((t - times[0]) / interval_s)), t) for t in ep]
+        mk, mt = sum(k for k, _t in at) / len(at), sum(t for _k, t in at) / len(at)
+        slope = sum((k - mk) * (t - mt) for k, t in at) / sum((k - mk) ** 2 for k, _t in at)
+        bad = set(d[3] for d in det)
+        rx = sorted(WC.mapped(fit, p[2]) for p in pcan.get("points") or [] if p[2] not in bad)
+        for k in sorted(set(range(n_cmd)) - set(slots)):
+            t = mt + slope * (k - mk)
+            end = next((x for x in rx if abs(x - t) <= DEVICE_END_S), None)
+            pair = end is not None and any(0 < x - end <= REPEAT_S for x in rx)
+            if pair and twice(t) is not None:
+                device.append([k + 1, twice(t)])
+            else:
+                unproven.append(k + 1)
+    return {"low": tw["pulses"] - len(sender), "high": tw["pulses"] + len(device),
+            "sender_only": sender, "device_end": device, "unseen_unproven": unproven}
+
+
+def judge_bounds(pre, tw, samples, ph, n_cmd, interval_s, window_s, bounds, clock_slack_s=0.02):
+    """An arm whose bounds have 200 between them: trip 6 must latch if and only if the device's own err_n
+    reaches 200, and err_n must reach the least count. judge_threshold's checks on the time before the
+    pulses stand. err_n stops at 200 (spec 11), so a count over the most is not seen here."""
+    j = judge_threshold(pre + tw["times"], samples, ph, n_cmd, interval_s, window_s)
+    if j["verdict"] == "INCONCLUSIVE" and j["why"] != SHORT_WHY:
+        return j
+    p0 = ph["pulses_start"]
+    pages = [(t, s) for t, s in sorted(samples, key=lambda x: x[0]) if s is not None and p0 <= t <= ph["mode0_posted"]]
+    text = "the device may count %d to %d" % (bounds["low"], bounds["high"])
+    lat = first_latch(samples, p0)
+    j = {k: v for k, v in j.items() if k not in ("verdict", "why", "expect_trip6")}
+    if lat is not None:
+        j.update(latched_reason=lat[1].get("abort_reason"), latched_seen_rel_pulses_s=round(lat[0] - p0, 3))
+        if TRIP6_TEXT not in (lat[1].get("abort_reason") or ""):
+            return dict(j, verdict="FINDING", why="another trip latched: %r" % lat[1].get("abort_reason"))
+    if not pages or any(not isinstance(s.get("err_n"), int) for _t, s in pages):
+        return dict(j, verdict="INCONCLUSIVE", why="%s: %s and a page has no err_n, not judged" % (SHORT_WHY, text))
+    peak = max(s["err_n"] for _t, s in pages)
+    j["err_n_peak"] = peak
+    if peak < bounds["low"]:
+        return dict(j, verdict="FAIL", why="%s, and err_n reached %d" % (text, peak))
+    if lat is not None and lat[1]["err_n"] < TRIP6_N:
+        return dict(j, verdict="FAIL", why="trip 6 latched at err_n %d (%s)" % (lat[1]["err_n"], text))
+    at = next((t for t, s in pages if s["err_n"] >= TRIP6_N), None)
+    if at is not None:
+        due = at + TRIP6_RECORD_S + clock_slack_s
+        if lat is None or any((s.get("req_start") or t) >= due for t, s in pages if t < lat[0]):
+            return dict(j, verdict="FAIL", why="err_n reached %d and trip 6 did not latch within %.1f s (%s)" % (
+                TRIP6_N, TRIP6_RECORD_S, text))
+    return dict(j, verdict="PASS", why="(%s; err_n %d, %s)" % (text, peak, "no trip" if lat is None else "trip 6"))
+
+
+def judge_two(errs, pcan, samples, ph, n_cmd, interval_s, window_s=10.0, thread_void=None, cut=None, wire=None):
     """B6 on two witnesses (the gen-inhibit reviewer, 2026-12-17). errs: the Kvaser's error-frame
     times; pcan: the PCAN witness's record (pcan_errs) or None; thread_void: why the PCAN's read
-    loop died, or None; cut: judged_errs's cut for --judge-first, applied to the PCAN too.
+    loop died, or None; cut: judged_errs's cut for --judge-first, applied to the PCAN too; wire: the
+    Kvaser's frames [(t, id, hex)], for count_bounds.
     Before the pulses judge_threshold's own checks read the Kvaser as before; from 0.3 s before
     them both witnesses' events, as two_witness's pulses."""
     if pcan is None:
@@ -349,6 +457,10 @@ def judge_two(errs, pcan, samples, ph, n_cmd, interval_s, window_s=10.0, thread_
     if not tw["at_most_one_each"]:
         return dict(out, verdict="INCONCLUSIVE",
                     why="%s (a pulse gave more than one error event at a witness)" % SHORT_WHY)
+    out["count_bounds"] = b = count_bounds(tw, ep, pcan, fit, n_cmd, interval_s, wire)
+    out["must_trip"] = b["low"] >= TRIP6_N
+    if b["low"] < TRIP6_N <= b["high"]:
+        return dict(judge_bounds([t for t in errs if t < lo], tw, samples, ph, n_cmd, interval_s, window_s, b), **out)
     j = judge_threshold([t for t in errs if t < lo] + tw["times"], samples, ph, n_cmd, interval_s, window_s)
     j = dict(j, **out)
     if not (j.get("verdict") == "INCONCLUSIVE" and j.get("why") == SHORT_WHY) or lat is None:
@@ -1437,6 +1549,16 @@ def livetrain_lines(k, arm, ph):
             0 if stop is None else sum(1 for x in arm["wire"] if x[0] > stop + 1.0))]
 
 
+def lacks_must_trip(arms):
+    """True when an arm was judged by the bounds on the device's count (judge_bounds), no arm of the
+    call had to trip, and none failed."""
+    js = [x.get("judge") or {} for x in arms]
+    edge = [j for j in js if (j.get("count_bounds") or {"low": 0, "high": 0})["low"] < TRIP6_N
+            <= (j.get("count_bounds") or {"high": 0})["high"]]
+    return bool(edge) and not any(j.get("must_trip") and j.get("verdict") == "PASS" for j in js) \
+        and not any(j.get("verdict") in ("FAIL", "FINDING") for j in js)
+
+
 def case_threshold(a, rec, con, wit):
     rec["window_semantics"] = ("spec 7 (user, 2026-10-08): sliding, inclusive at "
                                "10.0 s; the edge itself is judged on the host (the "
@@ -1455,8 +1577,12 @@ def case_threshold(a, rec, con, wit):
     resend = getattr(a, "resend_short", 0) or 0
     rec["resend_short"] = resend
     rec["short_arms"] = []
+    # On two witnesses, at least one arm must have had to trip (count_bounds' least count 200;
+    # 2026-12-31): while none has, and no arm failed, up to --resend-short more arms are run. If none
+    # has by the last one, that arm is INCONCLUSIVE.
+    rec["arms_added"] = 0
     k, tries = 0, 0
-    while k < a.arms:
+    while k < a.arms + rec["arms_added"]:
         pre_reset = reset_wican_to_off() if a.reset_wican else None
         if pre_reset is not None and not pre_reset["ok"]:
             arm = {"k": k, "wican_reset_before": pre_reset,
@@ -1499,7 +1625,7 @@ def case_threshold(a, rec, con, wit):
             cut = ph["pulses_start"] + (a.judge_first - 0.5) * iv if a.judge_first else None
             arm["judge"] = judge_two(judged_errs(errs, ph["pulses_start"], iv, a.judge_first),
                                      arm.get("pcan_witness_raw"), arm["samples"], ph, jf, iv,
-                                     thread_void=arm.get("pcan_witness_void"), cut=cut)
+                                     thread_void=arm.get("pcan_witness_void"), cut=cut, wire=arm["wire"])
         else:
             arm["judge"] = judge_threshold(judged_errs(errs, ph["pulses_start"], iv, a.judge_first),
                                            arm["samples"], ph, jf, iv)
@@ -1530,6 +1656,11 @@ def case_threshold(a, rec, con, wit):
             continue
         if tries:
             arm["after_short_tries"] = tries
+        if k + 1 == a.arms + rec["arms_added"] and lacks_must_trip(rec["arms"]):
+            if rec["arms_added"] < resend:
+                rec["arms_added"] += 1
+            elif j["verdict"] == "PASS":
+                arm["judge"] = j = dict(j, verdict="INCONCLUSIVE", why="%s: %s %s" % (SHORT_WHY, NO_MUST_TRIP, j["why"]))
         print("arm %d (replay %s/s): %s %s | per pulse %s | bus_error deltas %s | max in window %s | latch %s %s%s" % (
             k, arm.get("replay_0x051_per_s_device_off"), j.get("verdict"), j.get("why"),
             (j.get("per_pulse") or {}).get("per_pulse"),
@@ -1543,6 +1674,11 @@ def case_threshold(a, rec, con, wit):
                       tw["kvaser_events"], tw["pcan_events"], tw["pulses"], jf, tw["kvaser_missed"][:12],
                       tw["pcan_missed"][:12], j.get("err_n_at_latch"), j.get("err_n_before_latch"),
                       (j.get("pcan_fit") or {}).get("slope_ppm"), (j.get("pcan_fit") or {}).get("n")))
+            b = j.get("count_bounds")
+            if b:
+                print("  the device may count %d to %d: an error for the PCAN only at [pulse, id sent twice] %s, for the "
+                      "device only at %s, at no witness and not proven %s" % (
+                          b["low"], b["high"], b["sender_only"], b["device_end"], b["unseen_unproven"]))
         if a.judge_first and arm.get("all_pulses"):
             print("  all %d pulses: per pulse %s | bus_error deltas %s" % (
                 a.n, arm["all_pulses"]["per_pulse"], arm["all_pulses"]["bus_error_delta_per_pulse"]))
@@ -1573,6 +1709,8 @@ def case_threshold(a, rec, con, wit):
         k, tries = k + 1, 0
     if resend:
         print("short arms re-sent in this call: %d" % len(rec["short_arms"]))
+    if rec["arms_added"]:
+        print("arms added because none had to trip: %d" % rec["arms_added"])
     if getattr(a, "stop_over_counts", None) is not None:
         rec["over_count_pulses"] = sum(len((x.get("ecc") or {}).get("overcounts") or []) for x in rec["arms"])
         print("over-count pulses in this call: %d" % rec["over_count_pulses"])
