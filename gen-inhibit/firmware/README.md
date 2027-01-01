@@ -265,6 +265,26 @@ Not from upstream:
   `main/gi_engmon_diag_table.c`. `-DEM_CAP_ZERO_RPM=2300` moves the zero point of
   its torque cap (M6.3): the variant `pro_engmon23`, whose name carries
   `_em_z23`. A WiCAN OBD build with the switch stops.
+
+  `pro_engmon_*` (from 2026-12-31) are the Pro's test images with both modules
+  (spec 12.4 "Per board", user Q166). Each is the `pro_*` variant of the same
+  name with `GI_ENGINE_MONITOR=1` added: `pro_engmon_rt`, `pro_engmon_rxq`,
+  `pro_engmon_flt`, `pro_engmon_autoarm`, `pro_engmon_forceinh`,
+  `pro_engmon_abortwin`, `pro_engmon_abortarb` and `pro_engmon_meas`; and with
+  one core, `pro_engmon_uni`, `pro_engmon_uni_rxq` and `pro_engmon_uni_txabort`.
+  - Each two-core test image differs from `pro_engmon` by its own switch only.
+  - `pro_engmon_uni` differs from `pro_engmon` by `GI_ONE_CORE` only, and
+    `pro_engmon_uni_rxq` from `pro_engmon_rxq` by the same.
+  - `pro_engmon_uni_txabort` differs from `pro_engmon_uni` by its own switch
+    only. It has one core for the reason given above for `pro_uni_txabort`.
+  - The names carry `_em`, and then the marks of the `pro_*` image.
+    `pro_engmon_rxq`, `pro_engmon_abortwin`, `pro_engmon_forceinh` and
+    `pro_engmon_meas` have the file name of `pro_engmon`, as `pro_rxq` has that
+    of `pro_man`. Only the build folder tells them apart.
+
+  The `pro_*` images without the module stay: the refusal proof (spec 12.3
+  item 3) compares them with `pro_man`. `pro_errtime` and `pro_uni_meas` have no
+  partner with the module. None of these is for the truck.
 - `vtrux_checks.json`: the project's data for the shared build checks, the
   tester's.
 - `sdkconfig.log_info`: info-level logging, layered over `sdkconfig` for

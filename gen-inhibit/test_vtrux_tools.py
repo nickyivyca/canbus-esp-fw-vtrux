@@ -385,7 +385,9 @@ class Launcher(unittest.TestCase):
 # user Q188), pro_engmon, the first with the engine monitor module; (user
 # Q199) abortarb and pro_abortarb, whose first abort of each frame waits for the
 # arbitration field (vtrux/twai_port T23); and pro_engmon23, pro_engmon with the
-# zero point of its torque cap at 2300 rpm.
+# zero point of its torque cap at 2300 rpm; from 2026-12-31 (gen-inhibit
+# reviewer, spec 12.4 "Per board", user Q166), pro_engmon_*: the Pro's test
+# images with both modules, each the pro_* of that name with the module added.
 VARIANTS = {
     "man": {},
     "man2": {},
@@ -435,6 +437,29 @@ VARIANTS = {
                     "GI_INSTRUMENT_RXQ": "1"},
     "pro_uni_txabort": {"GI_BOARD": "wican_pro", "GI_ONE_CORE": "1",
                         "TWAI_PORT_TXABORT_PROBE": "1"},
+    "pro_engmon_rt": {"GI_BOARD": "wican_pro", "GI_ENGINE_MONITOR": "1",
+                      "RESTART_GUARD_TEST": "1"},
+    "pro_engmon_rxq": {"GI_BOARD": "wican_pro", "GI_ENGINE_MONITOR": "1",
+                       "GI_INSTRUMENT_RXQ": "1"},
+    "pro_engmon_flt": {"GI_BOARD": "wican_pro", "GI_ENGINE_MONITOR": "1",
+                       "OTA_HEALTH_FAULT_INJECT": "1"},
+    "pro_engmon_autoarm": {"GI_BOARD": "wican_pro", "GI_ENGINE_MONITOR": "1",
+                           "GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_INHIBIT"},
+    "pro_engmon_forceinh": {"GI_BOARD": "wican_pro", "GI_ENGINE_MONITOR": "1",
+                            "GI_FORCE_INHIBIT": "1"},
+    "pro_engmon_abortwin": {"GI_BOARD": "wican_pro", "GI_ENGINE_MONITOR": "1",
+                            "GI_INSTRUMENT_ABORTWIN": "1"},
+    "pro_engmon_abortarb": {"GI_BOARD": "wican_pro", "GI_ENGINE_MONITOR": "1",
+                            "TWAI_PORT_ABORT_IN_ARBITRATION": "1"},
+    "pro_engmon_meas": {"GI_BOARD": "wican_pro", "GI_ENGINE_MONITOR": "1",
+                        "GI_INSTRUMENT_BENCH": "1"},
+    "pro_engmon_uni": {"GI_BOARD": "wican_pro", "GI_ENGINE_MONITOR": "1",
+                       "GI_ONE_CORE": "1"},
+    "pro_engmon_uni_rxq": {"GI_BOARD": "wican_pro", "GI_ENGINE_MONITOR": "1",
+                           "GI_ONE_CORE": "1", "GI_INSTRUMENT_RXQ": "1"},
+    "pro_engmon_uni_txabort": {"GI_BOARD": "wican_pro",
+                               "GI_ENGINE_MONITOR": "1", "GI_ONE_CORE": "1",
+                               "TWAI_PORT_TXABORT_PROBE": "1"},
 }
 
 # Run with -B in a child: the pinned tooling's devbuild.build() on the real
