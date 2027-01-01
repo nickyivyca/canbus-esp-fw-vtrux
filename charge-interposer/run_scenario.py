@@ -486,6 +486,10 @@ def hold_follows_loads(band=(2.6, 3.3), settle_s=120.0, drop_exempt_s=2.0):
          (inclusive) of the drop or the step before it
          (_walk_down_window); a fall in bcm_chg_max keeps its 2 s. And one
          count of bcm_ibat over chg_max passes (IBAT_COUNT_A, 0.025 A);
+         Spec e5e29ccb0e0a4488 (user, 2026-12-31) counts that walk-down
+         from "the first 0x410 that shows the drop" (_drop_shown_at): a
+         hold or an up step before it ends nothing, and the first down step
+         is timed from it. The exemption still opens at the drop;
       2. "the setpoint moves only in 0.1 A steps, at least 0.28 s apart,
          or by a clamp to the EVSE cap (5.2), and is never 0 A" (96dd3703;
          0.28 s from dfc11cbb, HOLD_STEP_GAP_MS): every page 01 sent to the
@@ -591,23 +595,50 @@ HOLD_STEP_GAP_MS = 280
 WALK_LEAD_MS = 10
 
 
-def _walk_down_window(sp, drop):
-    """-> (start, end, why): spec 826925f4's exemption after an injected
-    load drop at `drop` (trace ms), read per the reviewer's 2026-10-13
-    rulings: from the drop until the first page-01 frame on which the
-    setpoint HOLDS or STEPS UP (that frame is judged, not exempt), or until
-    no down step has come within WALK_STEP_MS of the drop or of the step
-    before it (a gap of exactly WALK_STEP_MS still counts). `sp` is the
-    hold's page-01 series [(t_ms, A)]."""
-    i = bisect.bisect_right([t for t, _a in sp], drop)
+def _drop_shown_at(ibat, drop):
+    """-> the time of the first 0x410 that shows an injected load drop at
+    `drop` (trace ms): the first whose bcm_ibat is at least IBAT_STEP_A
+    above the 0x410 before it, from WALK_LEAD_MS before the drop to
+    IBAT_STEP_WINDOW_MS after it. `drop` itself if there is none: the
+    cross-check (_aux_steps_on_trace) then found the rise before the drop,
+    so no later 0x410 is waited for."""
+    ib = sorted(ibat)
+    for (_ta, a), (t, b) in zip(ib, ib[1:]):
+        if t > drop + IBAT_STEP_WINDOW_MS:
+            break
+        if t >= drop - WALK_LEAD_MS and b - a >= IBAT_STEP_A - 1e-6:
+            return t
+    return drop
+
+
+def _walk_down_window(sp, drop, shown, ages=None):
+    """-> (start, end, why): spec 9's exemption after an injected load drop
+    at `drop` (trace ms), which the 0x410 at `shown` is the first to show
+    (_drop_shown_at): from the drop until the first page-01 frame AFTER
+    that 0x410 on which the setpoint HOLDS or STEPS UP (that frame is
+    judged, not exempt), or until no down step has come within WALK_STEP_MS
+    of that 0x410 or of the step before it (a gap of exactly WALK_STEP_MS
+    still counts) (826925f4 and the reviewer's rulings, 2026-10-13; counted
+    from that 0x410, not from the drop: user, 2026-12-31). A frame before
+    it ends nothing: the core has not been told of the drop yet.
+
+    `sp` is the hold's page-01 series [(t_ms, A)]. `ages` is the series'
+    age410: a page 01 in the same ms as that 0x410 is after it only if its
+    newest 0x410 is 0 ms old. Without `ages` (a wire record) the order
+    inside one ms is not known, and such a page ends nothing."""
+    ages = dict(ages or [])
+    i = bisect.bisect_right([t for t, _a in sp], shown)
+    if i and sp[i - 1][0] == shown and ages.get(shown) == 0:
+        i -= 1
     prev = sp[i - 1][1] if i else None
-    last = drop
+    last = shown
     for t, a in sp[i:]:
         if t - last > WALK_STEP_MS:
             return (drop, last + WALK_STEP_MS + 1,
                     "no down step within %.1f s of the %s"
                     % (WALK_STEP_MS / 1000.0,
-                       "drop" if last == drop else "last step"))
+                       "first 0x410 that shows the drop" if last == shown
+                       else "last step"))
         if prev is not None and a < prev - 0.025:
             last = t
         elif prev is not None and a > prev + 0.025:
@@ -683,7 +714,8 @@ def hold_series_from_trace(trace_path):
               what clause 2's clamp is judged against (spec 96dd3703)
       age410  [(t_ms, ms)] at each `sp` frame, how long before it the
               newest 0x410 came: recorded beside the verdict at each load
-              step (_ages_at_steps), and judged by nothing here
+              step (_ages_at_steps), and the order of a page 01 and a 0x410
+              in the same ms (_walk_down_window)
       t_last  the trace's last time"""
     import machine as M                 # local: run_scenario stays light
     import protocol as P
@@ -772,7 +804,7 @@ def _hold_follows_loads(series, veh_text, band=(2.6, 3.3), settle_s=120.0,
                         _entry_grace=True, _clamp_step=True,
                         _wire_anchor=True, _one_count=True,
                         _walk_down=True, _step_gap_ms=HOLD_STEP_GAP_MS,
-                        _walk_lead=True):
+                        _walk_lead=True, _from_shown=True):
     """-> (ok, why). See hold_follows_loads(). `_step_gap_ms` is clause
     2's cadence (300 = the rule before dfc11cbb). The underscored switches
     exist only for test_scorer_wiring's can-fail: False is the rule before
@@ -784,7 +816,9 @@ def _hold_follows_loads(series, veh_text, band=(2.6, 3.3), settle_s=120.0,
     826925f4 (clause 1 with no tolerance: one bcm_ibat count over fails;
     a load drop exempting a fixed 2 s rather than its walk-down), and
     before the user's 2026-10-23 ruling (`_walk_lead` False: the walk-down
-    opens at the placed drop itself, not WALK_LEAD_MS before it)."""
+    opens at the placed drop itself, not WALK_LEAD_MS before it), and
+    before the user's 2026-12-31 ruling (`_from_shown` False: the walk-down
+    counted from the drop, not from the first 0x410 that shows it)."""
     if series is None:
         return (False, "no flight trace -- the hold cannot be judged (a "
                        "board run has none)")
@@ -811,7 +845,8 @@ def _hold_follows_loads(series, veh_text, band=(2.6, 3.3), settle_s=120.0,
         return any(a <= t <= b for a, b in series["hold"])
 
     # 1. pack current vs permission, exempting each injected load drop's
-    # walk-down (spec 826925f4; before it, 2 s) and 2 s after (spec
+    # walk-down (spec 826925f4; before it, 2 s; counted from the first 0x410
+    # that shows the drop: user, 2026-12-31) and 2 s after (spec
     # 75b154da) each fall in bcm_chg_max: the frame where the value goes
     # below the one before it, not every frame of the lower value, so a
     # pack held above a fallen chg_max past 2 s still fails
@@ -824,11 +859,14 @@ def _hold_follows_loads(series, veh_text, band=(2.6, 3.3), settle_s=120.0,
     # WALK_LEAD_MS before the placed drop (user, 2026-10-23)
     lead = WALK_LEAD_MS if _walk_lead else 0
     if _walk_down:
-        walks = [_walk_down_window(series["sp"], d) for d in drops]
+        shown = [_drop_shown_at(series["ibat"], d) if _from_shown else d
+                 for d in drops]
+        walks = [_walk_down_window(series["sp"], d, s, series.get("age410"))
+                 for d, s in zip(drops, shown)]
         exempt = [(f, f + drop_exempt_s * 1000) for f in falls] + \
             [(a - lead, b - 1) for a, b, _w in walks]
     else:
-        walks = []
+        walks = shown = []
         exempt = [(d, d + drop_exempt_s * 1000) for d in drops + falls]
     # spec 05999682 (user, 2026-10-12, reading A): every frame within 30 s
     # of a hold's entry is exempt, however soon the walk-down ends
@@ -856,9 +894,10 @@ def _hold_follows_loads(series, veh_text, band=(2.6, 3.3), settle_s=120.0,
     where = ("a load drop's walk-down or %.0f s of a chg_max fall"
              % drop_exempt_s if _walk_down else
              "%.0f s of a load drop or a chg_max fall" % drop_exempt_s)
-    walked = "".join("; the walk-down after the drop at t=%.1f s ended at "
-                     "t=%.1f s (%s)" % (a / 1000.0, b / 1000.0, w)
-                     for a, b, w in walks)
+    walked = "".join("; the walk-down after the drop at t=%.1f s (the first "
+                     "0x410 that shows it: %+d ms) ended at t=%.1f s (%s)"
+                     % (a / 1000.0, s - a, b / 1000.0, w)
+                     for (a, b, w), s in zip(walks, shown))
     if over:
         probs.append("1: pack current above bcm_chg_max%s outside %s%s on %d "
                      "0x410 frame(s), first at t=%.1f s, by up to %.3f A%s"
