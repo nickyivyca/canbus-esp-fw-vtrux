@@ -34,8 +34,8 @@ def main():
     v = lambda p, b="wican_pro": S.judge(p, b)[0]     # noqa: E731
     check("the Pro at 200 us: PASS", v(pages(200)) == "PASS")
     check("the Pro at 201 us: FAIL", v(pages(201)) == "FAIL")
-    check("the OBD at 50 us: PASS, at 51 us: FAIL", (v(pages(50), "wican_v3"), v(pages(51), "wican_v3")) == ("PASS", "FAIL"))
-    check("100 us is over the OBD's limit and not over the Pro's", (v(pages(100), "wican_v3"), v(pages(100))) == ("FAIL", "PASS"))
+    check("the OBD at 100 us: PASS, at 101 us: FAIL", (v(pages(100), "wican_v3"), v(pages(101), "wican_v3")) == ("PASS", "FAIL"))
+    check("150 us is over the OBD's limit and not over the Pro's", (v(pages(150), "wican_v3"), v(pages(150))) == ("FAIL", "PASS"))
     got = S.judge(pages(190, 260, 900, n=300), "wican_pro")
     check("the median is judged, not the shortest: 190, 260 and 900 us on the Pro FAIL, and all are recorded",
           got[0] == "FAIL" and (got[2]["shortest_us"], got[2]["median_us"], got[2]["longest_us"], got[2]["snapshot_us_max"]) == (190, 260, 900, 300), got)
@@ -58,13 +58,13 @@ def main():
             n[0] += 1
             if n[0] == 5:
                 raise OSError("no route")
-            return {"mode": 3, "elf_sha256": "ab" * 32, "snapshot_us": 60 + n[0] % 3, "snapshot_us_max": 110, "uptime_ms": n[0]}
+            return {"mode": 3, "elf_sha256": "ab" * 32, "snapshot_us": 120 + n[0] % 3, "snapshot_us_max": 170, "uptime_ms": n[0]}
         page_state.read_page = read
         f = os.path.join(d, "r.json")
         rc = S.main(["--out", f, "--pages", "101"])
         rec = json.load(open(f))
         check("a run: 100 copies, one failed read recorded, PASS, exit 0",
-              rc == 0 and len(rec["pages"]) == 100 and len(rec["errors"]) == 1 and rec["verdict"] == "PASS" and rec["figures"]["shortest_us"] == 60, rec["why"])
+              rc == 0 and len(rec["pages"]) == 100 and len(rec["errors"]) == 1 and rec["verdict"] == "PASS" and rec["figures"]["shortest_us"] == 120, rec["why"])
         check("--judge a saved run: the same verdict", S.main(["--judge", f]) == 0)
         os.environ["GI_WICAN_BOARD"] = "wican_v3"
         check("--judge a record of the other board is refused", S.main(["--judge", f]) == 2)
@@ -82,8 +82,9 @@ def main():
 
 
 MUTANTS = [
-    ("the OBD's limit for both", '"wican_pro": 200}', '"wican_pro": 50}'),
-    ("the Pro's limit for both", '"wican_v3": 50,', '"wican_v3": 200,'),
+    ("the OBD's limit for both", '"wican_pro": 200}', '"wican_pro": 100}'),
+    ("the Pro's limit for both", '"wican_v3": 100,', '"wican_v3": 200,'),
+    ("the OBD's old limit", '"wican_v3": 100,', '"wican_v3": 50,'),
     ("the shortest judged", 'if fig["median_us"] <= limit', 'if min(got) <= limit'),
     ("the longest judged", 'if fig["median_us"] <= limit', 'if max(got) <= limit'),
     ("under the limit only", 'if fig["median_us"] <= limit', 'if fig["median_us"] < limit'),

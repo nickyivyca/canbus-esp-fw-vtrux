@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Spec 11, "A status reading is one snapshot": how long the worker's copy takes. When nothing
-interrupts it, a copy must take at most 50 us on the WiCAN OBD and at most 200 us on the WiCAN Pro
-(the Pro's: user, 2026-12-30, Q194). Gen-inhibit tester, 2026-12-30.
+interrupts it, a copy must take at most 100 us on the WiCAN OBD (user, 2026-12-31, Q212; it was 50 us)
+and at most 200 us on the WiCAN Pro (user, 2026-12-30, Q194). Gen-inhibit tester, 2026-12-30.
 
     GI_WICAN_BOARD=<board> python3.13 -B snapshot_time.py --out <file.json> [--pages 200]
     GI_WICAN_BOARD=<board> python3.13 -B snapshot_time.py --judge <file.json>
@@ -30,7 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gi_board  # noqa: E402
 
-LIMIT_US = {"wican_v3": 50, "wican_pro": 200}       # spec 11
+LIMIT_US = {"wican_v3": 100, "wican_pro": 200}      # spec 11 (Q212, Q194)
 MIN_COPIES = 100
 
 
