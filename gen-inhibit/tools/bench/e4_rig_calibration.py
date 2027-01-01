@@ -137,8 +137,12 @@ E4_TRUCK_FPS = 2250.0
 # keeps up sees all of it, and one whose queue is overflowing loses its share of
 # these too. So the foreign count is carried through every arm and compared
 # against the rate measured while the segment was otherwise idle.
+#
+# 0x7F9 (schema 5) and the engine monitor's 0x7FA and 0x7FB (M8.3) were added on
+# 2026-12-31: until then a frame of 0x7F9 was counted with the stimulus.
 FOREIGN_IDS = frozenset((0x7F1, 0x7F2, 0x7F3, 0x7F4,
-                         0x7F5, 0x7F6, 0x7F7, 0x7F8))
+                         0x7F5, 0x7F6, 0x7F7, 0x7F8,
+                         0x7F9, 0x7FA, 0x7FB))
 
 
 def open_buses(need_tx):

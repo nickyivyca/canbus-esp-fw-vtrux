@@ -29,7 +29,7 @@ import gi_diag  # noqa: E402  the diag DBC from git, by schema byte (toolkit ite
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-WICAN_IDS = (0x7F0, 0x7F1, 0x7F2, 0x7F3, 0x7F8, 0x7F9)
+WICAN_IDS = (0x7F0, 0x7F1, 0x7F2, 0x7F3, 0x7F8, 0x7F9, 0x7FA, 0x7FB)    # the last two: an image with the engine monitor (M8.3)
 SILENT_BY_S = 1.0
 
 

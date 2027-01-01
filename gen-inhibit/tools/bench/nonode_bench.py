@@ -161,7 +161,8 @@ DBC = gi_paths.vehicle_dbc("epri-pt-bus.dbc")
 VCM_ID, KEY_ID = 0x051, 0x592
 import witness_clock as WC  # noqa: E402  the PCAN's stamps, mapped (condition 5, 2026-11-18)
 import burst_measures as BM  # noqa: E402  the close on those stamps (condition 5, 2026-11-18)
-DEVICE_IDS = {0x051, 0x7F0, 0x7F1, 0x7F2, 0x7F3, 0x7F8, 0x7F9}   # vtrux-wican-diag.dbc and the inhibit
+# vtrux-wican-diag.dbc, the inhibit, and the engine monitor's two (vtrux-engmon-diag.dbc, M8.3)
+DEVICE_IDS = {0x051, 0x7F0, 0x7F1, 0x7F2, 0x7F3, 0x7F8, 0x7F9, 0x7FA, 0x7FB}
 DIAG_IDS = DEVICE_IDS - {0x051}
 BIT_US = 2.0                    # 500 kbit/s
 LATCH_MAX_S = 0.7               # 12.4 row (corrected 2026-10-20, user)
