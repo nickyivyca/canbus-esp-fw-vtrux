@@ -65,7 +65,12 @@ class Loop(object):
                  cutoff_ilim_delay=155.0, p12_w=P12_MAIN_W, models=None,
                  dwells=None):
         """models: the behaviours to switch on, any of MODELS (all of them:
-        MODELS; none: ()); None: SIM_DEFAULTS."""
+        MODELS; none: ()); None: SIM_DEFAULTS.
+
+        vcm_start_s: when the VCM commands CHARGER with the flow bit on. On the
+        truck that is 9.1 s after the BMS's first frame, 3 s after the contactors
+        have closed. The default keeps the sessions short: the charger is then in
+        state 12 before they close, which only fid-bms-closing looks at."""
         models = SIM_DEFAULTS if models is None else models
         bad = set(models) - set(MODELS)
         if bad:

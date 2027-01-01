@@ -66,6 +66,35 @@ def wrap(cls, name, make):
     return lambda: setattr(cls, name, orig)
 
 
+def _closed_at_once(_orig):
+    """The BMS until 2026-12-29: the contactors closed from its first frame."""
+    def f(self, _t):
+        if self.hvil and not self.epo and self.mainc_stat != BMS.MAINC_SHUTDOWN:
+            self.mainc_stat = 11
+    return f
+
+
+def _close_once_only(orig):
+    return lambda self, t: None if self.booted else orig(self, t)
+
+
+def _bits_410(mask, value, when=lambda self: True):
+    """0x410's first byte with these bits at that value, while when(self)."""
+    def make(orig):
+        def f(self):
+            out = orig(self)
+            if when(self):
+                d = out[0x410]
+                out[0x410] = bytes((d[0] & ~mask | value,)) + d[1:]
+            return out
+        return f
+    return make
+
+
+_chgc_on = _bits_410(0xC0, 0x40)
+_chgc_after_epo = _bits_410(0xC0, 0x40, lambda self: self.epo)
+
+
 def _values_0_5(orig):
     def f(self):
         v = orig(self)
@@ -360,8 +389,7 @@ MUTANTS = [
     ("HV", "every ending as a handle pull",
      lambda: setattrs(CC, HVIL_AFTER_DROP_BY_SOURCE={})),
     ("HV", "a handle pull as a charger's stop", lambda: _hvil({11: 0.88})),
-    ("HV", "source 3 as source 14", lambda: _hvil({3: 0.5})),
-    ("HV", "source 14 as source 3", lambda: _hvil({14: 0.88})),
+    ("HV", "source 3 after 0.5 s", lambda: _hvil({3: 0.5})),
     ("HV", "source 4 as a handle pull", lambda: _hvil({4: 0.03})),
     ("HV", "HVIL never opens", lambda: _hvil({3: 1e9})),
     ("HV", "EPO after the STAND_BY", lambda: wrap(BMS.BMS, "update",
@@ -453,7 +481,7 @@ MUTANTS = [
     ("ER", "a pull: 2 s", lambda: _react({11: 2.0})),
     ("ER", "a pull: 0.3 s", lambda: _react({11: 0.3})),
     ("ER", "no reaction to a pull", lambda: _react({11: 1e9})),
-    ("ER", "source 3 as source 14", lambda: _react({3: 2.9})),
+    ("ER", "source 3: 2.9 s", lambda: _react({3: 2.9})),
     ("ER", "source 3 at once", lambda: _react({3: 0.0})),
     ("ER", "the dips end the charge",
      lambda: wrap(CC.ChargeControl, "on_charger", _dips_as_faults)),
@@ -512,6 +540,33 @@ MUTANTS = [
      lambda: setattrs(CC, ROTATION_PERIOD=0.050055)),
     ("BP", "no 0x440", lambda: wrap(BMS.BMS, "frames", lambda o: lambda self: {
         k: x for k, x in o(self).items() if k != 0x440})),
+    # BC: the BMS as it was until 2026-12-29, and a wrong closing of each kind
+    ("BC", "closed from the wake, two frames with the fill value",
+     lambda: both(wrap(BMS.BMS, "_close", _closed_at_once),
+                  setattrs(BMS, WAKE_FILL_VMAX_S=0.064))),
+    ("BC", "closed by the HVIL line alone", lambda: setattrs(BMS, CLOSE_AFTER_READY_S=-9.0)),
+    ("BC", "as at a key-on, 1.17 s after the wake",
+     lambda: setattrs(BMS, CLOSE_AFTER_READY_S=-0.06)),
+    ("BC", "0.3 s late", lambda: setattrs(BMS, CLOSE_AFTER_READY_S=5.17)),
+    ("BC", "0.2 s early", lambda: setattrs(BMS, CLOSE_AFTER_READY_S=4.67)),
+    ("BC", "0x410's bcm_mainc_stat at 3, as until 2026-12-29",
+     lambda: wrap(BMS.BMS, "frames", _bits_410(0x30, 0x30))),
+    ("BC", "bcm_chgc_stat at 1 after EPO",
+     lambda: wrap(BMS.BMS, "frames", _chgc_after_epo)),
+    ("BC", "state 11", lambda: setattrs(BMS, CLOSE_STEPS=BMS.CLOSE_STEPS[:-1] + (
+        (0.80, 11),))),
+    ("BC", "no steps", lambda: setattrs(BMS, CLOSE_STEPS=((0.0, 12),))),
+    ("BC", "a precharge of 0.2 s", lambda: setattrs(BMS, CLOSE_STEPS=(
+        (0.0, 2), (0.15, 5), (0.25, 7), (0.45, 8), (0.60, 9), (0.80, 12)))),
+    ("BC", "closing as it should, two frames with the fill value",
+     lambda: setattrs(BMS, WAKE_FILL_VMAX_S=0.064)),
+    ("BC", "bcm_chgc_stat at 1 from the wake", lambda: wrap(BMS.BMS, "frames", _chgc_on)),
+    ("BC", "no closing after a boot", lambda: wrap(BMS.BMS, "_close", _close_once_only)),
+    ("BC", "a session 2 s after the replug, as until 2026-12-29",
+     lambda: setattrs(CC, RESTART_AFTER_WAKE_S=1.2)),
+    ("BC", "a session 5.9 s after the wake", lambda: setattrs(CC, RESTART_AFTER_WAKE_S=5.9)),
+    ("BC", "a session 11 s after the wake", lambda: setattrs(CC, RESTART_AFTER_WAKE_S=11.0)),
+    ("BC", "no session after the replug", lambda: setattrs(CC, RESTART_AFTER_WAKE_S=1e9)),
     # PK: the pack
     ("PK", "the knee needs 1.3 times the charge", lambda: _knee_stretched(1.3)),
     ("PK", "the knee needs 0.7 times the charge", lambda: _knee_stretched(0.7)),
@@ -523,7 +578,7 @@ MUTANTS = [
          self, *a, **dict(k, balance_model="absolute")))),
 ]
 BEHAVIOURS = ("B1", "B2a", "B2b", "B3", "AC", "FH", "CP", "HV", "WK", "PG",
-              "CD", "ER", "EC", "DP", "CE", "BP", "PK")
+              "CD", "ER", "EC", "DP", "CE", "BP", "BC", "PK")
 
 
 def judge(beh, ref):

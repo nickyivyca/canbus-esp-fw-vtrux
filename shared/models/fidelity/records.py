@@ -1,9 +1,10 @@
-"""The truck's figures that the checks FH, CP, HV, WK, CD, BP, ER, EC, DP, CE and PK
-read: the top of a charge, the end of a session, when the BMS calls a charge done, how
-often it sends, and what the VCM, the charger and the cells did at the events of a charge.
+"""The truck's figures that the checks FH, CP, HV, WK, CD, BP, BC, ER, EC, DP, CE and
+PK read: the top of a charge, the end of a session, when the BMS calls a charge done,
+how often it sends, how it closes the contactors, and what the VCM, the charger and the
+cells did at the events of a charge.
 
 They come from extracts of the truck's logged data that are in reverse-it (made
-from InfluxDB; those of WK, CD, BP, ER, EC, DP, CE and PK from the log archive), so
+from InfluxDB; those of WK, CD, BP, BC, ER, EC, DP, CE and PK from the log archive), so
 they are apart from reference.py's:
 
   loads/records.json   FH: the settled part of each full-charge hold: the
@@ -19,6 +20,8 @@ they are apart from reference.py's:
                        CD: the pack current around the BMS's charge-done flag,
                        in every stretch of a charge with little current
                        BP: events.bms_figures() of every pinned charge
+                       BC: events.closing_figures() of every wake at a plug-in and
+                       after a handle pull in the archive
   vcm/charge_records.json  VCM: events.vcm_figures() of every pinned charge (ER
                        and EC)
   charger/records.json CHG: events.charger_figures() of them (DP and CE)
@@ -60,10 +63,12 @@ TOPS = ARTIFACTS + "partstruck_top_of_charge_p2.txt"
 ENDINGS = ARTIFACTS + "interposer-review-2026-09-22/handle_pull_sequence.txt"
 WAKES = ARTIFACTS + "interposer-firmware/bms_wake_records.json"
 DONE = ARTIFACTS + "interposer-firmware/chg_done_records.json"
+CLOSING = ARTIFACTS + "interposer-firmware/bms_closing_records.json"
 TIMING = ARTIFACTS + "interposer-firmware/bms_frame_records.json"
 EVENTS = ARTIFACTS + "interposer-firmware/charge_events_records.json"
 CELLS = ARTIFACTS + "interposer-firmware/hold_cells_records.json"
-SOURCES = {"loads": (WINDOWS, SETPOINTS), "bms": (TOPS, ENDINGS, WAKES, DONE, TIMING),
+SOURCES = {"loads": (WINDOWS, SETPOINTS), "bms": (TOPS, ENDINGS, WAKES, DONE, TIMING,
+                                     CLOSING),
            "vcm/charge": (EVENTS,), "charger": (EVENTS,), "pack": (CELLS,)}
 
 SETTLE_S = 20 * 60
@@ -71,10 +76,11 @@ KNEE_V = (3.48, 3.52, 3.56, 3.58)   # PK: the steps of the weakest cell's voltag
 KNEE_FROM_V = 3.52       # PK: a hold counts if its cell was below this ...
 TAPERED_A = 1.0          # PK: ... once the current was below this
 BOOT_MAX_S = 5.0         # CD: a boot follows a silence of 0.8 to 1.0 s
+AFTER_STANDBY = "14"     # HV: the shutdownSource after the VCM's STAND_BY, no cause
 # switched off by a mutant in test_fidelity.py, which must then fail
 RULES = {"source_pin": True, "settled": True, "precharge": True,
          "once": True, "charges_only": True, "boots": True,
-         "tapered": True}
+         "tapered": True, "cause": True}
 
 
 def path_of(model):
@@ -187,7 +193,9 @@ def session_endings(text):
     contactors out of 11 and 12], ...]}, in s after the flow drop, sorted, the
     source as a string. A row that is there twice is
     one ending, read from a capture and from its own chunk. The ends of an
-    export are left out."""
+    export are left out, and so is the row with source 14. The charger shows 14 only
+    after the VCM's STAND_BY, so it is not the cause: that row is a start that failed,
+    with source 0, which is not modelled (user, 2026-12-31)."""
     out, seen = {}, set()
     for line in text.splitlines():
         m = re.match(r"\S+\s+([A-Z_]+)\s+[\d.]+ \|[^|]+\|([^|]+)\|\s*(\d+)\s*$",
@@ -196,6 +204,8 @@ def session_endings(text):
             continue
         seen.add(line)
         if m.group(1).startswith("EXPOR") and RULES["charges_only"]:
+            continue
+        if m.group(3) == AFTER_STANDBY and RULES["cause"]:
             continue
         three = m.group(2).split()
         if "-" not in three:
@@ -341,7 +351,12 @@ def make(model, texts):
     elif model == "pack":
         body = {"PK": {"holds": weakest_cell(json.loads(texts[CELLS]))}}
     else:
-        body = {"CP": {"tops": tops_of_charge(texts[TOPS])},
+        rows = json.loads(texts[CLOSING])
+        body = {"BC": dict(
+                    EV.closing_figures([r["wake"] for r in rows if "wake" in r]),
+                    chgc_off_s=sorted(r["chgc_off_s"] for r in rows
+                                      if r["kind"] == "ending")),
+                "CP": {"tops": tops_of_charge(texts[TOPS])},
                 "HV": {"endings_s": session_endings(texts[ENDINGS])},
                 "WK": wake_endings(json.loads(texts[WAKES])),
                 "CD": charge_done(json.loads(texts[DONE])),

@@ -34,6 +34,8 @@ It obeys the VCM's command frame, delivers current and reports its state.
   | a fault: state 15, source 3, flow bit still 1 | until source 14 | the same |
   | source 14 | 0.32 to 0.73 s after the VCM's STAND_BY, with state 15 or 33 | after 0.32 s, with 33 at a pull and 15 at a fault |
 
+  Source 14 is never the cause of an ending. It follows the VCM's STAND_BY at each.
+
 - **The pilot timer**, in minutes. It goes to 0 only after the VCM's STAND_BY (user,
   2026-10-08), 0.16 s after it in the model. Its frame comes every 1.0 s. On the
   truck the first 0 came 0.18 to 1.27 s after the STAND_BY, at pulls and at faults

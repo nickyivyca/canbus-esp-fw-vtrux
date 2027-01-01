@@ -27,6 +27,10 @@ bms_timing() is for the check BP, and has an extract of its own,
 interposer-firmware/bms_frame_records.json: the period of each of the BMS's frames,
 and how old the newest 0x410 is at each page 01 of the VCM's command.
 
+bms_wakes() is for the check BC, with interposer-firmware/bms_closing_records.json: at
+each wake of the BMS, how its contactors close and whether a fill value comes with
+them closed.
+
 vcm_figures() and charger_figures() turn the measures of some captures, or of a
 model's sessions, into the figures the checks compare.
 
@@ -61,12 +65,17 @@ BMS_IDS = (0x410, 0x411, 0x420, 0x430, 0x440)
 RUN = 20                # frames in a row: a period is the median run's
 PAGE_SETS = 6           # BMS periods in the time between two page 01s
 PAUSE_S = 0.4           # BP: the logger lost frames; page 01 comes every 0.3 s
+CONTACTORS, CELLS = 0x440, 0x430
+CLOSED = (11, 12)       # bcm_mainc_stat with the main contactors closed
+WAKE_GAP_S = 0.5        # the BMS was off: no 0x410 for this long
+FILL_V = 8.0            # bcm_cell_vmax reads 8.19 V until it has a value
 PAGE_LAG_S = 0.4        # a page 09 comes every 0.3 s, and 0x411 every 0.1 s at most
 
 RULES = {k: True for k in (
     "sort", "gap", "new_charge", "flow_on", "page_0", "first_12_seen",
     "after_standby", "below_first", "own_drop",
-    "once", "runs", "whole")}
+    "once", "runs", "whole", "wake_gap", "newest", "plug_in",
+    "open")}
 
 _PAGE = {"state": "BELINV_state", "source": "BELINV_shutdownSource",
          "plug": "BELINV_vehicleConnected", "evse": "BELINV_evseConnected",
@@ -439,6 +448,74 @@ def bms_timing(times, pages):
     return out
 
 
+def bms_wakes(frames):
+    """[one entry for each wake of the BMS], a wake being its first 0x410 or the first
+    after WAKE_GAP_S without one. In s from that frame, None where it did not come:
+      ready_s   the first frame with Ready
+      steps     0x440's states up to the first of CLOSED: [[s, state]]
+      chgc_s    the first 0x410 with bcm_chgc_stat at 1
+      chgc_epo  bcm_chgc_stat 0.1 s after bcm_epo came, or None without one
+      main2     the values of 0x410's own bcm_mainc_stat, of 2 bits
+      chg12_s   the charger's first status page with state 12
+      flow_s    the VCM's first command with the flow bit on
+      last_s    the last 0x440
+      fills     the 0x430 that carry the fill value, and fills_closed, those of them
+                whose newest 0x440 is one of CLOSED"""
+    out, w, last, state, epo_t = [], None, None, None, None
+    for t, arb, data in sorted(frames, key=lambda f: f[0]):
+        if len(data) < 8:
+            continue
+        data = bytes(data)
+        if arb == BMS:
+            if last is None or t - last >= WAKE_GAP_S and RULES["wake_gap"]:
+                w = {"t": t, "ready_s": None, "steps": [], "chgc_s": None,
+                     "chg12_s": None, "flow_s": None, "last_s": None, "fills": 0,
+                     "fills_closed": 0, "main2": [], "chgc_epo": None}
+                state, open_, epo_t = None, True, None
+                out.append(w)
+            last = t
+            d = wire.decode(wire.EPRI, arb, data)
+            for key, name in (("ready_s", "bcm_ready"), ("chgc_s", "bcm_chgc_stat")):
+                if w[key] is None and int(d[name]) == 1:
+                    w[key] = _r(t - w["t"])
+            w["main2"] = sorted(set(w["main2"]) | {int(d["bcm_mainc_stat"])})
+            if int(d["bcm_epo"]) and epo_t is None:
+                epo_t = t
+            if epo_t is not None and w["chgc_epo"] is None and t >= epo_t + 0.1:
+                w["chgc_epo"] = int(d["bcm_chgc_stat"])
+        elif w is None:
+            continue
+        elif arb == CONTACTORS:
+            new = int(wire.decode(wire.EPRI, arb, data)["bcm_mainc_stat"])
+            if open_ and new != state:
+                w["steps"].append([_r(t - w["t"]), new])
+            state, open_ = new, open_ and new not in CLOSED
+            w["last_s"] = _r(t - w["t"])
+        elif arb == CELLS and wire.decode(wire.EPRI, arb, data)["bcm_cell_vmax"] >= FILL_V:
+            w["fills"] += 1
+            w["fills_closed"] += state in CLOSED and RULES["newest"]
+        elif arb == STATUS and data[0] == 0 and w["chg12_s"] is None:
+            if int(wire.decode(wire.BEL, arb, data)["BELINV_state"]) == CHARGING:
+                w["chg12_s"] = _r(t - w["t"])
+        elif arb == CMD and data[0] == 0 and w["flow_s"] is None:
+            if int(wire.dec_master(data)[0]):
+                w["flow_s"] = _r(t - w["t"])
+    return out
+
+
+def open_commands(frames):
+    """[the VCM's commands with the flow bit on, those of them whose newest 0x440 is
+    not one of CLOSED]"""
+    n, state = [0, 0], None
+    for _t, arb, data in sorted(frames, key=lambda f: f[0]):
+        if arb == CONTACTORS:
+            state = int(wire.decode(wire.EPRI, arb, bytes(data))["bcm_mainc_stat"])
+        elif arb == CMD and data[0] == 0 and int(wire.dec_master(bytes(data))[0]):
+            n[0] += 1
+            n[1] += state not in CLOSED and RULES["open"]
+    return n
+
+
 # --------------------------------------------------------------------------
 # the figures the checks compare, the truck's and a model's alike
 # --------------------------------------------------------------------------
@@ -533,6 +610,46 @@ def bms_figures(rows):
             "drift_ms_per_s": spread([bms_drift(r) for r in aged]),
             "age_ms": [round(statistics.median(r["age_ms"][i] for r in aged), 1)
                        for i in range(5)] if aged else None}
+
+
+def closing_figures(wakes):
+    """The BMS's figures from bms_wakes()'s results, in s: of the wakes that closed the
+    contactors for a charge (state 12), `orders`, the different orders of the states;
+    `first_s`, the first step after Ready; `closed_s`, the closing after the first
+    frame; `steps_s`, each later step's median after the first one; `chgc_s`,
+    bcm_chgc_stat after the closing; `chg12_s`, the charger's state 12 after it;
+    `flow_s`, the VCM's flow bit after that; `cmd_s`, that after the first frame; and
+    `cmd_open`, how many of these came before the closing. `stayed_s`: how long 0x440 was there in the
+    other wakes, whose state stayed 0. `main2` and `chgc_epo`: every value of these in the
+    wakes that closed. `fills` and `fills_closed` over all of them."""
+    def diffs(rows, a, b):
+        return sorted(_r(a(w) - b(w)) for w in rows if None not in (a(w), b(w)))
+
+    def end(w):
+        return w["steps"][-1][0]
+    shut = [w for w in wakes if w["steps"] and (w["steps"][-1][1] == 12 or
+                                                not RULES["plug_in"])]
+    orders = sorted({tuple(x for _t, x in w["steps"]) for w in shut})
+    timed = [w for w in shut if len(w["steps"]) > 1]
+    return {
+        "wakes": len(wakes), "orders": [list(o) for o in orders], "closed": len(shut),
+        "main2": sorted({x for w in shut for x in w["main2"]}),
+        "chgc_epo": sorted({w["chgc_epo"] for w in shut} - {None}),
+        "first_s": diffs(timed, lambda w: w["steps"][1][0], lambda w: w["ready_s"]),
+        "closed_s": sorted(end(w) for w in shut),
+        "steps_s": [_r(statistics.median(w["steps"][i][0] - w["steps"][1][0]
+                                         for w in timed))
+                    for i in range(2, len(orders[0]))] if timed and len(orders) == 1
+        else [],
+        "chgc_s": diffs(shut, lambda w: w["chgc_s"], end),
+        "chg12_s": diffs(shut, lambda w: w["chg12_s"], end),
+        "flow_s": diffs(shut, lambda w: w["flow_s"], lambda w: w["chg12_s"]),
+        "cmd_s": sorted(w["flow_s"] for w in shut if w["flow_s"] is not None),
+        "cmd_open": sum(w["flow_s"] < end(w) for w in shut if w["flow_s"] is not None),
+        "stayed_s": sorted(w["last_s"] for w in wakes
+                           if [x for _t, x in w["steps"]] == [0]),
+        "fills": sum(w["fills"] for w in wakes),
+        "fills_closed": sum(w["fills_closed"] for w in wakes)}
 
 
 def charger_figures(rows):

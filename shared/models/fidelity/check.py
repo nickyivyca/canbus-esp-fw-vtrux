@@ -98,8 +98,8 @@ band line says where it comes from:
       and bcm_mainc_stat out of 11 and 12 after EPO. In a battery-led ending,
       source 4, EPO comes first and is judged from the flow drop. Each band is
       the endings' min..max, +/- TOL_S. The charger's status pages are made by
-      hand, because the charger model never stops with source 4, and with 14
-      only after the STAND_BY.
+      hand, because the charger model never stops with source 4. A start that
+      fails, with source 0, is not modelled (user, 2026-12-31).
   WK  the EVSE wake line and the BMS's silence, in the whole loop: bcm_on_plug
       1 -> 0 after the flow drop, and when 0x410 stops and comes back, at a
       slow handle pull, a quick one, a charger's stop with the plug in, and one
@@ -123,7 +123,8 @@ band line says where it comes from:
       flow drop after a handle pull (11, the plug out) and after an internal
       fault (3), in the captures' min..max +/- FRAME_S; and none after the dips
       with source 0 and 1. HV judges source 4. No capture shows a flow drop as a
-      reaction to source 14, or to 11 with the plug in, so neither is judged.
+      reaction to 11 with the plug in, so that is not judged. Source 14 is no cause:
+      it comes after the STAND_BY.
   EC  the evap ceiling: with the evap flag at 1, Low Power after the BMS's fine
       SoC (0x411) reaches 80 %, in the captures' min..max +/- FRAME_S; with it at
       0, none. The VCM's page 09 is the whole part of that fine SoC. 0x649: its
@@ -144,6 +145,17 @@ band line says where it comes from:
       how fast the age of the newest 0x410 at a page 01 goes down, in the captures'
       min..max +/- BP_DRIFT_TOL, and how that age is spread over the run, as in the
       median capture +/- BP_AGE_TOL_MS.
+  BC  the BMS's contactors at each wake, at three plug-ins and after a slow pull. No
+      0x430 with the fill value comes with them closed, and one comes in each wake.
+      0x440 goes through the captures' states, in their order: the first step after
+      Ready, state 12 after the first 0x410, and bcm_chgc_stat after that, each in the
+      captures' min..max +/- FRAME_S; and the steps between, at the captures' medians
+      +/- FRAME_S. 0x410's own bcm_mainc_stat stays 0, and bcm_chgc_stat goes back to 0
+      with EPO. After the slow pull the contactors stay open. No command of the VCM with the
+      flow bit on comes with them open. The first one comes after the wake's first 0x410
+      in the captures' min..max +/- FRAME_S: at the plug-ins the check itself times it,
+      and after the replug the VCM does. When the charger reaches state 12 is printed and
+      not judged.
   PK  the charge that takes the weakest cell from 3.48 to 3.58 V, in three steps,
       with the truck's own current of two long holds, from the end of the taper:
       in the holds' min..max, +/- half a count of bcm_ibat over the step. The
@@ -181,7 +193,7 @@ FH_RUN_S = 60.0           # FH: the charger's 1.5 s ramp has long ended by then
 CP_RAMP_SOC = 92.0        # CP: the ramp is fitted from here to the step
 CP_STEP_A = 20.0          # CP: a smaller drop between two rows is no step
 HV_STOP_S = 8.0           # HV: the charger leaves state 12
-HV_RUN_S = 16.0           # HV: past the longest reaction (2.9 s) and HVIL
+HV_RUN_S = 16.0           # HV: past the longest reaction (0.95 s) and HVIL
 BATTERY_LED = "4"         # HV: the source whose EPO comes first
 WK_AT_S = 10.0            # WK: the pull, or the charger's fault
 WK_AFTER_S = 10.0         # WK: past the last fall, 4.7 s after the flow drop
@@ -197,6 +209,7 @@ PG_AFTER_S = 5.0          # PG: how long a session goes on after its event
 CD_LEAD_S = (-1.0, 217.3)
 CD_AFTER_S = 30.0         # CD: how long a replay goes on after the truck's rise
 CD_CASE_S = 120.0         # CD: how long each case by hand lasts, twice the rule's
+CD_WAKE_S = 10.0          # CD: the contactors close 6.1 s after a wake
 CP_LEADERS_V = (3.364, 3.584)  # CP: the highest cell, low and high (charge_M0's
                           # at 3.0 A; the parts truck's at its Low Power)
 
@@ -224,6 +237,8 @@ RULES = {k: True for k in (
     "ce_flags", "ce_off", "ce_off_state", "ce_flow", "ce_14", "ce_last",
     "ce_timer_0", "ce_minute",
     "bp_period", "bp_drift", "bp_age",
+    "bc_fill", "bc_order", "bc_pull", "bc_first", "bc_closed", "bc_flag", "bc_main2",
+    "bc_steps", "bc_open", "bc_cmd",
     "pk_knee",
 )}
 RULED = ("b1_", "fh_")    # bands the spec states; the others are provisional
@@ -858,8 +873,9 @@ def _ending(src):
                 see("hvil", f.t, d["bcm_hvil_mon"], lambda x: x == 0)
                 see("epo", f.t, d["bcm_epo"], lambda x: x == 1)
             elif f.arb_id == 0x440:
+                # from closed to not: the steps of the closing are not an opening
                 see("mainc", f.t, P.decode(P.EPRI, 0x440, f.data)
-                    ["bcm_mainc_stat"], lambda x: x not in (11, 12))
+                    ["bcm_mainc_stat"] in (11, 12), lambda x: not x)
         drop_t = first.get("drop")
     return dict({"drop_t": drop_t}, **{
         k + "_s": None if None in (drop_t, first.get(k))
@@ -978,17 +994,20 @@ def scenario_pg(models):
                    "hold of a start at %.0f %%" % (EVENT_S, PG_STOP_S, AC_SOC))
 
 
-def _bms(amps):
-    """The BMS alone, awake in a charge at `amps`, past its first frames."""
+def _bms(amps, hvil=1):
+    """The BMS alone, in a charge at `amps`, from the moment that its contactors have
+    closed; or, with the HVIL line low, from CD_WAKE_S after its wake."""
     from vtrux_models import Clock
     from vtrux_models.bms import BMS
     from vtrux_models.fidelity import loop as _quiet  # noqa: F401  its log level
     bms = BMS(Clock())
     for name, x in (("soc_pct", 90.0), ("vmax", 3.4), ("vmin", 3.35),
                     ("pack_v", 395.0), ("current_a", amps),
-                    ("balancing_cnt", 0), ("temp_c", 22.0), ("hvil_line", 1),
+                    ("balancing_cnt", 0), ("temp_c", 22.0), ("hvil_line", hvil),
                     ("bms_wake", 1)):
         bms.set_input(name, x)
+    while not bms.contactors_closed and bms.clock.now() < CD_WAKE_S:
+        _run(bms, 0.1, [])
     return bms
 
 
@@ -1010,13 +1029,14 @@ def _replay(run):
     if run["rise_s"] is not None:
         amps += amps[-1:] * round(CD_AFTER_S)
     bms = _bms(amps[0])
+    t0 = bms.clock.now()
     for a in amps:
         bms.set_input("current_a", a)
         for _ in range(10):
             bms.clock.advance(0.1)
             bms.step()
             if bms.chg_done:
-                return round(bms.clock.now(), 1)
+                return round(bms.clock.now() - t0, 1)
     return None
 
 
@@ -1041,8 +1061,7 @@ def scenario_cd(runs):
         bms.set_input("bms_wake", level)
         _run(bms, s)
     row["boot"] = [before, bms.chg_done]
-    bms = _bms(0.0)
-    bms.set_input("hvil_line", 0)
+    bms = _bms(0.0, hvil=0)
     _run(bms, CD_CASE_S)
     row["open"] = bool(bms.chg_done)
     bms = _bms(10.0)
@@ -1075,7 +1094,7 @@ def scenario(beh, models=None):
     (default: all of them, the whole modelled truck) -> (measured rows,
     what the run did)."""
     from vtrux_models.fidelity import check_events as CE
-    if beh in ("ER", "EC", "DP", "CE", "BP"):
+    if beh in ("ER", "EC", "DP", "CE", "BP", "BC"):
         return getattr(CE, "scenario_" + beh.lower())()
     if beh in ("FH", "CP", "HV", "CD", "PK"):
         from vtrux_models.fidelity import records
@@ -1148,7 +1167,7 @@ def _event_judge(name):
     return f
 
 
-EVENT_CHECKS = ("ER", "EC", "DP", "CE", "BP", "PK")
+EVENT_CHECKS = ("ER", "EC", "DP", "CE", "BP", "BC", "PK")
 JUDGES = {"B1": judge_b1, "B2a": judge_b2a, "B2b": judge_b2b,
           "B3": judge_b3, "AC": judge_ac, "FH": judge_fh, "CP": judge_cp,
           "HV": judge_hv, "WK": judge_wk, "PG": judge_pg, "CD": judge_cd,
@@ -1161,10 +1180,12 @@ NAMES = {"B1": "fid-startup-transient", "B2a": "fid-stale-soc",
          "CD": "fid-charge-done", "ER": "fid-vcm-reaction",
          "EC": "fid-evap-ceiling", "DP": "fid-charger-dips",
          "CE": "fid-charger-endings", "BP": "fid-bms-periods",
+         "BC": "fid-bms-closing",
          "PK": "fid-weakest-cell"}
 SPEC = {"FH": "spec 9 P3a", "CP": "P3, 2026-10-10", "HV": "spec 6", "WK": "spec 6, 7",
         "PG": "spec 7", "CD": "spec 7", "ER": "spec 9", "EC": "spec 9", "DP": "spec 9",
-        "CE": "spec 9", "BP": "spec 6", "PK": "spec 9"}    # the rest: spec 12 9.1
+        "CE": "spec 9", "BP": "spec 6", "BC": "spec 3",
+        "PK": "spec 9"}    # the rest: spec 12 9.1
 KIND = {"B1": "spec 3 bands", "FH": "spec 9 bands"}
 
 

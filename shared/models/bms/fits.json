@@ -123,6 +123,46 @@
     "projects/vtrux/notes/artifacts/partstruck_top_of_charge_p2.txt": "c81fd9526f378d21a89a24ee84d54e2c42ba6e0a2142bf612228e456ad3d71e7"
    }
   },
+  "the closing": {
+   "captures": [
+    "another_M0",
+    "charge_M0",
+    "chargingafterturningaroundandnotusingextension",
+    "debuglog_M3",
+    "debuglog_M6",
+    "full-charge-then-fail",
+    "rainychargedebug",
+    "rainychargedebug3",
+    "rainychargedebug4",
+    "truk1log",
+    "truklog_M0",
+    "vtrux_20260503_192242",
+    "vtrux_20260513_180408",
+    "vtrux_20260925_155857",
+    "vtrux_980charge",
+    "vtrux_newcharger",
+    "vtrux_newcharger_part2",
+    "vtrux_partstruck_charge",
+    "vtruxchargeafterafterucscexport",
+    "vtruxchargeafterafterucscexport2",
+    "vtruxchargeafterevaplogattempt2",
+    "vtruxchargeafterexportchargetest-80pctcv",
+    "vtruxchargeafteroverheattest-16asetpoint",
+    "vtruxchargeafteroverheattest-32asetpoint",
+    "vtruxchargeafterscottsvalley",
+    "vtruxchargeafterscottsvalley2-16asetpoint",
+    "vtruxchargeafterucsc",
+    "vtruxchargeafterucsc2",
+    "vtruxchargeafterucsc3",
+    "vtruxchargeafterucsc4",
+    "vtruxchargeblueevse",
+    "vtruxchargemegearevse",
+    "vtruxchargemegearevse2"
+   ],
+   "extracts": {
+    "projects/vtrux/notes/artifacts/interposer-firmware/bms_closing_records.json": "3d54cf40dad0092e87284f441c48813fb16ecc9823a9adf45fc2916c0ff6eb46"
+   }
+  },
   "the silence and the boot after a handle pull": {
    "captures": [
     "another_M0",

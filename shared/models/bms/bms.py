@@ -41,16 +41,27 @@ MAINC_AFTER_EPO_S = 0.04         # bcm_epo -> 0x440 state 14 (-0.015..0.041 s)
 # contactors 0.087 and 0.287 s after it (2 endings, both on the original pack).
 MAINC_AFTER_OWN_EPO_S = 0.19
 MAINC_CLOSED = (11, 12)   # 0x440 states with the main contactors closed
+MAINC_SHUTDOWN = 14       # ... and once a shutdown has opened them
+# The closing at a plug-in (bms_closing_records.json). The BMS wakes with the
+# contactors open, state 0. The first step comes 4.89 s after its Ready (4.77-5.06 s,
+# 47 plug-ins). The steps after that one, in s from it, are the captures' medians. A
+# step shows on the next frame, so 4.87 s is a little less. That the BMS closes them by
+# itself, whatever the VCM and the charger do, is the model's assumption. The frames
+# show only that no close command comes before it on CAN (0x400's close bit is clear).
+# A wire from the VCM or the charger is not excluded. The contactors close only while
+# the HVIL line is closed (accepted by the user, 2026-12-31; bms.md, "The HVIL line").
+CLOSE_AFTER_READY_S = 4.87
+CLOSE_STEPS = ((0.0, 2), (0.15, 5), (0.25, 7), (0.65, 8), (0.70, 9), (0.80, 12))
 # B2a, the BMS's first frames after it wakes (A7; the 4 reference wakes):
 # the first bcm_soc lasts 1.030-1.035 s and reads 4.0-20.5 % under the next
 # value; bcm_chg_max reads the fill 1023.5 A for 0.39-0.49 s and
-# bcm_cell_vmax the fill 8.19 V for 0.064-0.065 s; Ready comes up after
-# 0.430-0.433 s. In the model each run ends with a frame, so it is a whole number
-# of periods, and for bcm_chg_max of two.
+# bcm_cell_vmax the fill 8.19 V in the first 0x430 only, the next one coming
+# 0.064-0.065 s later; Ready comes up after 0.430-0.433 s. In the model each run
+# ends with a frame, so it is a whole number of periods, and for bcm_chg_max of two.
 WAKE_SOC_S = 1.03
 WAKE_SOC_LOW_PCT = 10.0
 WAKE_FILL_CHG_MAX_S = 0.43
-WAKE_FILL_VMAX_S = 0.064
+WAKE_FILL_VMAX_S = 0.5 * FRAME_PERIOD_S    # the first frame alone
 WAKE_READY_S = 0.43
 FILL_CHG_MAX = 1023.5
 FILL_VMAX = 8.19
@@ -71,6 +82,10 @@ HOLD_UP_S = 0.40                 # line low -> no power (the last frame came
                                  # would have come 0.05 s later)
 BOOT_S = 0.80                    # line high -> the first frame (0.36-0.85 s, 7)
 BOOT_READY_S = 0.57              # the first frame -> Ready (0.43-0.64 s, 7)
+SHORT_OFF_S = 5.0                # off for longer: Ready as at a wake (0.43-0.46 s
+                                 # after all but one of the silences of 7.6 s or
+                                 # more). The pulls' were 0.78-1.01 s, and no
+                                 # other silence is in between
 RESET_RAMP_FROM_A = 150.75
 RESET_RAMP_A_PER_S = 60.0
 # bcm_chg_done: the BMS sets it by itself when the charge current has stopped,
@@ -184,13 +199,16 @@ class BMS(Model):
         self.wake_t = None           # the time of the first frames()
         self.on = True               # it has power
         self.booted = False          # B2b: this wake came after a power loss
+        self.off_t = None            # when it lost its power
+        self.ready_s = WAKE_READY_S  # this wake's first frame -> Ready
         self.line_t = None           # when the wake line left the level of `on`
         self.ramp_t0 = None          # B2b: the first frame of the ramp
         self.stuck_chg_max = stuck_chg_max
         self.chg_done = 0
         self._current = collections.deque()  # (t, A) of the last CHG_DONE_MEAN_S
         self.low_t = None            # since when their mean is below CHG_DONE_A
-        self.mainc_stat = 11
+        self.mainc_stat = 0
+        self.close_t = None          # the first step of the closing
         self.epo = 0
         self.alarm = 0
         self.hvil = 1
@@ -269,10 +287,11 @@ class BMS(Model):
             return
         self.on, self.line_t = not self.on, None
         if not self.on:
-            self.mainc_stat = 0
+            self.mainc_stat, self.close_t, self.off_t = 0, None, t
             log.info("BMS: no power, the wake line is low (t=%.2fs)", t)
             return
         self.booted, self.wake_t, self.ramp_t0 = True, None, None
+        self.ready_s = BOOT_READY_S if t - self.off_t < SHORT_OFF_S else WAKE_READY_S
         self.chg_done = self.epo = self.alarm = self.overvolt = 0
         self.hvil = 0
         self.epo_due = self.mainc_due = self.low_t = None
@@ -281,6 +300,23 @@ class BMS(Model):
         self._set = 0
         log.info("BMS: boots at t=%.2fs (Ready, chg_done and EPO off, chg_max "
                  "fill)", t)
+
+    def _close(self, t):
+        """Close the contactors after a wake, step by step (CLOSE_STEPS). An open
+        HVIL line or EPO holds the steps, and a shutdown ends them."""
+        if (self.contactors_closed or self.mainc_stat == MAINC_SHUTDOWN
+                or self.epo or not self.hvil or self.wake_t is None):
+            return
+        if self.close_t is None:
+            # 1 us: the times are sums of steps
+            if t - self.wake_t < self.ready_s + CLOSE_AFTER_READY_S - 1e-6:
+                return
+            self.close_t = t
+        self.mainc_stat = [state for after_s, state in CLOSE_STEPS
+                           if t - self.close_t >= after_s - 1e-6][-1]
+        if self.contactors_closed:
+            log.info("BMS: contactors closed (0x440 state %d, t=%.2fs)",
+                     self.mainc_stat, t)
 
     def update(self, t):
         self.t = t
@@ -297,16 +333,15 @@ class BMS(Model):
         elif closed and not self.hvil:
             self.hvil = 1
             self.epo_due = self.mainc_due = None
-            if not self.epo:
-                self.mainc_stat = 11
             log.info("BMS: HVIL monitor closed, contactors %s",
-                     "closed" if self.contactors_closed else "open (EPO is set)")
+                     "closed" if self.contactors_closed else
+                     "open (EPO is set)" if self.epo else "open")
         if self.epo_due is not None and t >= self.epo_due - 1e-6 and not self.epo:
             self.epo = 1
             log.info("BMS: EPO asserted (session close-out)")
         if (self.mainc_due is not None and t >= self.mainc_due - 1e-6
-                and self.contactors_closed):
-            self.mainc_stat = 14
+                and self.mainc_stat not in (0, MAINC_SHUTDOWN)):
+            self.mainc_stat = MAINC_SHUTDOWN
             log.info("BMS: contactors opening (0x440 state 14)")
 
         if (self.fault_at and self.fault_kind and not self.fault_done
@@ -320,10 +355,11 @@ class BMS(Model):
                 self.epo = 1
                 self.mainc_due = t + MAINC_AFTER_OWN_EPO_S
             elif self.fault_kind == "contactor":
-                self.mainc_stat = 14
+                self.mainc_stat = MAINC_SHUTDOWN
             elif self.fault_kind == "hvil":
                 self.hvil_fault = True
             log.warning("BMS: INJECTED FAULT %s at t=%.0fs", self.fault_kind, t)
+        self._close(t)
         self._charge_done(t)
 
     @property
@@ -366,7 +402,7 @@ class BMS(Model):
             if age < WAKE_READY_S:
                 ready = 0
         if self.booted:
-            if age < BOOT_READY_S - 1e-6:
+            if age < self.ready_s - 1e-6:
                 chg_max, ready = FILL_CHG_MAX, 0
             else:
                 ready = 1
@@ -386,8 +422,11 @@ class BMS(Model):
             "bcm_ready": ready, "bcm_epo": self.epo,
             "bcm_on_plug": int(bool(self.inputs.bms_wake)),
             "bcm_hvil_mon": self.hvil, "bcm_alarm": self.alarm,
-            "bcm_mainc_stat": min(3, self.mainc_stat),
-            "bcm_chgc_stat": 1, "bcm_cpwr_cmd": 1,
+            # in a charge the truck's 2 bits stay 0, and the charge contactor's
+            # go to 1 with 0x440's state 12, and back to 0 with EPO
+            "bcm_mainc_stat": 0,
+            "bcm_chgc_stat": int(self.contactors_closed and not self.epo),
+            "bcm_cpwr_cmd": 1,
             "bcm_soc": soc, "bcm_ibat": pk.current_a,
             "bcm_vbat": min(1023.0, pk.pack_v), "bcm_chg_done": self.chg_done,
             "bcm_gfd": 1000.0})

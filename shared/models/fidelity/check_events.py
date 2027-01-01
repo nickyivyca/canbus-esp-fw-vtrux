@@ -1,7 +1,7 @@
 """The fidelity checks on the events of a charge, and on the weakest cell in a hold.
 
-check.py runs them (ER, EC, DP, CE, BP and PK) and says what each one judges. ER, EC,
-DP, CE and BP run sessions of the models in closed loop, and take their figures from the
+check.py runs them (ER, EC, DP, CE, BP, BC and PK) and says what each one judges. ER,
+EC, DP, CE, BP and BC run sessions of the models in closed loop, and take their figures from the
 frames with events.py, as the truck's were taken from its captures. PK gives the
 truck's own current to the pack alone.
 """
@@ -21,6 +21,8 @@ BP_S = 140.0              # BP: three rounds of 0x410's age at a page 01, 45 s e
 BP_TOL_MS = 0.5
 BP_DRIFT_TOL = 0.1        # ms a second: one step, 0.005 ms, of a capture's period
 BP_AGE_TOL_MS = 5.0       # a tenth of a round
+BC_FLOW_S = 9.1           # BC: the VCM's flow bit after the first 0x410, as on the truck
+BC_PULL_S, BC_REPLUG_S, BC_S = 20.0, 30.0, 45.0
 PK_COUNT_A = 0.025        # one count of bcm_ibat
 
 
@@ -120,6 +122,35 @@ def scenario_bp():
     return [EV.bms_timing(times, [t - 1e-6 for t, i, d in frames
                                   if i == wire.CMD_ID and d[0] == 1])], (
         "a charge at 50 %% SoC for %.0f s" % BP_S)
+
+
+def scenario_bc():
+    """Three plug-ins: one that ends with a slow pull, one with a quick pull and the
+    handle back in, and one whose VCM asks for the charge 1 s after the BMS's wake."""
+    from vtrux_models.fidelity import loop as L
+    from vtrux_models.fidelity.parallel import pmap
+
+    def quick(x):
+        from vtrux_models.charger import PILOT_LOST_QUICK_S
+        x.charger.unplug(x.t, PILOT_LOST_QUICK_S)
+
+    def run(i):
+        lp = L.Loop(soc=50.0, vcm_start_s=1.0 if i == 2 else BC_FLOW_S)
+        if i == 0:
+            lp.at(BC_PULL_S, _pull)
+        if i == 1:
+            lp.charge_control.restart_on_replug = True
+            lp.at(BC_PULL_S, quick)
+            lp.at(BC_REPLUG_S, lambda x: x.charger.replug(x.t))
+        frames = lp.run((BC_PULL_S + 10.0, BC_S, 10.0)[i])
+        return EV.bms_wakes(frames), EV.open_commands(frames)
+    (a, n), (b, m), (early, _n) = pmap(run, 3)
+    return [dict(EV.closing_figures(a + b), open=[n[0] + m[0], n[1] + m[1]],
+                 early=EV.closing_figures(early)["chg12_s"])], (
+        "two plug-ins at 50 %% SoC, the VCM's flow bit after %.1f s: a slow pull at "
+        "%.0f s, and a quick one with the handle back in at %.0f s, where the VCM starts "
+        "the session by itself"
+        % (BC_FLOW_S, BC_PULL_S, BC_REPLUG_S))
 
 
 def _numbers(text):
@@ -353,6 +384,53 @@ def judge_bp(rows, ref):
            "capture's %s +/- %s; provisional)" % (row["age_ms"], s["age_ms"], BP_AGE_TOL_MS))
     v.rec.append("page 01 comes every %s ms (the captures: %s..%s) (not judged)"
                  % (row["page_ms"], s["page_ms"][0], s["page_ms"][2]))
+    return v
+
+
+def judge_bc(rows, ref):
+    v = _verdicts().Verdicts()
+    s, row = ref["summary"]["BC"], rows[0] if rows else None
+    if not v.premise(row is not None and row["wakes"] == 4,
+                     "the run does not have its 4 wakes of the BMS"):
+        return v
+    v.need("bc_fill", (row["fills"], row["fills_closed"]) == (row["wakes"], 0),
+           "%d 0x430 with the fill value in %d wakes, %d of them with the contactors "
+           "closed (the captures: %d in %d, %d)"
+           % (row["fills"], row["wakes"], row["fills_closed"], s["fills"], s["wakes"],
+              s["fills_closed"]))
+    v.need("bc_order", row["orders"] == s["orders"],
+           "0x440's states up to the closing: %s (the captures: %s)"
+           % (row["orders"], s["orders"]))
+    v.need("bc_pull", row["closed"] == 3 and len(row["stayed_s"]) == 1,
+           "the contactors close at %d of 3 plug-ins, and stay open in %d of 1 boots "
+           "after a slow pull (the captures: %d plug-ins, %d boots)"
+           % (row["closed"], len(row["stayed_s"]), s["closed"], len(s["stayed_s"])))
+    for rule, key, what in (
+            ("bc_first", "first_s", "the first step of the closing after Ready"),
+            ("bc_closed", "closed_s", "state 12 after the first 0x410"),
+            ("bc_flag", "chgc_s", "bcm_chgc_stat after state 12")):
+        _all_in(v, rule, what, row[key], s[key], FRAME_S, "captures'")
+    v.need("bc_main2", row["main2"] == s["main2"] and row["chgc_epo"] == [0],
+           "0x410: bcm_mainc_stat reads %s through a charge, and bcm_chgc_stat %s 0.1 s "
+           "after EPO (the captures: %s, and 0 after %s..%s s in %d endings)"
+           % (row["main2"], row["chgc_epo"], s["main2"], s["chgc_off_s"][0],
+              s["chgc_off_s"][-1], len(s["chgc_off_s"])))
+    v.need("bc_steps", len(row["steps_s"]) == len(s["steps_s"]) and all(
+        abs(a - b) <= FRAME_S + 1e-9 for a, b in zip(row["steps_s"], s["steps_s"])),
+           "the later steps %s s after the first (the captures' medians %s +/- %s; "
+           "provisional)" % (row["steps_s"], s["steps_s"], FRAME_S))
+    v.need("bc_open", row["open"][0] and not row["open"][1],
+           "%d of the VCM's %d commands with the flow bit on come with the contactors not "
+           "closed (the captures: %d of %d first ones)"
+           % (row["open"][1], row["open"][0], s["cmd_open"], len(s["cmd_s"])))
+    _all_in(v, "bc_cmd", "the VCM's flow bit after the first 0x410, the last one after a "
+            "replug", row["cmd_s"] if len(row["cmd_s"]) == 3 else [], s["cmd_s"], FRAME_S,
+            "captures'")
+    v.rec.append("the charger in state 12 %s s after the closing, with the flow bit at "
+                 "%.1f s; %s s with it at 1 s (the captures: %s..%s, the flow bit %s..%s s "
+                 "after state 12) (not judged)"
+                 % (row["chg12_s"], BC_FLOW_S, row["early"], s["chg12_s"][0],
+                    s["chg12_s"][-1], s["flow_s"][0], s["flow_s"][-1]))
     return v
 
 

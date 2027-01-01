@@ -38,6 +38,7 @@ from vtrux_models.bms import bms as BM                      # noqa: E402
 from vtrux_models.charger import charger as CH              # noqa: E402
 from vtrux_models.fidelity import captures                  # noqa: E402
 from vtrux_models.fidelity import check as CK               # noqa: E402
+from vtrux_models.fidelity import events as EV              # noqa: E402
 from vtrux_models.fidelity import loop as LP                # noqa: E402
 from vtrux_models.fidelity import measures as SF            # noqa: E402
 from vtrux_models.fidelity import mutations as MU           # noqa: E402
@@ -482,6 +483,7 @@ b         CHARG   0.65 |   -0.58   -0.58       -       - |   +0.90   +1.12   +1.
 b         CHARG   0.65 |   -0.55   -0.55       -       - |   +0.85   +1.10   +1.14 | 3
 c         CHARG   0.65 |   -0.55   -0.55       -       - |       -   +1.10   +1.14 | 3
 d         EXPOR   0.20 |       -   +0.38       -       - |   +0.03   +0.28   +0.32 | 14
+e         CHARG   0.25 |   -2.93   +0.67       -       - |   +0.51   +0.76   +0.80 | 14
   src      at or before HVIL: 42 of 44   (of the HVIL-before-drop pulls: 5 of 5)
 """
 
@@ -520,11 +522,12 @@ def test_records():
     """records.py: a hold's figures come only from its settled part, from
     20 minutes after its Low Power; a hold with none is named; a top's rows
     leave out the one from before the contactors closed; an ending that is
-    listed twice counts once, and the end of an export does not count; a stretch
+    listed twice counts once, and neither the end of an export nor a row with source 14,
+    which comes after the STAND_BY, counts; a stretch
     of CD that is there twice counts once, and a pause of the log is no boot; a
     source that is missing or not its pin is refused; each committed records.json passes its
     pin and an edited copy does not. Can-fail: settled, precharge,
-    once, charges_only, boots, source_pin."""
+    once, charges_only, cause, boots, source_pin."""
     def win(t, ibat, **kw):
         return dict({"t": t, "ibat": ibat, "chgmax": 0, "idc": 2.3, "soc": 100.0,
                      "p12": 60.0, "vdc": 420.0}, **kw)
@@ -563,7 +566,8 @@ def test_records():
                     f.write(TOPS_TEXT)
                 texts = {RC.TOPS: TOPS_TEXT, RC.ENDINGS: ENDINGS_TEXT,
                          RC.WAKES: json.dumps(WAKE_ENDINGS),
-                         RC.DONE: json.dumps(DONE_ROWS), RC.TIMING: "[]"}
+                         RC.DONE: json.dumps(DONE_ROWS), RC.TIMING: "[]",
+                         RC.CLOSING: "[]"}
                 pins = {}
                 for rel, text in texts.items():
                     q = os.path.join(d, *rel.split("/"))
@@ -1104,10 +1108,12 @@ def charge_control(evap=False, **kw):
                charge_control=CC.ChargeControl(**kw)).charge_control
 
 
-def charge_run(cc, until_s, soc=50.0, chg_max=300.0, charger=()):
+def charge_run(cc, until_s, soc=50.0, chg_max=300.0, charger=(), bms=()):
     """Step a charge control alone on the 10 ms grid from start(0), with its
     frames every 50 ms as the sims send them -> [(t, CMD, data)]. `charger`: the
-    charger's status pages, [(t, state, source, plug)]."""
+    charger's status pages, [(t, state, source, plug)]. `bms`: when the BMS sends
+    0x410, [(from, to)]."""
+    ready = P.encode(P.EPRI, 0x410, {"bcm_ready": 1, "bcm_soc": soc})
     out = []
     charger = list(charger)
     cc.start(0.0)
@@ -1116,6 +1122,8 @@ def charge_run(cc, until_s, soc=50.0, chg_max=300.0, charger=()):
         t = round(k * STEP, 4)
         while charger and t >= charger[0][0]:
             cc.on_charger(t, *charger.pop(0)[1:])
+        if k % 5 == 0 and any(a <= t <= b for a, b in bms):
+            cc.hear(Frame(t, 0x410, ready))
         cc.update(t, STEP, soc, chg_max)
         data = cc.next_frame(soc) if k % 5 == 0 else None
         if data is not None:
@@ -1158,8 +1166,9 @@ def test_model_pages():
     assert last[0] == 20.0 and P.page_key(last[2]) in P.CYCLIC_ROTATION, last
     cc = charge_control()
     cc.restart_on_replug = True
-    m = runs(cc, 20.0, [on, (5.0, 15, 11, 0), (9.0, 11, 0, 1)])
-    assert [c["t"] for c in m["commands"]] == [0.0, 11.0], m["commands"]
+    m = runs(cc, 25.0, [on, (5.0, 15, 11, 0), (9.0, 11, 0, 1)],
+             bms=[(0.0, 6.3), (9.8, 25.0)])
+    assert [c["t"] for c in m["commands"]] == [0.0, 18.9], m["commands"]
     assert [c["first_cyclic"] for c in m["commands"]] == ["01", "01"], m
 
 
@@ -1178,19 +1187,19 @@ def test_model_b1():
 
 def test_model_charge_done():
     """bcm_chg_done in closed loop: not in a charge, nor with B1's Low Power; 62 s
-    after the wake where a start above the ceiling leaves the pack at 0 A; and off
+    after the closing, at 6.1 s, where a start above the ceiling leaves the pack at 0 A; and off
     again after a handle pull's loss of power. Can-fail: CHG_DONE_S."""
     lp = LP.Loop(soc=50.0, models=LP.MODELS)
     lp.run(30.0)
     assert lp.charge_control.mode == P.MODE_LOW_POWER and lp.bms.chg_done == 0
     lp = LP.Loop(soc=83.0, evap=True, models=LP.MODELS)
-    lp.at(70.0, lambda x: x.charger.unplug(x.t))
-    lp.run(80.0)
+    lp.at(76.0, lambda x: x.charger.unplug(x.t))
+    lp.run(86.0)
     done = [(t, P.decode(P.EPRI, 0x410, d)["bcm_chg_done"])
             for t, i, d in lp.frames if i == 0x410]
     edges = [(t, b) for (_u, a), (t, b) in zip(done, done[1:]) if a != b]
     assert [b for _t, b in edges] == [1, 0], edges
-    assert abs(edges[0][0] - 62.0) <= 0.2 and 70.0 < edges[1][0] < 73.0, edges
+    assert abs(edges[0][0] - 68.1) <= 0.2 and 76.0 < edges[1][0] < 79.0, edges
 
 
 def test_model_b3():
@@ -1256,7 +1265,7 @@ def test_model_ac():
     first = SF.streams(charge_run(cc, 20.0, soc=79.0), DEC)
     assert min(v for _t, v in first.samples["ilim"]) > 18.0
     cc.update(20.0, STEP, 82.0, 300.0)
-    cc.restart_due = 20.01
+    cc._restart(20.01)
     out = []
     for k in range(2001, 6001):
         t = round(k * STEP, 4)
@@ -1357,28 +1366,34 @@ def test_model_b2b():
     hold-up, changes nothing (debuglog_M6). A pull is a slow one by default (the
     user's Q2 ruling, 2026-12-08), and in the loop without `models`. Can-fail:
     BOOT_S 2.25; HOLD_UP_S 0.2; SIM_DEFAULTS without B2b."""
-    drop = cmd_cyclic(0.0, 8.0) + page00(0.5, 1, P.MODE_CHARGER, burst=1)
-    drop += page00(1.0, 0, P.MODE_CHARGER, burst=1)
+    at = 8.0                                    # the contactors have closed by then
+    drop = cmd_cyclic(0.0, at + 8.0) + page00(0.5, 1, P.MODE_CHARGER, burst=1)
+    drop += page00(at + 1.0, 0, P.MODE_CHARGER, burst=1)
 
     def run(*levels):
-        f = bms_run(bms_alone(), 8.0, [(1.03, "hvil_line", 0)] + [
-            (t, "bms_wake", v) for t, v in levels])
+        f = bms_run(bms_alone(), at + 8.0, [(at + 1.03, "hvil_line", 0)] + [
+            (at + t, "bms_wake", v) for t, v in levels])
         t410 = [t for t, i, _d in f if i == 0x410]
-        gaps = [(a, b) for a, b in zip(t410, t410[1:]) if b - a > 0.15]
+        gaps = [(a - at, b - at) for a, b in zip(t410, t410[1:]) if b - a > 0.15]
         for _a, b in gaps:                  # the first set has all five frames
-            assert sorted(i for t, i, _d in f if t == b) == list(SF.BMS_IDS), b
-        return measure(f + drop, SF.bms_resets)[0], gaps, t410[-1]
+            assert sorted(i for t, i, _d in f if abs(t - at - b) < 1e-6) == list(
+                SF.BMS_IDS), b
+        return measure(f + drop, SF.bms_resets)[0], gaps, t410[-1] - at
     r, gaps, last = run((1.14, 0), (1.75, 1), (3.7, 0))
-    assert same(gaps, [(1.5, gaps[0][1])]) and same([(gaps[0][1], 0)], [(2.55, 0)])
-    assert 4.0 <= last <= 4.1, (gaps, last)
+    assert len(gaps) == 1 and 1.48 <= gaps[0][0] <= 1.55, gaps
+    assert abs(gaps[0][1] - 2.55) < 1.1 * STEP and 4.0 <= last <= 4.1, (gaps, last)
     assert r["reset"] and abs(r["ready_drop"]["s"] - 1.55) < 0.02, r
     assert abs(r["ready_back_s"] - 2.15) < 0.02, r
     assert abs(r["fill_s"] - 1.55) < 0.02 and abs(r["mainc0_s"] - 1.55) < 0.02, r
     assert r["ramp_from"] == 150.75, r     # partstruck's first ramp value
+    # off for 5.2 s: Ready as soon as at a wake
+    f = bms_run(bms_alone(), 9.0, [(1.0, "bms_wake", 0), (5.8, "bms_wake", 1)])
+    ready = [t for t, v in bms_state(f, "bcm_ready") if v and t > 5.8]
+    assert len(ready) == 1 and abs(ready[0] - 7.05) < 0.02, ready
     r, gaps, last = run((1.14, 0), (1.39, 1))
     assert not r["reset"] and not gaps and last > 7.85, (r, gaps, last)
     r, gaps, last = run((1.14, 0))
-    assert not r["reset"] and not gaps and abs(last - 1.5) < 0.02, (r, gaps, last)
+    assert not r["reset"] and not gaps and 1.48 <= last <= 1.55, (r, gaps, last)
     assert LP.Loop().charger.pilot_lost_s == CH.PILOT_LOST_S, LP.Loop().models
     assert CH.Charger(Clock()).pilot_lost_s == CH.PILOT_LOST_S
     assert LP.Loop(models=()).charger.pilot_lost_s == CH.PILOT_LOST_QUICK_S
@@ -1407,41 +1422,56 @@ def test_model_hvil():
     contactors 0.04 s after that, with no VCM. The line back leaves both as they
     are; a boot clears them. Its own EPO (a battery-led ending) opens the
     contactors 0.19 s later, and an injected open HVIL gives EPO as the wire
-    does. Can-fail: EPO_AFTER_HVIL_S 0.5; MAINC_AFTER_EPO_S 0.3;
-    MAINC_AFTER_OWN_EPO_S 0.6."""
-    def run(*wires, **kw):
+    does. The contactors close 6.1 s after a wake: not with the HVIL line low, and
+    not after EPO, which ends the steps as it opens closed ones. Can-fail:
+    EPO_AFTER_HVIL_S 0.5; MAINC_AFTER_EPO_S 0.3; MAINC_AFTER_OWN_EPO_S 0.6."""
+    def run(*wires, until=16.0, **kw):
         bms = bms_alone(**kw)
-        times = {}
+        times, was = {}, []
         orig = bms.update
 
         def update(t):
             orig(t)
             for k, on in (("hvil", not bms.hvil), ("epo", bms.epo),
-                          ("mainc", not bms.contactors_closed)):
+                          ("mainc", was and not bms.contactors_closed)):
                 if on:
                     times.setdefault(k, round(t, 2))
+            was[:] = was or [1] * bms.contactors_closed
         bms.update = update
-        return bms_run(bms, 8.0, wires), times
+        return bms_run(bms, until, wires), times
+
     def states(f):
         return (bms_state(f, "bcm_hvil_mon"), bms_state(f, "bcm_epo"),
-                bms_state(f, "bcm_mainc_stat", 0x440), bms_state(f, "bcm_on_plug"))
-    f, t = run((1.0, "hvil_line", 0), (3.0, "hvil_line", 1))
-    assert t == {"hvil": 1.0, "epo": 1.25, "mainc": 1.29}, t
-    for got, want in zip(states(f), ([(0.0, 1), (1.0, 0), (3.0, 1)],
-                                     [(0.0, 0), (1.25, 1)], [(0.0, 11), (1.3, 14)],
-                                     [(0.0, 1)])):
-        assert same(got, want), (got, want)
-    f, t = run((1.0, "hvil_line", 0), (3.0, "bms_wake", 0), (4.0, "bms_wake", 1),
-               (6.0, "hvil_line", 1))
+                bms_state(f, "bcm_mainc_stat", 0x440), bms_state(f, "bcm_on_plug"),
+                bms_state(f, "bcm_chgc_stat"))
+
+    def closing(t):
+        """The seven states after a first frame at t, on the frames of 50.055 ms."""
+        return [(t, 0)] + [(t + x, n) for x, n in (
+            (5.31, 2), (5.46, 5), (5.56, 7), (5.96, 8), (6.01, 9), (6.11, 12))]
+    f, t = run((9.0, "hvil_line", 0), (11.0, "hvil_line", 1))
+    assert t == {"hvil": 9.0, "epo": 9.25, "mainc": 9.29}, t
     for got, want in zip(states(f), (
-            [(0.0, 1), (1.0, 0), (6.0, 1)], [(0.0, 0), (1.25, 1), (4.8, 0)],
-            [(0.0, 11), (1.3, 14), (4.8, 0), (6.0, 11)],
-            [(0.0, 1), (3.0, 0), (4.8, 1)])):
+            [(0.0, 1), (9.01, 0), (11.02, 1)], [(0.0, 0), (9.26, 1)],
+            closing(0.0) + [(9.31, 14)], [(0.0, 1)], [(0.0, 0), (6.11, 1), (9.26, 0)])):
         assert same(got, want), (got, want)
-    f, t = run(fault_at=2.0, fault_kind="epo")
-    assert t == {"epo": 2.0, "mainc": 2.19}, t
-    f, t = run(fault_at=2.0, fault_kind="hvil")
-    assert (t["hvil"], t["epo"]) in ((2.0, 2.25), (2.01, 2.26)), t
+    # the line low from before the closing, and back 4 s after a boot's time for it
+    f, t = run((1.0, "hvil_line", 0), (3.0, "bms_wake", 0), (4.0, "bms_wake", 1),
+               (14.0, "hvil_line", 1))
+    got = bms_state(f, "bcm_mainc_stat", 0x440)
+    assert [x for _t, x in got] == [0, 2, 5, 7, 8, 9, 12] and abs(
+        got[1][0] - 14.0) < 0.07, got
+    assert [x for _t, x in bms_state(f, "bcm_epo")] == [0, 1, 0], f[-1]
+    # HVIL opens in the middle of the steps
+    f, t = run((5.7, "hvil_line", 0), (7.0, "hvil_line", 1), until=12.0)
+    assert [x for _t, x in bms_state(f, "bcm_mainc_stat", 0x440)] == [0, 2, 5, 7, 14]
+    f, t = run(fault_at=2.0, fault_kind="epo", until=12.0)
+    assert [x for _t, x in bms_state(f, "bcm_mainc_stat", 0x440)] == [0], f[-1]
+    f, t = run(fault_at=9.0, fault_kind="epo", until=12.0)
+    assert abs(t["epo"] - 9.0) < 0.03 and round(t["mainc"] - t["epo"], 2) == 0.19, t
+    assert "hvil" not in t, t
+    f, t = run(fault_at=9.0, fault_kind="hvil", until=12.0)
+    assert abs(t["hvil"] - 9.0) < 0.03 and round(t["epo"] - t["hvil"], 2) == 0.25, t
     bms = BM.BMS(Clock())
     assert set(bms.undriven()) == set(BM.BMS.INPUTS), bms.undriven()
 
@@ -1487,13 +1517,91 @@ def test_model_battery_led():
     cc, seen = run([on, (10.0, 15, 3, 1)], at_epo=11.6)
     assert cc.flow_off_src == 3, cc.flow_off_src
     near(seen, {"drop": 10.45, "low": 11.33})
-    cc, seen = run([on, (10.0, 15, 4, 1)])
-    assert cc.flow == 1 and seen == {}, seen
+    for src in (4, 14):
+        cc, seen = run([on, (10.0, 15, src, 1)])
+        assert cc.flow == 1 and seen == {}, (src, seen)
+    cc, seen = run([on, (10.0, 15, 3, 1), (10.2, 15, 14, 1)])   # 14 changes nothing
+    assert cc.flow_off_src == 3, cc.flow_off_src
+    near(seen, {"drop": 10.45, "low": 11.33})
     pull = [on, (10.0, 15, 11, 0), (15.0, 11, 0, 1)]
     near(run(pull)[1], {"drop": 10.95, "low": 10.98, "high": 15.0})
     cc, seen = run(pull, hvil_early=True, until_s=12.0)
     near(seen, {"drop": 10.95, "low": 10.93})
     assert seen["low"] < seen["drop"], seen
+
+
+def test_model_replug():
+    """The models in closed loop, the handle pulled at 12 s and back in: the next session
+    starts 9.1 s after the first 0x410 of the BMS's new wake, with the contactors
+    closed. After a quick pull, 10 s later. After a slow pull, 10 s later, when the BMS's
+    boot in between is over; and 3 s later, in that boot, whose wake then counts. With
+    the handle back in before the BMS has lost its power there is no new wake: its EPO
+    stays, the contactors stay open, and no session starts until the handle has been
+    out again; the VCM logs that once, and only then. The handle out again before the
+    session starts: no session. Can-fail: RESTART_AFTER_WAKE_S 2; BMS_SILENT_S 1e9; a
+    session with the BMS silent; one with no new wake; NO_WAKE_LOG_S 1e9."""
+    import logging
+    lines = []
+
+    class Keep(logging.Handler):
+        def emit(self, record):
+            lines.append(record.getMessage())
+
+    def run(until_s, *events, **kw):
+        del lines[:]
+        keep, level = Keep(), CC.log.level
+        CC.log.addHandler(keep)
+        CC.log.setLevel(logging.WARNING)
+        CC.log.propagate = False
+        try:
+            return session(until_s, *events, **kw)
+        finally:
+            CC.log.removeHandler(keep)
+            CC.log.setLevel(level)
+            CC.log.propagate = True
+
+    def none_said():
+        return [x for x in lines if "NO new session" in x]
+
+    def session(until_s, *events, **kw):
+        lp = LP.Loop(vcm_start_s=9.1, **dict(dict(soc=50.0), **kw))
+        lp.charge_control.restart_on_replug = True
+        for t, pilot_s in events:
+            lp.at(t, (lambda x: x.charger.replug(x.t)) if pilot_s is None else
+                  (lambda x, p=pilot_s: x.charger.unplug(x.t, p)))
+        frames = lp.run(until_s)
+        firsts = [round(w["t"], 2) for w in EV.bms_wakes(frames)]
+        flow = [t for t, i, d in frames if i == SF.CMD and d[0] == 0
+                and P.dec_master(d)[:2] == (1, P.MODE_CHARGER)]
+        starts = [round(b, 2) for a, b in zip([-9.0] + flow, flow) if b - a > 4.0]
+        return lp, firsts, starts, EV.open_commands(frames)[1]
+    quick, slow = CH.PILOT_LOST_QUICK_S, CH.PILOT_LOST_S
+    for pull, back, wakes, wake_s in ((quick, 22.0, 2, 22.8), (slow, 22.0, 3, 22.8),
+                                      (slow, 15.0, 2, 14.5)):
+        lp, firsts, starts, bad = run(35.0, (12.0, pull), (back, None))
+        assert len(firsts) == wakes and abs(firsts[-1] - wake_s) < 0.1, (back, firsts)
+        assert len(starts) == 2 and abs(starts[1] - firsts[-1] - 9.1) < 0.06, (
+            back, firsts, starts)
+        assert bad == 0 and lp.bms.contactors_closed and lp.charge_control.restarts == 1
+        assert not none_said(), lines
+    # out of the hold: the handle is back in 0.3 s after the flow drop
+    hold = dict(soc=83.0, evap=True)
+    lp, firsts, starts, _bad = run(45.0, (20.0, quick), (21.4, None), **hold)
+    drop = lp.charge_control.flow_off_t
+    assert 0.25 < 21.4 - drop < 0.5, drop
+    assert len(firsts) == 1 and len(starts) == 1, (firsts, starts)
+    assert lp.bms.epo and not lp.bms.contactors_closed and lp.truck.vcm.output("bms_wake") == 1
+    assert len(none_said()) == 1 and "did not lose its power" in none_said()[0], lines
+    lp, firsts, starts, bad = run(75.0, (20.0, quick), (21.4, None), (45.0, quick),
+                                  (55.0, None), **hold)
+    assert len(firsts) == 2 and len(starts) == 2 and bad == 0, (firsts, starts)
+    assert len(none_said()) == 1, lines
+    # out again 4 s after it was back in, and in for good
+    lp, firsts, starts, bad = run(40.0, (12.0, quick), (22.0, None), (26.0, quick))
+    assert len(starts) == 1 and not lp.bms.on, (firsts, starts)
+    lp, firsts, starts, bad = run(52.0, (12.0, quick), (22.0, None), (26.0, quick),
+                                  (36.0, None))
+    assert len(starts) == 2 and bad == 0 and abs(starts[1] - firsts[-1] - 9.1) < 0.06
 
 
 def test_model_evse_wake():
@@ -1775,7 +1883,7 @@ TESTS = [test_startup_transients, test_sorted, test_wakes, test_bms_resets,
          test_holds_for_a_harness, test_no_b4_check, test_report_exit,
          test_loop, test_model_pages, test_model_b1, test_model_b2a, test_model_b2a_extended,
          test_model_b2b, test_model_hvil, test_model_battery_led,
-         test_model_evse_wake, test_model_bms_wake,
+         test_model_evse_wake, test_model_bms_wake, test_model_replug,
          test_model_charge_done, test_model_b3, test_model_ac,
          test_model_load_steps, test_truck_load_steps,
          test_mutations_runner]
@@ -1797,7 +1905,7 @@ def _rc(name):
 
 
 _CK_RULES = tuple(CK.RULES)
-EVENT_RULES = ("er", "ec", "dp", "ce", "bp", "pk")    # test_events.py has these
+EVENT_RULES = ("er", "ec", "dp", "ce", "bp", "bc", "pk")    # test_events.py has these
 
 
 def _ck(name):
@@ -1824,6 +1932,28 @@ def _const(module, name, value):
             lambda: setattr(mod, name, old), "%s.%s=%s" % (module, name, value))
 
 
+def _new_wake(name, rule):
+    """The VCM's rule for a new wake of the BMS without its part `name`."""
+    undo = []
+    return (lambda: undo.append(MU.wrap(CC.ChargeControl, "_new_wake", lambda _o: rule)),
+            lambda: undo.pop()(), "a new session whether or not the wake is " + name)
+
+
+def _close_without(name, level):
+    """The BMS closes its contactors as if its state `name` were at `level`."""
+    undo = []
+
+    def make(orig):
+        def f(self, t):
+            was = getattr(self, name)
+            setattr(self, name, level)
+            orig(self, t)
+            setattr(self, name, was)
+        return f
+    return (lambda: undo.append(MU.wrap(BM.BMS, "_close", make)),
+            lambda: undo.pop()(), "bms closes whatever its %s" % name)
+
+
 MUTANTS = [
     (_sf("sort_series"), test_sorted),
     (_sf("exact_id"), test_charger_retries),
@@ -1841,6 +1971,7 @@ MUTANTS = [
     (_rc("precharge"), test_records),
     (_rc("once"), test_records),
     (_rc("charges_only"), test_records),
+    (_rc("cause"), test_records),
     (_rc("boots"), test_records),
     (_sf("est_fresh"), test_established),
     (_sf("est_mainc"), test_established),
@@ -1875,11 +2006,21 @@ MUTANTS = [
     (_const("bms.bms", "CHG_DONE_S", 50.0), test_model_charge_done),
     (_const("fidelity.loop", "SIM_DEFAULTS", ("B2a",)), test_model_b2b),
     (_const("bms.bms", "BOOT_S", 2.25), test_model_b2b),
+    (_const("bms.bms", "SHORT_OFF_S", 99.0), test_model_b2b),
     (_const("bms.bms", "EPO_AFTER_HVIL_S", 0.5), test_model_hvil),
+    (_const("vcm.charge_control", "RESTART_AFTER_WAKE_S", 2.0), test_model_replug),
+    (_const("vcm.charge_control", "BMS_SILENT_S", 1e9), test_model_replug),
+    (_const("vcm.charge_control", "NO_WAKE_LOG_S", 1e9), test_model_replug),
+    (_new_wake("on", lambda cc, t: cc.bms_first_t > cc.flow_off_t), test_model_replug),
+    (_new_wake("new", lambda cc, t: cc._bms_on(t)), test_model_replug),
+    (_close_without("hvil", 1), test_model_hvil),
+    (_close_without("epo", 0), test_model_hvil),
     (_const("bms.bms", "MAINC_AFTER_EPO_S", 0.3), test_model_hvil),
     (_const("bms.bms", "MAINC_AFTER_OWN_EPO_S", 0.6), test_model_hvil),
     (_const("vcm.charge_control", "REACT_EPO_S", 0.5), test_model_battery_led),
     (_const("vcm.charge_control", "HVIL_AFTER_DROP_BY_SOURCE", {}), test_model_battery_led),
+    (_const("vcm.charge_control", "REACT_BY_SOURCE", {11: 0.95, 3: 0.45, 14: 2.9}),
+     test_model_battery_led),
     (_const("vcm.charge_control", "HVIL_BEFORE_FLOW_DROP", 0.0), test_model_battery_led),
     (_const("charger.charger", "WAKE_FALL_PULL_S", 0.5), test_model_evse_wake),
     (_const("charger.charger", "WAKE_BACK_S", 1.15), test_model_evse_wake),
