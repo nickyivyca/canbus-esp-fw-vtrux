@@ -484,6 +484,10 @@ ABORT_TESTER_MUT = {
     "X131_abort_not_counted": (_SC, [("                sl.deadline_n = s->held_deadline_n;\n                s->st.cls[c].aborted++;\n",
                                       "                sl.deadline_n = s->held_deadline_n;\n")]),
     "X132_requeued_two_times": (_SC, [("                if (q_push_head(&s->q[c], &sl))\n", "                if (q_push_head(&s->q[c], &sl) && q_push_head(&s->q[c], &sl))\n")]),
+    # 5.2 item 4's bound (1.5 ms, Q201): the second abort waits 1.7 ms, so the buffer is free just after the bound
+    "X160_second_abort_late": (_SC, [(
+        "    gs_buf_t b = s->hal->abort_if_awaiting(s->hal->ctx);\n",
+        "    gs_buf_t b = now - s->abort_since < 1700 ? s->hal->buf_state(s->hal->ctx) : s->hal->abort_if_awaiting(s->hal->ctx);\n")]),
 }
 BOOTSHA_TESTER_MUT = {
     # a failed read is not seen: the page carries the hash of whatever the buffer held (bs_read)
