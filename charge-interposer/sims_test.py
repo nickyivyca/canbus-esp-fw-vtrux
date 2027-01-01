@@ -21,12 +21,13 @@ VCU, in the older text below, is the VCM.
 vehicle_sim (the VCU's reaction to the charger leaving state 12, by
 shutdownSource; user, 2026-10-07 / 2026-10-08):
   - 11 with vehicleConnected dropped: flow 0 after 0.8-1.1 s;
-  - 3: 0.2-0.7 s; 14: 2.9 s; 4: ~0.15 s (the BMS's EPO leads);
+  - 3: 0.2-0.7 s; 4: ~0.15 s (the BMS's EPO leads);
   - 11 with the plug still in: flow kept on for 84 s, then flow 0 and
     STAND_BY of its own; and if the plug comes out first, the handle-pull
     reaction runs from that edge;
-  - 0 and 1 are ridden through; any other source is a simulator error, not
-    reacted to;
+  - 0 and 1 are ridden through; 14 is never the cause of an ending (user,
+    2026-12-31), so it is not reacted to; any other source is a simulator
+    error, not reacted to;
   - STAND_BY follows the flow drop out of the hold by ~250 ms.
 charger_sim (BELINV_chargePilotOnlineTime; user, 2026-10-08):
   - the timer holds at the handle pull and returns to 0 after the VCM's
@@ -124,7 +125,7 @@ def vcu_problems(table=None, plug_in_s=None):
         tol = STEP * 1.5
         # source 4: the VCM follows the BMS's EPO, before the charger stops
         # (spec 9, user 2026-12-28)
-        for src, lo, hi in ((11, 0.8, 1.1), (3, 0.2, 0.7), (14, 2.9, 2.9),
+        for src, lo, hi in ((11, 0.8, 1.1), (3, 0.2, 0.7),
                             ("EPO", 0.1, 0.2)):
             drop, gap = vcu_reaction(src, 0)
             if drop is None or not lo - tol <= drop <= hi + tol:
@@ -143,12 +144,14 @@ def vcu_problems(table=None, plug_in_s=None):
         if drop is None or not 30.8 - tol <= drop <= 31.1 + tol:
             probs.append("source 11, plug in, then the plug out at +30 s: "
                          "flow 0 after %s s, spec 30.8-31.1 s" % drop)
-        for src in (0, 1, 7, None):
-            drop, _gap = vcu_reaction(src, 1, horizon=20.0)
+        # 14 with the plug out too: the charger shows it after a pull
+        for src, conn in ((0, 1), (1, 1), (14, 1), (14, 0), (7, 1), (None, 1)):
+            drop, _gap = vcu_reaction(src, conn, horizon=20.0)
             if drop is not None:
-                probs.append("source %r: flow dropped after %.2f s; spec 9 "
-                             "rides 0 and 1 through and treats any other "
-                             "source as a simulator error" % (src, drop))
+                probs.append("source %r, plug %s: flow dropped after %.2f s; "
+                             "spec 9 rides 0 and 1 through, 14 ends no "
+                             "session, and any other source is a simulator "
+                             "error" % (src, "in" if conn else "out", drop))
     finally:
         CCM.REACT_BY_SOURCE.clear()
         CCM.REACT_BY_SOURCE.update(saved[0])
@@ -385,8 +388,7 @@ def measured():
     """The observed values the checks below judge, printed so a run file
     shows observed against the spec and not only ok."""
     out = []
-    for src, lo, hi in ((11, 0.8, 1.1), (3, 0.2, 0.7), (14, 2.9, 2.9),
-                        ("EPO", 0.1, 0.2)):
+    for src, lo, hi in ((11, 0.8, 1.1), (3, 0.2, 0.7), ("EPO", 0.1, 0.2)):
         drop, gap = vcu_reaction(src, 0)
         out.append("vehicle_sim source %s, plug out: flow 0 after %s s (spec "
                    "%.2f-%.2f s), STAND_BY %s s after it"
@@ -1475,10 +1477,13 @@ def main():
     for p in vcu_problems():
         check(False, "vehicle_sim: " + p)
     check(not vcu_problems(), "vehicle_sim reacts per shutdownSource as spec 9 "
-          "says (11, 3, 14, 4, 11 with the plug in, 0/1 ridden through, any "
-          "other source not reacted to)")
+          "says (11, 3, 4, 11 with the plug in, 0/1 ridden through, 14 and "
+          "any other source not reacted to)")
     check(bool(vcu_problems(table={11: 1.0, 3: 0.5, 14: 0.5, 4: 0.5})),
           "can fail: a VCU that reacts by mode, not by source, is caught")
+    check(bool(vcu_problems(table={**CCM.REACT_BY_SOURCE, 14: 2.9})),
+          "can fail: a VCU that ends a session on source 14, as the models "
+          "did until 2026.12.29, is caught")
     check(bool(vcu_problems(plug_in_s=0.95)),
           "can fail: a VCU that treats source 11 with the plug in as a pull "
           "is caught")

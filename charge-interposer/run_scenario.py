@@ -2600,6 +2600,7 @@ def run_one(sc, args, outdir):
     order = None
     hold = None
     fill = None
+    closing = None
     reset = None
     board_start = None
     if tap is not None:
@@ -2658,6 +2659,7 @@ def run_one(sc, args, outdir):
             if any(k == "hold_follows_loads" for k, _v in sc.expect):
                 hold = hold_series_from_trace(trace_path)
             fill = fill_overlap(trace_rows(trace_path))
+            closing = start_contactors(trace_rows(trace_path))
             l1 = check_flight_core(trace_path,
                                    keep=getattr(args, "keep_traces", False))
     stimulus = None
@@ -2688,7 +2690,7 @@ def run_one(sc, args, outdir):
                     acker_first=acker_first, stimulus=stimulus, vstim=vstim,
                     hold_wire=hold_wire, wrows=wrows, prio=prio,
                     witness_void=witness_void, board_start=board_start,
-                    misfits=misfits, fill=fill)
+                    misfits=misfits, fill=fill, closing=closing)
 
 
 def board_tap(args, int_log, platform=None):
@@ -3775,6 +3777,59 @@ def fill_overlap(rows):
                   "state 12" % n)
 
 
+# The BMS's contactors at each start (the charge-interposer reviewer,
+# 2026-12-31). On the truck the VCM's first command with the flow bit on comes
+# after the BMS has closed them. A start before that is not the truck's, at a
+# plug-in or after a replug, and the run is not a product result.
+MAINC_CLOSED = (11, 12)         # 0x440 bcm_mainc_stat with them closed
+BMS_WAKE_GAP_MS = 500           # no 0x410 for this long: the next one is a wake
+
+
+def start_contactors(rows):
+    """-> (ok, why): at each start the contactors were closed, by the newest
+    0x440. A start is a page 00 of the VCM with the flow bit on, when its page
+    00 before had it off or there was none. None if `rows` is None. rows:
+    trace_rows()'s. `why` has the times of each start from the first 0x410 of
+    that wake of the BMS."""
+    if rows is None:
+        return None
+    import protocol as P                # local: run_scenario stays light
+    wake = bms = mainc = closed = None
+    flow = 0
+    told, early = [], 0
+    for side, ms, fid, data in rows:
+        if side != "V":
+            continue
+        if fid == 0x410:
+            if bms is None or ms - bms >= BMS_WAKE_GAP_MS:
+                wake, mainc, closed = ms, None, None
+            bms = ms
+        elif fid == 0x440:
+            wake = ms if wake is None else wake
+            was, mainc = mainc, P.decode(P.EPRI, fid, data).get(
+                "bcm_mainc_stat")
+            if mainc in MAINC_CLOSED and was not in MAINC_CLOSED:
+                closed = ms
+        elif fid == 0x18EFC000 and data[0] == 0:
+            was, flow = flow, P.dec_master(data)[0]
+            if was or not flow:
+                continue
+            at = ("%.2f s" % ((ms - wake) / 1000.0) if wake is not None
+                  else "%d ms of the trace, before any 0x410," % ms)
+            if mainc in MAINC_CLOSED:
+                told.append("closed at %.2f s, the command at %s" % (
+                    (closed - wake) / 1000.0, at))
+            else:
+                early += 1
+                told.append("NOT closed (bcm_mainc_stat %s) at the command at "
+                            "%s" % (mainc, at))
+    if not told:
+        return (False, "the VCM sent no command with the flow bit on, so no "
+                       "start is in the trace")
+    return (not early, "%d start%s, from the BMS's first 0x410 of each wake: %s"
+            % (len(told), "" if len(told) == 1 else "s", "; ".join(told)))
+
+
 # A board run's order, from the PCAN witness on its device clock (reviewer,
 # 2026-10-14). The witness sees the charger's fault frame only after the
 # board has forwarded it; the board had it on CAN2 one bridge latency
@@ -4676,7 +4731,7 @@ def evaluate(sc, veh_log, chg_log, int_log, timed_out, l1=None, inv=None,
              order=None, hold=None, diag82=None, reset=None, acker_first=None,
              stimulus=None, vstim=None, hold_wire=None, wrows=None,
              prio=None, witness_void=None, board_start=None, misfits=None,
-             fill=None):
+             fill=None, closing=None):
     veh = veh_log.read_text(errors="replace")
     chg = chg_log.read_text(errors="replace")
     intp = int_log.read_text(errors="replace")
@@ -4731,6 +4786,10 @@ def evaluate(sc, veh_log, chg_log, int_log, timed_out, l1=None, inv=None,
     if fill is not None:
         premises.append((fill[0], "bench premise, the BMS's wake: %s"
                          % fill[1]))
+    # ... and its contactors at each start of the VCM (start_contactors)
+    if closing is not None:
+        premises.append((closing[0], "bench premise, the contactors: %s"
+                         % closing[1]))
     for kind, val in sc.expect:
         if kind == "forced_order":
             ok, why = _forced_order(order, val["first"], val["min_gap_s"])
