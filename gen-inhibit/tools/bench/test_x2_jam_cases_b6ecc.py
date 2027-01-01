@@ -324,6 +324,49 @@ def second_witness_checks(C):
                                             [short, full], pcan_seq=[full, full])) or ({}, "", [])
     check("without --second-witness the PCAN record is not read: the Kvaser's short arm is re-sent",
           tries == [0, 0] and len(rec.get("short_arms") or []) == 1 and rec.get("second_witness") is None, tries)
+    must_trip_checks(C)
+
+
+def must_trip_checks(C):
+    """At least one arm of a call must have had to trip (gen-inhibit reviewer, 2026-12-31, after bench run
+    dc15): an arm whose pulse 5 is an error for the PCAN only is judged by the bounds on the device's
+    count and proves nothing about the 10th event, so up to --resend-short more arms are run."""
+    full, short = wit_errs(10), short_errs(10, {5})
+    t5 = full[4]
+    edge, must = (short, full, {t5}, short, None), (full, full, set(), full, 119.15)
+    bad = (full, full, set(), full, None)           # had to trip and did not
+
+    def go(seq, **k):
+        a = ns(n=10, judge_first=None, ecc=False, resend_short=2, second_witness=True, **k)
+        rec, out, tries = tried(lambda: run_seq(C, a, [s[0] for s in seq], [s[4] for s in seq], pcan_seq=[s[1] for s in seq],
+                                                eof_seq=[s[2] for s in seq], counted=[s[3] for s in seq])) or ({}, "", [])
+        return rec, out, tries, [x["judge"].get("verdict") for x in rec.get("arms") or []]
+    rec, out, tries, v = go([edge, edge, must], arms=2)
+    check("two arms judged by bounds: one arm more, which had to trip: PASS",
+          tries == [0, 1, 2] and v == ["PASS"] * 3 and rec.get("arms_added") == 1 and rec.get("verdict") == "PASS", (tries, v))
+    check("... and the call says that it added one", "arms added because none had to trip: 1" in out, out[-300:])
+    check("... and the arm's bounds are printed", "  the device may count 9 to 10: an error for the PCAN only at [pulse, id sent "
+          "twice] [[5, None]], for the device only at [], at no witness and not proven []" in out, out[-900:])
+    rec, out, tries, v = go([edge, must], arms=2)
+    check("one arm judged by bounds and one that had to trip: none added", tries == [0, 1] and v == ["PASS"] * 2
+          and rec.get("arms_added") == 0 and "arms added" not in out, (tries, v))
+    rec, out, tries, v = go([edge], arms=1)
+    last = ((rec.get("arms") or [{}])[-1].get("judge") or {}).get("why", "")
+    check("none had to trip in 1 + 2 arms: the last is INCONCLUSIVE, and so is the call",
+          tries == [0, 1, 2] and v == ["PASS", "PASS", "INCONCLUSIVE"] and rec.get("verdict") == "INCONCLUSIVE", (tries, v))
+    check("... with the reason, which the suite reads as INCONCLUSIVE", C.NO_MUST_TRIP in last
+          and C.AR.b6_arm(last) == "inconclusive" and "arm 2 (replay 100.0/s): INCONCLUSIVE" in out, last)
+    rec, out, tries, v = go([edge, bad], arms=2)
+    check("the arm that had to trip failed: none added", tries == [0, 1] and v == ["PASS", "FAIL"]
+          and rec.get("verdict") == "FAIL", (tries, v))
+    pair = [t5 - 12e-6, t5 + 230e-6]
+    own = [(t5, 0x051, "080080ff7f0f"), (t5 + 0.000171, 0x051, "080080ff7f0f")]
+    a = ns(n=10, judge_first=None, ecc=False, arms=1, resend_short=2, second_witness=True)
+    rec, out, tries = tried(lambda: run_seq(C, a, [short, full], [119.15, 119.15], pcan_seq=[short, full], counted=[full, full],
+                                            rx_seq=[pair, []], wire_seq=[own, []])) or ({}, "", [])
+    v = [x["judge"].get("verdict") for x in rec.get("arms") or []]
+    check("the arm's wire reaches the judge: the device's frame sent again at the pulse no witness saw",
+          v == ["PASS", "PASS"] and rec["arms"][0]["judge"]["count_bounds"]["device_end"] == [[5, 0x051]], (tries, v))
 
 
 def band_checks(C):
@@ -409,32 +452,38 @@ def short_errs(n, missing):
 
 
 class SeqWit:
-    """A witness that gives each arm its own error frames, in order."""
-    def __init__(self, seq):
-        self.seq, self.calls = list(seq), 0
+    """A witness that gives each arm its own error frames, and its own frames (wire), in order."""
+    def __init__(self, seq, wire=None):
+        self.seq, self.wire, self.calls = list(seq), wire, 0
 
     def clocked(self):
         e = self.seq[min(self.calls, len(self.seq) - 1)]
+        w = self.wire[min(self.calls, len(self.wire) - 1)] if self.wire else []
         self.calls += 1
-        return [], list(e), {"stub": True}
+        return list(w), list(e), {"stub": True}
 
 
-def pcan_raw(err_times, end):
+def pcan_raw(err_times, end, eof=(), rx=()):
     """A PcanWitness record: a message every 50 ms from 95 s to end, one per error frame (id 4);
-    device stamps 5000 s behind, receipt 1 ms after (x2_jam_cases.judge_two, 2026-12-17)."""
+    device stamps 5000 s behind, receipt 1 ms after (x2_jam_cases.judge_two, 2026-12-17). eof: the error
+    times that are a form error in the end of frame of a frame it sent; rx: more frames it received."""
     pts, det, t = [], [], 95.0
     while t < end:
         pts.append((t, t + 0.001, t - 5000.0))
         t += 0.05
     for t in err_times:
         pts.append((t, t + 0.001, t - 5000.0))
-        det.append((t + 0.001, 4, "0000", t - 5000.0))
+        det.append((t + 0.001,) + ((2, "001a0000") if t in eof else (4, "0000")) + (t - 5000.0,))
+    for t in rx:
+        pts.append((t, t + 0.001, t - 5000.0))
     return {"points": pts, "error_detail": det}
 
 
-def run_seq(C, a, seq, latches=None, pcan_seq=None):
+def run_seq(C, a, seq, latches=None, pcan_seq=None, eof_seq=None, counted=None, rx_seq=None, wire_seq=None):
     """case_threshold with the bench stubbed, one (errs, latch_at) per arm try; returns
-    (rec, printed text, the witness). pcan_seq: the PCAN's error frames per try (--second-witness)."""
+    (rec, printed text, the witness). pcan_seq: the PCAN's error frames per try (--second-witness);
+    eof_seq, rx_seq: pcan_raw's eof and rx per try; counted: the errors the device counts per try, as
+    err_n on every page; wire_seq: the Kvaser's frames per try."""
     end = 110.0 + a.n + 12.0
     ph = {"replay_start": 95.0, "arm_posted": 100.0, "pulses_start": 110.0,
           "pulses_end": 110.0 + a.n, "mode0_posted": end}
@@ -446,14 +495,19 @@ def run_seq(C, a, seq, latches=None, pcan_seq=None):
         tries.append(k)
         lat = latches[min(i, len(latches) - 1)]
         arm = {"n": k, "phases": dict(ph), "samples": page_samples(a.n, lat, end)}
+
+        def nth(s, default):
+            return s[min(i, len(s) - 1)] if s else default
+        if counted is not None:
+            arm["samples"] = [(t, dict(s, err_n=sum(1 for e in nth(counted, []) if e < t))) for t, s in arm["samples"]]
         if pcan_seq is not None:
-            arm["pcan_witness_raw"] = pcan_raw(pcan_seq[min(i, len(pcan_seq) - 1)], end + 1.0)
+            arm["pcan_witness_raw"] = pcan_raw(nth(pcan_seq, []), end + 1.0, nth(eof_seq, ()), nth(rx_seq, ()))
         return arm
     C.reset_wican_to_off = lambda: {"ok": True, "why": "stub"}
     C.arm_live = arm_live
     C.replay_rate_device_off = lambda frames, ph_: 100.0
     C.time.sleep = lambda s: None
-    wit = SeqWit(seq)
+    wit = SeqWit(seq, wire_seq)
     rec, buf = {}, io.StringIO()
     with contextlib.redirect_stdout(buf):
         C.case_threshold(a, rec, None, wit)
@@ -792,6 +846,18 @@ MUTANTS = [
      '        if False:\n            tw = j["two_witness"]\n'),
     ("--second-witness: the record does not name it", '                             if getattr(a, "second_witness", False) else None)',
      "                             if False else None)"),
+    # 2026-12-31: at least one arm must have had to trip (gen-inhibit reviewer, after bench run dc15)
+    ("must trip: no arm is added", '                rec["arms_added"] += 1\n', "                pass\n"),
+    ("must trip: arms added without an end", '            if rec["arms_added"] < resend:\n', '            if rec["arms_added"] < resend + 1:\n'),
+    ("must trip: the last arm stays PASS", '            elif j["verdict"] == "PASS":\n                arm["judge"] = j = dict(',
+     '            elif False:\n                arm["judge"] = j = dict('),
+    ("must trip: the last arm's verdict is not recorded", '                arm["judge"] = j = dict(j, verdict="INCONCLUSIVE", why="%s: %s %s"',
+     '                j = dict(j, verdict="INCONCLUSIVE", why="%s: %s %s"'),
+    ("must trip: an arm is always added", 'rec["arms_added"] and lacks_must_trip(rec["arms"]):', 'rec["arms_added"]:'),
+    ("must trip: asked after the first arm", '        if k + 1 == a.arms + rec["arms_added"] and lacks', "        if lacks"),
+    ("must trip: the added arms not printed", '    if rec["arms_added"]:\n', "    if False:\n"),
+    ("the bounds not printed", '            b = j.get("count_bounds")\n', "            b = None\n"),
+    ("the arm's wire not passed", ', cut=cut, wire=arm["wire"])', ", cut=cut)"),
 ]
 
 

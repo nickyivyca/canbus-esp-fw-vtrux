@@ -968,10 +968,21 @@ def judge_bus_stop(c, case, v):
                 "first abort page %+.3f s from the last 0x051" % (ta - last))
 
 
+def stimulus_end(c):
+    """When the last frame of the stimulus was on the wire: the last frame whose id is not
+    one of the device's diag pages (0x7F0 and up)."""
+    return max(t for t, i, _ in c.frames if i < 0x7F0)
+
+
 def judge_gate_refuse(c, case, v):
     """The gate holds the arm off on one failing condition, the case's, and
     arm_block names it (spec 7 conditions 1, 5, 6). Exactly one condition fails
-    in each stimulus, so the block cannot honestly name another."""
+    in each stimulus, so the block cannot honestly name another. That holds while the
+    stimulus runs. After it every signal goes stale, each at its own time, and a page has no
+    single right reason; once 0x051 is stale, no_fresh_cmd is right (condition 1). So the
+    block is judged on the pages up to the stimulus's last frame, however long the recording
+    runs on (run dc15, 2026-12-31: 5.3 s; the gen-inhibit reviewer, 2026-12-31). "never live"
+    and "no abort" are judged to the recording's end."""
     t_arm = (c.post_times(3) or [None])[0]
     v.need("arm POST recorded", t_arm is not None, "")
     if t_arm is None:
@@ -1001,10 +1012,11 @@ def judge_gate_refuse(c, case, v):
            and (blk == "no_fresh_failcount" or c.times(FAILCOUNT_ID)), "")
     v.check("never live", not c.dev, "%d device 0x051" % len(c.dev))
     pages = pages_between(c.p7f8, t_arm + PAGE_LAG_S, t_end)
+    ab = [round(t - t_arm, 2) for t, d in pages if int(d["diag_abort_reason"]) != 0]
+    pages = pages_between(pages, t_arm, stimulus_end(c))
     v.need("0x7F8 pages while armed", len(pages) >= 2, "%d" % len(pages))
     wrong = [(round(t - t_arm, 2), block_name(d)) for t, d in pages if block_name(d) != blk]
     v.check("arm_block names %s" % blk, not wrong, "%s" % wrong[:5] if wrong else "%d pages" % len(pages))
-    ab = [round(t - t_arm, 2) for t, d in pages if int(d["diag_abort_reason"]) != 0]
     v.check("no abort", not ab, "abort at %s s" % ab if ab else "")
 
 

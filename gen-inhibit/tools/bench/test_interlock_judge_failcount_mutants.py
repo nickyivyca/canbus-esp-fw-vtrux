@@ -47,6 +47,15 @@ MUTANTS = [
     ("trip 5: 0x5A0's window 0.5 s", "0x054: 0.5, 0x471: 0.5, 0x5A0: 1.0}", "0x054: 0.5, 0x471: 0.5, 0x5A0: 0.5}"),
     ("trip 5: 0x5A0 named stale_shift", '0x639: "stale_shift", 0x5A0: "stale_failcount"}',
      '0x639: "stale_shift", 0x5A0: "stale_shift"}'),
+    # The window of the gate's block (2026-12-31, run dc15)
+    ("gate: the block judged to the recording's end", "if i < 0x7F0)", "if i < 0x800)"),
+    ("gate: the block's window ends 1.5 s early", "stimulus_end(c))\n", "stimulus_end(c) - 1.5)\n"),
+    ("gate: no abort judged only in the block's window",
+     '"%d pages" % len(pages))\n    v.check("no abort", not ab, "abort at %s s" % ab if ab else "")',
+     '"%d pages" % len(pages))\n    v.check("no abort", not [1 for t, d in pages if int(d["diag_abort_reason"]) != 0], "")'),
+    ("gate: the pages counted over the recording",
+     '    pages = pages_between(pages, t_arm, stimulus_end(c))\n    v.need("0x7F8 pages while armed", len(pages) >= 2, "%d" % len(pages))\n',
+     '    v.need("0x7F8 pages while armed", len(pages) >= 2, "%d" % len(pages))\n    pages = pages_between(pages, t_arm, stimulus_end(c))\n'),
 ]
 
 

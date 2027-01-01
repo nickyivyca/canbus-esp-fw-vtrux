@@ -788,7 +788,10 @@ def run_case(can, LF, info, parsed, power, stamp):
             time.sleep(0.01)
         th.join(timeout=10.0)
     finally:
-        rec["page_end"] = {k: (LF.page() or {}).get(k) for k in PAGE_FIELDS}
+        # One read for all fields: one snapshot, and no 5 s tail (each read of a silent bus's
+        # page waits for the worker's 200 ms timeout; the gen-inhibit reviewer, 2026-12-31).
+        end = LF.page() or {}
+        rec["page_end"] = {k: end.get(k) for k in PAGE_FIELDS}
         try:
             LF.dev_post("/gen_inhibit_set?mode=0")
         except Exception:

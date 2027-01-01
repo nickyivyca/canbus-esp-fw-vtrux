@@ -2,7 +2,8 @@
 """Mutants of test_only_inert's page-key record and spacing (page_key_result,
 REASON_FIELDS, wait_before; reviewer, 2026-10-17), and since 2026-12-13 of its probe
 plan, its plain requests and the page-key probe's requests sent while live
-(probe_plan, probe_http, page_sends; GI_FORCE_INHIBIT); test_test_only_inert.py must
+(probe_plan, probe_http, page_sends; GI_FORCE_INHIBIT), and since 2026-12-31 of a
+request's status (post_status, effect_present); test_test_only_inert.py must
 fail on each BY A CHECK. A crash is not a kill, and an edit that does not apply
 is an error.
 
@@ -45,6 +46,13 @@ MUTANTS = [
      '        out["http_status"] = statuses     # the table\'s own requests are', "        pass"),
     ("the plain probe sends nothing", '        st, _body = http(method, path)\n        out["http_status"][path] = st',
      '        st, _body = 404, ""\n        out["http_status"][path] = st'),
+    # 2026-12-31 (bench run dc15, B19absent): a crash request's status, and a request with none
+    ("a crash request's status is not read", 'r"HTTP(?: ?Error)? (\\d{3})\\b"', 'r"HTTP ?Error (\\d{3})\\b"'),
+    ("a request with no status is the effect", "if any(s not in (404, None) for s in got)", "if any(s != 404 for s in got)"),
+    ("a request with no status is absent", "return None if None in got else False", "return False"),
+    ("no status hides another request's answer", "        if any(s not in (404, None) for s in got):\n            return True\n"
+     "        return None if None in got else False",
+     "        if None in got:\n            return None\n        return any(s != 404 for s in got)"),
 ]
 
 

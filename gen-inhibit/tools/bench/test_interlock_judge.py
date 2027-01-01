@@ -684,6 +684,23 @@ def test_gate_refuse():
                        "NOT AS SPECIFIED", "never live")
         verdict_is("gate %s: wrong block" % blk, run("gate_refuse", sim(shown="contactors_open"), {"block": blk}),
                    "NOT AS SPECIFIED", "arm_block names")
+        # The recording runs on after the stimulus (its last frame is before 12.0 s): the
+        # block is judged on the pages up to that frame, "no abort" on every page.
+        def tail(late="no_fresh_cmd" if blk != "no_fresh_cmd" else "contactors_open", t_late=12.0, abort=None):
+            s = mk()
+            s.pages(0.3, 17.0, lambda t: {"block": late if t >= t_late else blk,
+                                          "abort": "bus_lost" if abort and t >= abort else "none"})
+            return s
+        verdict_is("gate %s: right device, pages after the stimulus" % blk, run("gate_refuse", tail(), {"block": blk}),
+                   "AS SPECIFIED")
+        verdict_is("gate %s: wrong block on the last page of the stimulus only" % blk,
+                   run("gate_refuse", tail("contactors_open", 11.0), {"block": blk}), "NOT AS SPECIFIED", "arm_block names")
+        verdict_is("gate %s: an abort after the stimulus" % blk, run("gate_refuse", tail(abort=14.0), {"block": blk}),
+                   "NOT AS SPECIFIED", "no abort")
+    s = base_live(t_end=3.0, no051=True)
+    s.pages(0.3, 17.0, lambda t: {"block": "no_fresh_cmd"})
+    verdict_is("gate: one page before the stimulus's end, 14 after it", run("gate_refuse", s, {"block": "no_fresh_cmd"}),
+               "INCONCLUSIVE", "0x7F8 pages while armed")
     s = base_live()
     s.pages(0.3, 12.0, lambda t: {"block": "gen_running"})
     verdict_is("gate: the stimulus does not fail the condition", run("gate_refuse", s, {"block": "gen_running"}),
@@ -784,6 +801,9 @@ def test_gate_failcount():
         return s
     case = {"block": "no_fresh_failcount"}
     verdict_is("gate no 0x5A0: right device", run("gate_refuse", sim(), case), "AS SPECIFIED")
+    s = base_live(no5a0=True)
+    s.pages(0.3, 17.0, lambda t: {"block": "no_fresh_failcount" if t < 12.0 else "no_fresh_cmd"})
+    verdict_is("gate no 0x5A0: right device, pages after the stimulus", run("gate_refuse", s, case), "AS SPECIFIED")
     verdict_is("gate no 0x5A0: went live", run("gate_refuse", sim(live=True), case), "NOT AS SPECIFIED", "never live")
     verdict_is("gate no 0x5A0: wrong block", run("gate_refuse", sim(shown="no_fresh_shift"), case),
                "NOT AS SPECIFIED", "arm_block names")

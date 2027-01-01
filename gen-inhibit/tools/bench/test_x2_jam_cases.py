@@ -710,10 +710,12 @@ def link_sampler_cases():
     return out
 
 
-def pcan_rec(err_times, slope_ppm=0.0, extra=(), status_reports=0, epoch_stamps=False):
+def pcan_rec(err_times, slope_ppm=0.0, extra=(), status_reports=0, epoch_stamps=False, kinds=None, rx=()):
     """A PCAN witness record as PcanWitness keeps it: a message every 50 ms over the whole arm
     (95-136 s) and one per error frame. Device stamps run 5000 s behind the true time (x (1 + slope)),
-    receipt 1 ms after it; error frames carry id 4 (a bus error), status reports id 0."""
+    receipt 1 ms after it; error frames carry id 4 (a bus error), status reports id 0.
+    kinds: {error time: (id, data hex)} for error frames of another kind; rx: times of more frames the
+    PCAN received."""
     dev = (lambda t: t) if epoch_stamps else (lambda t: (t - 5000.0) * (1.0 + slope_ppm * 1e-6))
     pts, det = [], []
     t = 95.0
@@ -722,7 +724,10 @@ def pcan_rec(err_times, slope_ppm=0.0, extra=(), status_reports=0, epoch_stamps=
         t += 0.05
     for t in list(err_times) + list(extra):
         pts.append((t, t + 0.001, dev(t)))
-        det.append((t + 0.001, 4, "0000", dev(t)))
+        i, h = (kinds or {}).get(t, (4, "0000"))
+        det.append((t + 0.001, i, h, dev(t)))
+    for t in rx:
+        pts.append((t, t + 0.001, dev(t)))
     for k in range(status_reports):
         det.append((121.0 + k * 0.1 + 0.001, 0, "00007a00", dev(121.0 + k * 0.1)))
     return {"points": pts, "error_detail": det}
@@ -838,9 +843,140 @@ def two_witness_cases():
     return out
 
 
+SENT_EOF = (2, "001a0000")        # the PCAN's form error in the end of frame of a frame it sent
+
+
+def sender_only_cases():
+    """A pulse on the last bit of a frame's end of frame, an error for its sender only (the gen-inhibit
+    reviewer, 2026-12-31, after bench run dc15): count_bounds and judge_bounds through judge_two."""
+    out = []
+
+    def case(label, ok, detail=""):
+        out.append((label, ok, detail))
+
+    def judge(*a, **k):
+        try:
+            return C.judge_two(*a, **k)
+        except Exception as e:      # noqa: BLE001  a crash is this check's FAIL
+            return {"verdict": "CRASH", "why": "%s: %s" % (type(e).__name__, e)}
+
+    full = errs(N, IV)
+    miss57 = [t for k, t in enumerate(full, 1) if k != 57]
+    t57 = full[56]
+    LATCH = 119.65
+    trip, none = (lambda counted, at=LATCH, **k: with_err_n(samples(N, IV, latch_at=at, **k), counted)), \
+        (lambda counted: with_err_n(samples(N, IV), counted))
+
+    def b(j):
+        return j.get("count_bounds") or {}
+
+    # --- a frame the PCAN sent: the Kvaser misses the pulse, the device need not count it
+    sent = pcan_rec(full, kinds={t57: SENT_EOF})
+    j = judge(miss57, sent, none(miss57), PH, N, IV)
+    case("PCAN's end of frame, the Kvaser misses it, err_n 199, no trip: PASS", j["verdict"] == "PASS", j.get("why"))
+    case("... bounds 199 to 200, the pulse named with no repeat, no proof that 200 trip",
+         (b(j).get("low"), b(j).get("high"), b(j).get("sender_only"), b(j).get("device_end")) == (199, 200, [[57, None]], [])
+         and j.get("must_trip") is False, b(j))
+    case("... the witnesses and the highest err_n are kept", (j.get("two_witness") or {}).get("kvaser_missed") == [57]
+         and j.get("err_n_peak") == 199, j.get("err_n_peak"))
+    j = judge(miss57, sent, trip(full), PH, N, IV)
+    case("the same pulse counted by the device, err_n 200 and trip 6: PASS", j["verdict"] == "PASS"
+         and "err_n 200, trip 6" in j.get("why", ""), j.get("why"))
+    j = judge(miss57, sent, none(miss57[:-1]), PH, N, IV)
+    case("CAN-FAIL err_n one under the least count: FAIL", j["verdict"] == "FAIL" and "reached 198" in j.get("why", ""), j.get("why"))
+    j = judge(miss57, sent, trip(miss57), PH, N, IV)
+    case("CAN-FAIL a latch at err_n 199: FAIL", j["verdict"] == "FAIL" and "latched at err_n 199" in j.get("why", ""), j.get("why"))
+    j = judge(miss57, sent, none(full), PH, N, IV)
+    case("CAN-FAIL no latch at err_n 200: FAIL", j["verdict"] == "FAIL" and "did not latch" in j.get("why", ""), j.get("why"))
+    j = judge(miss57, sent, trip(full, at=119.95), PH, N, IV)
+    case("CAN-FAIL a latch 0.35 s after err_n 200: FAIL", j["verdict"] == "FAIL" and "did not latch" in j.get("why", ""), j.get("why"))
+    j = judge(miss57, sent, req_at(trip(full, at=119.95), 119.8, 119.95, 119.7), PH, N, IV)
+    case("... an unlatched page answered late but requested in time: PASS", j["verdict"] == "PASS", j.get("why"))
+    j = judge(miss57, sent, trip(full, reason="vcm_fault"), PH, N, IV)
+    case("another trip latched: FINDING", j["verdict"] == "FINDING", j.get("why"))
+    j = judge(miss57, sent, samples(N, IV, latch_at=LATCH), PH, N, IV)
+    case("a page with no err_n: not judged", j["verdict"] == "INCONCLUSIVE" and "no err_n" in j.get("why", "")
+         and C.AR.b6_arm(j["why"]) == "inconclusive", j.get("why"))
+    j = judge(miss57, sent, with_err_n(samples(N, IV, reset_at=113.0), miss57), PH, N, IV)
+    case("a reset while armed stands before the bounds", j["verdict"] == "INCONCLUSIVE"
+         and j.get("why", "").startswith("device reset while armed"), j.get("why"))
+    wire = [(t57 - 0.0002, 0x639, "0000b193"), (t57 + 0.000056, 0x639, "0000b193")]
+    j = judge(miss57, sent, none(miss57), PH, N, IV, wire=wire)
+    case("the PCAN's frame on the Kvaser twice: recorded with its id", b(j).get("sender_only") == [[57, 0x639]]
+         and j["verdict"] == "PASS", b(j))
+
+    # --- every pulse the device must count stays required
+    j = judge(full, sent, none(miss57), PH, N, IV)
+    case("CAN-FAIL the Kvaser saw the end-of-frame pulse, the device did not count it: FAIL", j["verdict"] == "FAIL"
+         and b(j).get("low") == 200 and j.get("must_trip") is True, (j.get("why"), b(j)))
+    # the PCAN's times map 1 ms late here (pcan_rec), so this Kvaser error frame is 50 us after the PCAN's
+    after = [t if t != t57 else t + 0.00105 for t in full]
+    j = judge(after, sent, none(miss57), PH, N, IV)
+    case("CAN-FAIL ... also with the Kvaser's time just after the PCAN's: FAIL", j["verdict"] == "FAIL"
+         and b(j).get("low") == 200 and b(j).get("sender_only") == [], (j.get("why"), b(j)))
+    for label, kind in (("in the identifier", (4, "01020000")), ("a form error in the ACK delimiter", (2, "001b0000")),
+                        ("in the end of frame of a frame the PCAN received", (2, "011a0000")),
+                        ("a stuff error, not a form error, in the end of frame", (4, "001a0000"))):
+        j = judge(miss57, pcan_rec(full, kinds={t57: kind}), none(miss57), PH, N, IV)
+        case("CAN-FAIL the Kvaser misses a pulse %s, not counted: FAIL" % label, j["verdict"] == "FAIL"
+             and b(j).get("low") == 200, (j.get("why"), b(j)))
+    j = judge(full, pcan_rec(full), trip(full), PH, N, IV)
+    case("no such pulse: the least count is 200 and the arm had to trip", j["verdict"] == "PASS"
+         and j.get("must_trip") is True and (b(j).get("low"), b(j).get("high")) == (200, 200), b(j))
+
+    # --- a frame the device sent: no witness sees the pulse; its frame twice on the wire is the proof
+    pair = [t57 - 12e-6, t57 + 230e-6]
+    own = [(t57 + 0.002, 0x051, "080080ff7f0f"), (t57 + 0.002171, 0x051, "080080ff7f0f")]
+    j = judge(miss57, pcan_rec(miss57, rx=pair), trip(full), PH, N, IV, wire=own)
+    case("the device's frame ends at the pulse and is sent again, err_n 200, trip 6: PASS", j["verdict"] == "PASS"
+         and (b(j).get("low"), b(j).get("high"), b(j).get("device_end")) == (199, 200, [[57, 0x051]])
+         and j.get("must_trip") is False, (j.get("why"), b(j)))
+    j = judge(miss57, pcan_rec(miss57, rx=pair), none(miss57), PH, N, IV, wire=own)
+    case("... err_n 199, no trip: PASS", j["verdict"] == "PASS", j.get("why"))
+    for label, rx, w in (
+            ("not sent again", pair, own[:1]),
+            ("no wire at all", pair, None),
+            ("the second frame has other data", pair, [own[0], (own[1][0], 0x051, "080080ff7f10")]),
+            ("the second frame has another id", pair, [own[0], (own[1][0], 0x054, own[1][2])]),
+            ("the second frame 0.4 ms later", pair, [own[0], (own[0][0] + 0.0004, 0x051, own[0][2])]),
+            ("the repeat is 30 ms from the pulse", pair, [(t + 0.03, i, h) for t, i, h in own]),
+            ("the PCAN received one frame only", pair[:1], own),
+            ("the PCAN's frames are 0.1 ms off the pulse", [t57 - 100e-6, t57 + 130e-6], own)):
+        j = judge(miss57, pcan_rec(miss57, rx=rx), trip(full), PH, N, IV, wire=w)
+        case("CAN-FAIL no witness saw the pulse, %s, err_n 200: FAIL" % label, j["verdict"] == "FAIL"
+             and "both witnesses under 200" in j.get("why", "") and b(j).get("unseen_unproven") == [57],
+             (j.get("why"), b(j)))
+    j = judge(full[:-1], pcan_rec(full[:-1], rx=[full[-1] - 12e-6, full[-1] + 230e-6]), none(full[:-1]), PH, N, IV,
+              wire=[(t - t57 + full[-1], i, h) for t, i, h in own])
+    case("the train's last pulse unseen: not placed, a short delivery", C.short_delivery(j) and b(j).get("high") == 199, b(j))
+
+    # --- the control: 199 pulses can never reach 200
+    ctl = errs(NC, IVC)
+    cmiss = [t for k, t in enumerate(ctl, 1) if k != 57]
+    crec = pcan_rec(ctl, kinds={ctl[56]: SENT_EOF})
+    j = judge(cmiss, crec, with_err_n(samples(NC, IVC), cmiss), PH, NC, IVC)
+    case("the control with a sender-only pulse, err_n 198, no trip: PASS", j["verdict"] == "PASS"
+         and (b(j).get("low"), b(j).get("high")) == (198, 199), (j.get("why"), b(j)))
+    j = judge(cmiss, crec, with_err_n(samples(NC, IVC, latch_at=119.95), ctl), PH, NC, IVC)
+    case("... with a trip 6 latch: FAIL", j["verdict"] == "FAIL", j.get("why"))
+
+    # --- lacks_must_trip
+    def arm(low, high, verdict="PASS"):
+        return {"judge": {"verdict": verdict, "must_trip": low >= 200, "count_bounds": {"low": low, "high": high}}}
+    for label, arms, want in (
+            ("two arms judged by bounds", [arm(199, 200), arm(199, 200)], True),
+            ("one had to trip and did", [arm(199, 200), arm(200, 200)], False),
+            ("the one that had to trip was not judged", [arm(199, 200), arm(200, 200, "INCONCLUSIVE")], True),
+            ("an arm failed", [arm(199, 200), arm(200, 200, "FAIL")], False),
+            ("the controls", [arm(198, 199), arm(199, 199)], False),
+            ("an arm with no bounds", [{"judge": {"verdict": "INCONCLUSIVE", "why": "x"}}], False)):
+        case("lacks an arm that had to trip: %s: %s" % (label, want), C.lacks_must_trip(arms) is want)
+    return out
+
+
 def main():
     bad = []
-    for label, ok, detail in two_witness_cases():
+    for label, ok, detail in two_witness_cases() + sender_only_cases():
         print("  %-4s two      %-58s %s" % ("ok" if ok else "FAIL", label[:58], str(detail)[:80]))
         if not ok:
             bad.append(label)
