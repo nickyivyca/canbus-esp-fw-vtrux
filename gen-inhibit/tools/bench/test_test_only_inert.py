@@ -127,6 +127,21 @@ def main():
         ("POST status: 'ok' is 200, an HTTPError repr its code, no answer None",
          [T.post_status(x) for x in ("ok", "<HTTPError 404: 'Not Found'>", "HTTP Error 500: x",
                                      "TimeoutError()", None)] == [200, 404, 500, None, None]),
+        # 2026-12-31 (bench run dc15, B19absent): restart_error_frames names a crash request's status so
+        ("POST status: a crash request's OSError names its status, or the error of no answer",
+         [T.post_status(repr(OSError("HTTP %s" % x))) for x in (404, 409, "TimeoutError('timed out')", None)]
+         == [404, 409, None, None]),
+        ("absent: the crash probe as dc15 recorded it passes",
+         T.judge("absent", crash_obs, dict(inert_crash, http_status={
+             "GET": 404, "POST": T.post_status("OSError('HTTP 404')")}))[0] is True),
+        ("absent: a request with no status is undetermined, not an effect, and never passes",
+         lambda: (lambda r: r[0] is False and r[1].startswith("undetermined"))(
+             T.judge("absent", crash_obs, dict(inert_crash, http_status={"GET": 404, "POST": None})))),
+        ("absent: a 200 beside a request with no status is the effect",
+         lambda: (lambda r: r[0] is False and r[1].startswith("effect present"))(
+             T.judge("absent", crash_obs, dict(inert_crash, http_status={"GET": 200, "POST": None})))),
+        ("present: a 404 and a request with no status do not pass",
+         T.judge("present", crash_obs, dict(inert_crash, http_status={"GET": 404, "POST": None}))[0] is False),
         ("absent: crash probe on an inert image passes",
          T.judge("absent", crash_obs, inert_crash)[0] is True),
         ("absent: a reset fails", T.judge("absent", crash_obs, dict(inert_crash, reset=True))[0] is False),

@@ -112,7 +112,11 @@ def effect_present(observe, result):
         st = result.get("http_status")
         if not st:
             return None
-        return any(s != 404 for s in st.values()) if isinstance(st, dict) else st != 404
+        # a request with no status read says nothing about the endpoint (2026-12-31; it counted as the effect)
+        got = list(st.values()) if isinstance(st, dict) else [st]
+        if any(s not in (404, None) for s in got):
+            return True
+        return None if None in got else False
     if observe == "reset":
         r = result.get("reset")
         return None if r is None else bool(r)
@@ -411,12 +415,13 @@ def probe_crash(name, power):
 
 def post_status(answer):
     """restart_error_frames records the trigger POST as "ok" (HTTP 200) or the repr of
-    the exception. -> 200, the HTTP error code it names, or None (no answer: the device
-    may have reset first, which says nothing about the endpoint)."""
+    the exception; since 49b4e011 a crash request's is OSError('HTTP <status>'). -> 200,
+    the HTTP error code it names, or None (no answer: the device may have reset first,
+    which says nothing about the endpoint)."""
     if answer == "ok":
         return 200
-    m = re.search(r"HTTP Error (\d{3})|HTTPError (\d{3})", str(answer or ""))
-    return int(m.group(1) or m.group(2)) if m else None
+    m = re.search(r"HTTP(?: ?Error)? (\d{3})\b", str(answer or ""))
+    return int(m.group(1)) if m else None
 
 
 def main():
