@@ -320,6 +320,15 @@ uint32_t twai_fake_entries_lost(void);
 void     twai_fake_set_early_free(int64_t within_us);
 uint32_t twai_fake_early_frees(void);
 uint32_t twai_fake_tx_spoilt(void);
+/*
+ * Just out of reset mode, TS = 1 with RS = 1 can mean that the controller waits
+ * for an idle bus (the SJA1000 data sheet, p. 30, note 3; twai_port T8 and T17).
+ * With a length set, the status reads so for that long after each twai_start()
+ * and each twai_ll_exit_reset_mode() that leaves reset mode. 0 (the default):
+ * never. Assumed: not measured on a chip. Only the two bits change. A frame
+ * loaded meanwhile starts at once, and a reset mode then cuts nothing.
+ */
+void     twai_fake_set_start_wait(int64_t us);
 uint32_t twai_fake_arb_lost_aborted(void);
 uint32_t twai_fake_arb_lost_resent(void);
 uint32_t twai_fake_arb_lost_kept(void);

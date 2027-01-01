@@ -288,8 +288,8 @@ MUTANTS = [
      "    g_ll_rec_reads++;\n",
      ""),
     ("exit does not leave reset mode",
-     "    g_rm_ll = false;\n    if (g_buf_full && g_buf_tr)",
-     "    if (g_buf_full && g_buf_tr)"),
+     "    g_rm_ll = false;\n    g_idle_at = twai_fake_now() + g_start_wait;\n    if (g_buf_full",
+     "    g_idle_at = twai_fake_now() + g_start_wait;\n    if (g_buf_full"),
     ("exit from the driver's reset mode not counted",
      "if (in_reset_mode()) { g_ll_exit_misused++; }",
      ""),
@@ -589,6 +589,19 @@ MUTANTS = [
     ("the tail's cut by reset mode not counted", "        g_tail_on = false;\n        g_cut_reset++;\n", "        g_tail_on = false;\n"),
     ("the tail left on at a fake reset", "    g_tail_on = g_tail_loses = false;\n", ""),
     ("the early free's counts kept at a fake reset", "    g_early_frees = g_tx_spoilt = 0;\n", ""),
+    # the wait for an idle bus just out of reset mode (twai_fake_set_start_wait)
+    ("no start wait after a start", "    g_idle_at = twai_fake_now() + g_start_wait;\n    return ESP_OK;", "    return ESP_OK;"),
+    ("no start wait after a register-level exit", "    g_idle_at = twai_fake_now() + g_start_wait;\n    if (g_buf_full", "    if (g_buf_full"),
+    ("the start wait on by default", "    g_start_wait = g_idle_at = 0;\n", "    g_start_wait = 300;\n    g_idle_at = 0;\n"),
+    ("the start wait kept at a fake reset", "    g_start_wait = g_idle_at = 0;\n", ""),
+    ("the start wait from the knob's call", "{ g_start_wait = us; }", "{ g_start_wait = us; g_idle_at = twai_fake_now() + us; }"),
+    ("the start wait a microsecond long", "twai_fake_now() < g_idle_at;", "twai_fake_now() <= g_idle_at;"),
+    ("the start wait in reset mode", " && !g_rm_ll && twai_fake_now() < g_idle_at;", " && twai_fake_now() < g_idle_at;"),
+    ("the start wait after a stop",
+     "    return g_installed && g_state == TWAI_STATE_RUNNING && !g_rm_ll && twai_fake_now() < g_idle_at;",
+     "    return g_installed && !g_rm_ll && twai_fake_now() < g_idle_at;"),
+    ("the start wait with no TS", "{ st |= TWAI_LL_STATUS_TS | TWAI_LL_STATUS_RS; }", "{ st |= TWAI_LL_STATUS_RS; }"),
+    ("the start wait with no RS", "{ st |= TWAI_LL_STATUS_TS | TWAI_LL_STATUS_RS; }", "{ st |= TWAI_LL_STATUS_TS; }"),
 ]
 
 

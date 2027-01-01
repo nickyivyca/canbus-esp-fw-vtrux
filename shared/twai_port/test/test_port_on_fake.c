@@ -21,10 +21,12 @@
  * unsupported file's build has t12_unsupported. Built a fifth time with -DT12_STANDIN, the
  * T12 cases call the tester's own restart stop (t12_standin.c) in place of
  * the port's: as written it must pass them, and each of its broken forms
- * must fail one, which shows the cases can fail.
+ * must fail one, which shows the cases can fail. Built with -DT8_STANDIN, the
+ * T8 cases (t8_*) do the same with the tester's own T8 (t8_standin.c).
  *
  *   make -C shared/twai_port/test run
  *   make -C shared/twai_port/test t12-standins
+ *   make -C shared/twai_port/test t8-standins
  */
 #include "twai_port.h"
 #include "twai_fake.h"
@@ -56,6 +58,16 @@ esp_err_t t12_standin_restart_stop(can_port_restart_report_t *out);
 #define RESTART_STOP t12_standin_restart_stop
 #else
 #define RESTART_STOP twai_port_restart_stop
+#endif
+
+#ifdef T8_STANDIN
+twai_port_buf_t t8_standin_buf_state(void);
+twai_port_buf_t t8_standin_abort_if_awaiting(void);
+#define BUF_STATE t8_standin_buf_state
+#define ABORT_IF_AWAITING t8_standin_abort_if_awaiting
+#else
+#define BUF_STATE twai_port_buf_state
+#define ABORT_IF_AWAITING twai_port_abort_if_awaiting
 #endif
 
 static int g_fails, g_checks;
@@ -305,21 +317,95 @@ static void case_register_file(void)
     CHECK(twai_fake_ll_aborts() == 0);
     CHECK(twai_fake_ll_unmeasured_calls() == 0);
 #else
-    CHECK(twai_port_buf_state() == TWAI_PORT_BUF_EMPTY);
+    CHECK(BUF_STATE() == TWAI_PORT_BUF_EMPTY);
+    CHECK(ABORT_IF_AWAITING() == TWAI_PORT_BUF_EMPTY && twai_fake_ll_aborts() == 0);
     CHECK(twai_port_send(&m, 0) == ESP_OK);
-    CHECK(twai_port_buf_state() == TWAI_PORT_BUF_TRANSMITTING);
-    CHECK(twai_port_abort_if_awaiting() == TWAI_PORT_BUF_TRANSMITTING);
+    CHECK(BUF_STATE() == TWAI_PORT_BUF_TRANSMITTING);
+    CHECK(ABORT_IF_AWAITING() == TWAI_PORT_BUF_TRANSMITTING);
     CHECK(twai_fake_ll_aborts() == 0);
     twai_fake_advance(1000);
     twai_fake_stall_next(1);
     CHECK(twai_port_send(&m, 0) == ESP_OK);
-    CHECK(twai_port_buf_state() == TWAI_PORT_BUF_AWAITING);
-    CHECK(twai_port_abort_if_awaiting() == TWAI_PORT_BUF_AWAITING);
+    CHECK(BUF_STATE() == TWAI_PORT_BUF_AWAITING);
+    CHECK(ABORT_IF_AWAITING() == TWAI_PORT_BUF_AWAITING);
     CHECK(twai_fake_ll_aborts() == 1 && twai_fake_ll_removed() == 1);
-    CHECK(twai_port_buf_state() == TWAI_PORT_BUF_EMPTY);
+    CHECK(BUF_STATE() == TWAI_PORT_BUF_EMPTY);
     CHECK(twai_fake_wire_count() == 1);
 #endif
 }
+
+#if REGFILE_SUPPORTED
+/* The abort-if-awaiting lands as the frame that awaits enters arbitration, and
+ * the buffer is free at once with the frame still on the wire (TBS = 1 with
+ * TS = 1). The frame then loses `lose` us later, or with 0 it wins. */
+static void abort_at_entry(uint32_t id, int64_t lose)
+{
+    twai_message_t m = msg(id);
+    const int aborts = twai_fake_ll_aborts();
+    const uint32_t frees = twai_fake_early_frees();
+    twai_fake_set_arb_loss(lose > 0 ? TWAI_FAKE_ARB_LOSS_ABORTED : TWAI_FAKE_ARB_LOSS_NONE);
+    twai_fake_set_early_free(0);
+    twai_fake_stall_next(1);
+    CHECK(twai_port_send(&m, 0) == ESP_OK);
+    CHECK(BUF_STATE() == TWAI_PORT_BUF_AWAITING);
+    twai_fake_race_next_abort(lose);
+    CHECK(ABORT_IF_AWAITING() == TWAI_PORT_BUF_AWAITING);       /* as it read it */
+    CHECK(twai_fake_ll_aborts() == aborts + 1 && twai_fake_early_frees() == frees + 1);     /* the premise */
+    CHECK(st().tx_pending == 0);                                /* the driver holds no frame */
+}
+
+/* From now until `us` from now the state is "transmitting", and the
+ * abort-if-awaiting says so and issues nothing. Then the buffer is empty. */
+static void transmitting_for(int64_t us)
+{
+    const int aborts = twai_fake_ll_aborts();
+    int wrong_states = 0, wrong_answers = 0;
+    for (int64_t t = 0; t < us; t++)
+    {
+        if (BUF_STATE() != TWAI_PORT_BUF_TRANSMITTING) { wrong_states++; }
+        if (ABORT_IF_AWAITING() != TWAI_PORT_BUF_TRANSMITTING) { wrong_answers++; }
+        twai_fake_advance(1);
+    }
+    CHECK(wrong_states == 0);
+    CHECK(wrong_answers == 0);
+    CHECK(BUF_STATE() == TWAI_PORT_BUF_EMPTY);
+    CHECK(ABORT_IF_AWAITING() == TWAI_PORT_BUF_EMPTY);
+    CHECK(twai_fake_ll_aborts() == aborts);
+}
+
+static void case_t8_empty(void)
+{
+    twai_port_config_t cfg;
+    twai_message_t m = msg(0x102);
+    g_case = "T8 (Q201): an abort frees the buffer as the frame starts: \"transmitting\", and no abort, until the "
+             "frame's end; then \"empty\"";
+    fresh(&cfg);
+    CHECK(twai_port_setup(&cfg) == ESP_OK);
+    CHECK(twai_port_install() == ESP_OK);
+    twai_fake_set_air_time_us(222);
+    abort_at_entry(0x100, 0);
+    transmitting_for(222);
+    CHECK(twai_fake_wire_count() == 1 && twai_fake_wire(0)->id == 0x100);
+
+    g_case = "T8 (Q201): the same for a frame that then loses arbitration: until it has lost";
+    abort_at_entry(0x101, 40);
+    transmitting_for(40);
+    CHECK(twai_fake_wire_count() == 1);
+
+    g_case = "T8 (Q201): a frame handed over at \"empty\" spoils nothing and goes out";
+    abort_at_entry(0x100, 0);
+    while (BUF_STATE() != TWAI_PORT_BUF_EMPTY && twai_fake_now() < 10000) { twai_fake_advance(1); }
+    CHECK(twai_port_send(&m, 0) == ESP_OK);
+    twai_fake_advance(1000);
+    CHECK(twai_fake_tx_spoilt() == 0 && twai_fake_wire_count() == 3);
+    CHECK(twai_fake_wire_count_id(0x100) == 2 && twai_fake_wire_count_id(0x102) == 1);
+
+    g_case = "T8 (Q201): TS = 1 just after a start reads \"transmitting\"";
+    twai_fake_set_start_wait(50);
+    CHECK(twai_port_teardown() == ESP_OK && twai_port_install() == ESP_OK);
+    transmitting_for(50);
+}
+#endif
 
 static void case_t14_refused(void)
 {
@@ -787,6 +873,7 @@ static const struct { const char *name; void (*fn)(void); } CASES[] = {
     {"install_hook", case_install_hook},
     {"t14_refused", case_t14_refused},
 #if REGFILE_SUPPORTED
+    {"t8_empty", case_t8_empty},
     {"t12_idle", case_t12_idle},
     {"t12_transmitting", case_t12_transmitting},
     {"t12_receiving", case_t12_receiving},

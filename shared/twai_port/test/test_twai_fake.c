@@ -705,6 +705,47 @@ static void case_status_rs_es(void)
     CHECK(twai_ll_get_status(hw) == (TWAI_LL_STATUS_TBS | TWAI_LL_STATUS_ES));
 }
 
+/* The controller waits for an idle bus just out of reset mode
+ * (twai_fake_set_start_wait). */
+static void case_start_wait(void)
+{
+    const uint32_t waits = TWAI_LL_STATUS_TBS | TWAI_LL_STATUS_TS | TWAI_LL_STATUS_RS;
+    twai_dev_t *hw = TWAI_LL_GET_HW(0);
+    g_case = "start wait: off unless set";
+    up(TWAI_MODE_NORMAL, 5, 5, 0, true);
+    CHECK(twai_ll_get_status(hw) == TWAI_LL_STATUS_TBS);
+
+    g_case = "start wait: TS 1 with RS 1 for its length after a start, and no longer";
+    twai_fake_set_start_wait(300);
+    CHECK(twai_ll_get_status(hw) == TWAI_LL_STATUS_TBS);        /* from the next start on */
+    CHECK(twai_stop() == ESP_OK && twai_start() == ESP_OK);
+    CHECK(twai_ll_get_status(hw) == waits);
+    twai_fake_advance(299);
+    CHECK(twai_ll_get_status(hw) == waits);
+    twai_fake_advance(1);
+    CHECK(twai_ll_get_status(hw) == TWAI_LL_STATUS_TBS);
+
+    g_case = "start wait: again after a register-level exit from reset mode; not in reset mode, which cuts nothing";
+    twai_ll_enter_reset_mode(hw);
+    CHECK(twai_ll_get_status(hw) == TWAI_LL_STATUS_TBS);
+    twai_ll_exit_reset_mode(hw);
+    CHECK(twai_ll_get_status(hw) == waits);
+    twai_fake_advance(100);
+    twai_ll_enter_reset_mode(hw);
+    CHECK(twai_ll_get_status(hw) == TWAI_LL_STATUS_TBS && twai_fake_tx_cut_by_reset() == 0);
+
+    g_case = "start wait: not after a stop";
+    twai_ll_exit_reset_mode(hw);
+    CHECK(twai_ll_get_status(hw) == waits);
+    CHECK(twai_stop() == ESP_OK);
+    CHECK(twai_ll_get_status(hw) == TWAI_LL_STATUS_TBS);
+
+    g_case = "start wait: gone at a fake reset";
+    CHECK(twai_start() == ESP_OK && twai_ll_get_status(hw) == waits);
+    up(TWAI_MODE_NORMAL, 5, 5, 0, true);
+    CHECK(twai_ll_get_status(hw) == TWAI_LL_STATUS_TBS);
+}
+
 static void case_counter_registers(void)
 {
     twai_status_info_t s;
@@ -1932,6 +1973,7 @@ int main(void)
     case_periph_bus_off();
     case_ll_reset_mode();
     case_status_rs_es();
+    case_start_wait();
     case_counter_registers();
     case_delay_us();
     case_esp_timer();

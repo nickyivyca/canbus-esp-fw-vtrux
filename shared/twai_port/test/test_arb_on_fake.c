@@ -224,6 +224,24 @@ static void case_wins(void)
     CHECK(counted(1, 0) && NEAR(counts().free_max_us, AIR));
 }
 
+static void case_freed_early(void)
+{
+    g_case = "T23 (Q201): the abort at the entry frees the buffer with the frame still on the wire: \"transmitting\" "
+             "with no abort until the frame's end, and the time to a free buffer runs to there";
+    up();
+    twai_fake_set_early_free(2);
+    frame_awaits(0x100);
+    abort_at_entry(300, 0);
+    CHECK(twai_fake_early_frees() == 1);            /* the premise: TBS 1 with TS 1 */
+    CHECK(twai_port_buf_state() == TWAI_PORT_BUF_TRANSMITTING);
+    adv(AIR / 2);
+    CHECK(the_abort() == TWAI_PORT_BUF_TRANSMITTING && g_commands == 0 && g_delays == 0);
+    CHECK(counts().free_max_us == 0);
+    adv(AIR / 2);
+    CHECK(twai_port_buf_state() == TWAI_PORT_BUF_EMPTY);
+    CHECK(twai_fake_wire_count() == 1 && counted(1, 0) && NEAR(counts().free_max_us, AIR));
+}
+
 static void case_second(void)
 {
     g_case = "T23: every later abort for the same frame is T8's: at once, not in the arbitration field";
@@ -545,6 +563,7 @@ static void case_kept_switch(void)
 static const struct { const char *name; void (*fn)(void); } CASES[] = {
     {"t23_loses", case_loses},
     {"t23_wins", case_wins},
+    {"t23_freed_early", case_freed_early},
     {"t23_second", case_second},
     {"t23_transmitting", case_transmitting},
     {"t23_ran_out", case_ran_out},

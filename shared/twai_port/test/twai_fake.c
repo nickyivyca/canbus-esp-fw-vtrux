@@ -191,6 +191,8 @@ static qframe_t g_tail;
 static int64_t  g_tail_end;
 static bool     g_tail_loses;
 static bool     g_buf_entry;    /* this attempt began so and loses g_buf_lose after its start, abort or not */
+static int64_t  g_start_wait;   /* the controller waits this long for an idle bus (twai_fake_set_start_wait) */
+static int64_t  g_idle_at;      /* and until then reads TS 1 with RS 1 */
 
 /* Logs and counts. */
 static flog_t   g_sent, g_wire;
@@ -945,6 +947,7 @@ esp_err_t twai_start(void)
     g_rec = g_mode == TWAI_MODE_LISTEN_ONLY ? 128u : 0u;
     g_state = TWAI_STATE_RUNNING;
     g_rm_ll = false;                        /* twai_hal.c:91, out of reset mode */
+    g_idle_at = twai_fake_now() + g_start_wait;
     return ESP_OK;
 }
 
@@ -1239,6 +1242,8 @@ esp_err_t twai_clear_receive_queue(void)
  *   frame on the wire                   TBS clear, TS set    (transmitting)
  *   frame on the wire that an abort     TBS set,   TS set
  *   took from the buffer at its start (twai_fake_set_early_free)
+ *   just out of reset mode, waiting     TS set with RS set, whatever the
+ *   for an idle bus                     buffer (twai_fake_set_start_wait)
  *
  * The rest of the status register: RS while a frame is being received
  * (twai_fake_set_receiving), BS while bus-off or recovering, ES while
@@ -1274,6 +1279,12 @@ static bool buf_transmitting(void)
            && g_state == TWAI_STATE_RUNNING && twai_fake_now() >= g_buf_start;
 }
 
+/* Just out of reset mode, the controller waits for an idle bus. */
+static bool waits_for_idle(void)
+{
+    return g_installed && g_state == TWAI_STATE_RUNNING && !g_rm_ll && twai_fake_now() < g_idle_at;
+}
+
 static bool receiving(void)
 {
     return g_installed && g_state == TWAI_STATE_RUNNING && !g_rm_ll
@@ -1303,6 +1314,7 @@ uint32_t twai_ll_get_status(twai_dev_t *hw)
     if (!g_buf_full) { st |= TWAI_LL_STATUS_TBS; }
     else if (buf_transmitting()) { st |= TWAI_LL_STATUS_TS; }
     if (g_tail_on) { st |= TWAI_LL_STATUS_TS; }
+    if (waits_for_idle()) { st |= TWAI_LL_STATUS_TS | TWAI_LL_STATUS_RS; }
     if (receiving()) { st |= TWAI_LL_STATUS_RS; }
     if (g_installed && (g_state == TWAI_STATE_BUS_OFF || g_state == TWAI_STATE_RECOVERING))
     {
@@ -1372,6 +1384,7 @@ void twai_ll_exit_reset_mode(twai_dev_t *hw)
         return;
     }
     g_rm_ll = false;
+    g_idle_at = twai_fake_now() + g_start_wait;
     if (g_buf_full && g_buf_tr)
     {
         g_buf_start = twai_fake_now();      /* RESUME: a fresh attempt */
@@ -1837,6 +1850,7 @@ void twai_fake_enter_arbitration(int64_t in_us, int64_t lose_after_us)
 }
 
 void twai_fake_set_early_free(int64_t within_us) { catch_up(); g_early = within_us; }
+void twai_fake_set_start_wait(int64_t us) { g_start_wait = us; }
 
 /* ---------------------------------------------------------- inspection -- */
 
@@ -1967,6 +1981,7 @@ void twai_fake_reset(void)
     g_early = -1;
     g_tail_on = g_tail_loses = false;
     g_tail_end = 0;
+    g_start_wait = g_idle_at = 0;
     g_air_us = 0;
     g_n_air_id = 0;
     g_acked = true;
@@ -2160,6 +2175,9 @@ static const twai_fake_assumption_t k_assumptions[] = {
      "the window's length; TS = 1 to the frame's very end; a spoilt frame gives one bus error "
      "and is gone, and the loaded frame starts at once and whole. On the Pro a few loads gave a "
      "frame with mixed data instead (5 in 690 aborts, 1 in 665): not modelled"},
+    {TWAI_FAKE_ASSUMED, "the SJA1000 data sheet, p. 30, note 3 (twai_port VALIDATION T8); not measured on a chip",
+     "just out of reset mode TS reads 1 with RS 1 while the controller waits for an idle bus. "
+     "twai_fake_set_start_wait() gives its length; off by default. It delays no frame"},
     {TWAI_FAKE_SOURCE, "soc_caps.h (S3 two cores, C3 one); esp_cpu.h; twai_port T12 (2026-11-27)",
      "the S3's other core can queue frames through the driver until it is stalled; "
      "the C3 has no other core to stall"},

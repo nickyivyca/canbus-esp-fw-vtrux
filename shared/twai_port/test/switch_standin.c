@@ -16,6 +16,11 @@
  * with no failure, bus error or lost arbitration counted, which is sent
  * (T17's second paragraph on t17-fix-spec, user 2026-11-28). That order is a choice of this stand-in, not of
  * the spec: where to wait before reset mode is T16's, which is held.
+ *
+ * The wait ends at "empty" as T8 has it, TS = 0 too, and it runs with no frame
+ * held as well, if a frame was sent since the install. If it runs out: a
+ * teardown, an install in normal mode and the switch again (T14, T17; user,
+ * 2026-12-31, Q201).
  */
 #include "twai_port.h"
 #include "twai_fake.h"
@@ -35,6 +40,7 @@ static bool is_broken(const char *name) { return strcmp(broken(), name) == 0; }
 
 static twai_port_config_t s_cfg;
 static bool s_setup, s_up, s_lo;
+static bool s_sent;             /* a frame was sent since the install */
 static can_port_mode_t s_mode;
 static can_port_status_t s_st;
 static twai_port_switch_report_t s_rep;
@@ -100,11 +106,28 @@ static esp_err_t bring_up(void)
     if (twai_start() != ESP_OK) { return ESP_FAIL; }
     s_up = true;
     s_ring_n = 0;
+    if (!is_broken("a frame sent before the install waited for")) { s_sent = false; }
+    s_failed_at_switch = 0;     /* the new driver's counts start at 0 */
     s_st.bring_ups++;
     return ESP_OK;
 }
 
+static esp_err_t take_down(void)
+{
+    if (!s_up) { return ESP_OK; }
+    (void)twai_stop();
+    (void)twai_driver_uninstall();
+    s_up = false;
+    return ESP_OK;
+}
+
 static esp_err_t ll_switch(can_port_mode_t to);
+
+esp_err_t twai_port_teardown(void)
+{
+    s_lo = false;
+    return take_down();
+}
 
 esp_err_t twai_port_install(void)
 {
@@ -152,10 +175,12 @@ uint32_t twai_port_poll_alerts(void)
     return ev;
 }
 
+/* T8's state. "empty at TBS 1" is the rule before Q201. */
 static twai_port_buf_t buf_of(uint32_t st)
 {
-    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }
-    return (st & TWAI_LL_STATUS_TS) ? TWAI_PORT_BUF_TRANSMITTING : TWAI_PORT_BUF_AWAITING;
+    if ((st & TWAI_LL_STATUS_TBS) && is_broken("empty at TBS 1")) { return TWAI_PORT_BUF_EMPTY; }
+    if (st & TWAI_LL_STATUS_TS) { return TWAI_PORT_BUF_TRANSMITTING; }
+    return (st & TWAI_LL_STATUS_TBS) ? TWAI_PORT_BUF_EMPTY : TWAI_PORT_BUF_AWAITING;
 }
 
 /* The frames the driver holds, snapshot before they are removed; the
@@ -169,15 +194,17 @@ static bool s_gone;
 
 /* Before reset mode: the record of the frames held, the queue cleared, the
  * head aborted and waited for (an abort ends a retrying frame with its
- * attempt), at most 1 ms in steps of 2 us. While the driver still holds a
- * frame, each read of the buffer occupied with TS = 0 issues the abort
- * again; with TS = 1 it waits (T17, t17-fix-spec c8393e54, user
- * 2026-11-29). */
+ * attempt), at most 1 ms in steps of 2 us, until the driver holds no frame and
+ * the buffer is empty. While the driver still holds a frame, each read with
+ * TS = 0 issues the abort again; with TS = 1 it waits (T17, t17-fix-spec
+ * c8393e54, user 2026-11-29). With no frame held it only waits, and not at all
+ * if no frame was sent since the install (Q201). */
 static void stop_held(void)
 {
     twai_dev_t *hw = TWAI_LL_GET_HW(0);
     twai_status_info_t s;
-    uint32_t st0, st1;
+    const uint32_t bound = is_broken("half the bound") ? 500u : is_broken("no bound") ? 5000u : 1000u;
+    bool held;
     s_n_held = trim_ring();
     if (s_n_held > s_ring_n) { s_n_held = s_ring_n; }
     memcpy(s_held, s_ring, (size_t)s_n_held * sizeof(s_held[0]));
@@ -189,20 +216,41 @@ static void stop_held(void)
     s_tec0 = twai_ll_get_tec(hw);
     s_gone = false;
     s_buf_at_abort = TWAI_PORT_BUF_EMPTY;
+    held = s.msgs_to_tx > 0;
+    if (is_broken("the abort before the queue is cleared") && held) { twai_ll_set_cmd_abort_tx(hw); }
     if (!is_broken("queue left")) { (void)twai_clear_transmit_queue(); }
-    st0 = twai_ll_get_status(hw);
-    if (st0 & TWAI_LL_STATUS_TBS) { return; }
-    s_buf_at_abort = buf_of(st0);
-    twai_ll_set_cmd_abort_tx(hw);
-    s_rep.head_aborted = true;
+    if (held)
+    {
+        s_buf_at_abort = buf_of(twai_ll_get_status(hw));
+        twai_ll_set_cmd_abort_tx(hw);
+        s_rep.head_aborted = true;
+    }
+    else
+    {
+        if (!s_sent && !is_broken("waits with no frame sent")) { return; }
+        if (is_broken("no wait with no frame held")) { return; }
+        if (buf_of(twai_ll_get_status(hw)) == TWAI_PORT_BUF_TRANSMITTING)
+        {
+            if (is_broken("aborts with no frame held")) { twai_ll_set_cmd_abort_tx(hw); }
+            if (is_broken("counts a frame with none held"))
+            {
+                s_held[0] = s_ring[0];
+                s_n_held = 1;
+            }
+        }
+    }
     for (;;)
     {
-        if (twai_get_status_info(&s) == ESP_OK && s.msgs_to_tx == 0) { s_gone = true; break; }
-        if (s_rep.abort_wait_us >= 1000) { s_rep.abort_timed_out = true; break; }
-        st1 = twai_ll_get_status(hw);
-        if (!(st1 & (is_broken("abort again at TS 1") ? TWAI_LL_STATUS_TBS
-                                                      : (TWAI_LL_STATUS_TS | TWAI_LL_STATUS_TBS)))
-            && !is_broken("single abort"))
+        const twai_port_buf_t b = buf_of(twai_ll_get_status(hw));
+        held = twai_get_status_info(&s) != ESP_OK || s.msgs_to_tx > 0;
+        if (!held && b == TWAI_PORT_BUF_EMPTY) { s_gone = true; break; }
+        if (s_rep.abort_wait_us >= bound)
+        {
+            s_rep.abort_timed_out = true;
+            if (!held && is_broken("a head still going out counted as sent")) { s_gone = true; }
+            break;
+        }
+        if (held && (b != TWAI_PORT_BUF_TRANSMITTING || is_broken("abort again at TS 1")) && !is_broken("single abort"))
         {
             twai_ll_set_cmd_abort_tx(hw);
         }
@@ -259,8 +307,39 @@ static void book_held(void)
         if (s_cfg.switch_discard && !is_broken("no hook")) { s_cfg.switch_discard(s_cfg.hook_ctx, &s_held[i].m, s_held[i].tag); }
     }
     s_rep.held = (uint32_t)n;
-    s_st.tx_discarded_switch += is_broken("head only counted") ? (n > 0 ? 1u : 0u) : (uint32_t)n;
+    if (s_rep.abort_timed_out && is_broken("the fallback's frames counted at the teardown")) { s_st.tx_discarded_teardown += (uint32_t)n; }
+    else { s_st.tx_discarded_switch += is_broken("head only counted") ? (n > 0 ? 1u : 0u) : (uint32_t)n; }
     s_ring_n = 0;
+}
+
+/* T14's fallback: the wait ran out. The frames it held are booked first; then
+ * a teardown, an install in normal mode and the switch again, which has no
+ * frame to wait for. One switch, one report. A broken form can wait, and fall
+ * back, in there again: at most FALL_BACKS deep, so that it ends by a check. */
+#define FALL_BACKS 3
+static int s_depth;
+
+static esp_err_t fall_back(void)
+{
+    twai_port_switch_report_t first;
+    esp_err_t e;
+    book_held();
+    first = s_rep;
+    (void)take_down();
+    if (!is_broken("the fallback not counted")) { s_st.switch_fallbacks++; }
+    e = bring_up();
+    s_depth++;
+    if (e == ESP_OK) { e = ll_switch(CAN_PORT_MODE_LISTEN_ONLY); }
+    s_depth--;
+    s_seq = s_rep.seq = first.seq;
+    s_rep.result = e;
+    s_rep.held = first.held;
+    s_rep.head_aborted = first.head_aborted;
+    s_rep.head_sent = first.head_sent;
+    s_rep.abort_wait_us = first.abort_wait_us;
+    s_rep.driver_tx_stuck = first.driver_tx_stuck;
+    s_rep.abort_timed_out = s_rep.reinstalled = true;
+    return e;
 }
 
 static esp_err_t ll_switch(can_port_mode_t to)
@@ -279,6 +358,7 @@ static esp_err_t ll_switch(can_port_mode_t to)
     }
     if (lo && !is_broken("sends not refused")) { s_lo = true; }
     if (lo) { stop_held(); }
+    if (s_rep.abort_timed_out && !is_broken("no fallback") && s_depth < FALL_BACKS) { return fall_back(); }
     s_rep.status_at_reset = twai_ll_get_status(hw);
     s_rep.buf_at_reset = buf_of(s_rep.status_at_reset);
     twai_ll_enter_reset_mode(hw);
@@ -310,10 +390,7 @@ esp_err_t twai_port_set_mode(can_port_mode_t mode)
     }
     if (kept_pair && !is_broken("teardown switch")) { return ll_switch(mode); }
     /* T4: teardown, then install. */
-    (void)twai_stop();
-    (void)twai_driver_uninstall();
-    s_up = false;
-    s_lo = false;
+    (void)twai_port_teardown();
     s_mode = mode;
     e = bring_up();
     if (e == ESP_OK && kept_pair && mode == CAN_PORT_MODE_LISTEN_ONLY)
@@ -348,6 +425,7 @@ esp_err_t twai_port_send_tagged(const twai_message_t *m, TickType_t wait, uint32
     if (e == ESP_OK)
     {
         s_st.tx_frames++;
+        s_sent = true;
         (void)trim_ring();
         if (s_ring_n < (int)TWAI_PORT_SWITCH_HELD_MAX)
         {

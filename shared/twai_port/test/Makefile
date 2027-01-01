@@ -7,6 +7,7 @@
 #   make -C shared/twai_port/test cxx        # the fake and cpp/ as C++11, as g++ builds them
 #   make -C shared/twai_port/test cxx-test   # cpp/'s own tests (test_cpp_wrapper.cpp)
 #   make -C shared/twai_port/test t12-standins  # the T12 cases fail on each broken restart stop
+#   make -C shared/twai_port/test t8-standins   # the T8 cases fail on each broken buffer state and abort
 #   make -C shared/twai_port/test switch-standins  # the switch cases fail on each broken switch
 #   make -C shared/twai_port/test switch-knobs  # the real switch on every unmeasured knob (a report)
 #   make -C shared/twai_port/test t22-standins  # the T22 cases fail on each broken core check
@@ -190,6 +191,38 @@ t12-standins: $(OUT)/test_port_on_fake_t12 $(OUT)/test_port_on_fake_t12_s3
 	run test_port_on_fake_t12_s3 $(T12_BROKEN_S3); \
 	test $$ok -eq 1 && echo "t12-standins: the standin as written passed every T12 case on both builds, every broken one caught"
 
+# The T8 cases on the tester's own buffer state and abort-if-awaiting
+# (t8_standin.c), on each chip's file: as written it must pass every one, and
+# each broken form must fail one by a check.
+T8_BROKEN_NAMES := "empty at TBS 1" "awaiting at TBS 1 with TS 1" "empty at TS 0" "no abort" \
+                   "an abort at TS 1" "an abort at TBS 1 with TS 1" "an abort into an empty buffer" \
+                   "the abort reports empty at TBS 1"
+
+$(OUT)/test_port_on_fake_t8: test_port_on_fake.c t8_standin.c $(FAKE) $(PORT) ../twai_port_ll_esp32c3.c
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) $(INC) -DT8_STANDIN -o $@ test_port_on_fake.c t8_standin.c twai_fake.c \
+	    host_platform.c ../twai_port.c ../twai_port_ll_esp32c3.c
+
+$(OUT)/test_port_on_fake_t8_s3: test_port_on_fake.c t8_standin.c $(FAKE) $(PORT) ../twai_port_ll_esp32s3.c
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) $(INC) -DT8_STANDIN -DPORT_ON_S3 -o $@ test_port_on_fake.c t8_standin.c twai_fake.c \
+	    host_platform.c ../twai_port.c ../twai_port_ll_esp32s3.c
+
+t8-standins: $(OUT)/test_port_on_fake_t8 $(OUT)/test_port_on_fake_t8_s3
+	@ok=1; export ASAN_OPTIONS=exitcode=99 UBSAN_OPTIONS=halt_on_error=1:exitcode=98; \
+	for b in $^; do echo "$$b:"; cases=$$($$b | grep -x 'register_file\|t8_.*'); \
+	    test -n "$$cases" || { echo "no t8 cases"; ok=0; }; \
+	    for c in $$cases; do $$b $$c > /dev/null || { echo "FAIL the standin as written fails $$c"; ok=0; }; done; \
+	    for n in $(T8_BROKEN_NAMES); do caught=""; \
+	        for c in $$cases; do out=$$(T8_BROKEN="$$n" $$b $$c); rc=$$?; \
+	            if [ $$rc -eq 1 ] && printf '%s\n' "$$out" | grep -q '^FAIL '; then caught="$$caught $$c"; \
+	            elif [ $$rc -ne 0 ]; then echo "FAIL $$n: $$c exited $$rc, not by a check"; ok=0; fi; \
+	        done; \
+	        if [ -n "$$caught" ]; then echo "CAUGHT  $$n:$$caught"; else echo "MISSED  $$n"; ok=0; fi; \
+	    done; \
+	done; \
+	test $$ok -eq 1 && echo "t8-standins: the standin as written passed every T8 case on both files, every broken one caught"
+
 # The switch cases (test_switch_on_fake.c, T14-T18) on the tester's own
 # stand-in port (switch_standin.c): as written it must pass every case on
 # every value of the fake's unmeasured knobs, and each broken form must fail
@@ -200,7 +233,12 @@ SWITCH_BROKEN_NAMES := "no held bound" "no REC 128" "no REC 0" "REC not read bac
                        "queue left" "head only counted" "aborted head counted failed" "no last poll" \
                        "accepts unmeasured" "aborted head counted sent" \
                        "lost arbitration ignored" "completed head counted removed" "TEC not read" \
-                       "single abort" "abort again at TS 1"
+                       "single abort" "abort again at TS 1" \
+                       "empty at TBS 1" "no wait with no frame held" "aborts with no frame held" \
+                       "counts a frame with none held" "waits with no frame sent" \
+                       "a frame sent before the install waited for" "the abort before the queue is cleared" \
+                       "half the bound" "no bound" "no fallback" "the fallback not counted" \
+                       "the fallback's frames counted at the teardown" "a head still going out counted as sent"
 SWITCH_KNOBS := keep:success keep:failed resume:success resume:failed release:success release:failed
 
 $(OUT)/test_switch_standin: test_switch_on_fake.c switch_standin.c $(FAKE) ../include/twai_port.h \
@@ -317,7 +355,8 @@ T23_BROKEN_C3 := "no wait" "no abort" "every abort waits" "the first frame only"
                  "the time ends at a state read only" "the time ends at an abort only" \
                  "the time ends at any read" "the time runs past the next frame" "the last time kept" \
                  "the counts cleared at an install" "an open time kept at a teardown" \
-                 "an open time ended at a teardown" "an open time kept at a mode change" "the restart stop waits"
+                 "an open time ended at a teardown" "an open time kept at a mode change" "the restart stop waits" \
+                 "empty at TBS 1"
 T23_BROKEN_S3 := $(T23_BROKEN_C3) "the kept-driver switch waits"
 
 $(OUT)/test_arb_standin_c3: test_arb_on_fake.c arb_standin.c arb_standin.h $(FAKE) $(PORT) ../twai_port_ll_esp32c3.c
@@ -373,4 +412,4 @@ clean:
 	rm -f $(OUT)/test_twai_fake $(OUT)/test_esp_timer_strong $(OUT)/test_port_on_fake_c3 $(OUT)/test_port_on_fake_s3 \
 	    $(OUT)/test_port_on_fake_t12 $(OUT)/twai_fake_cxx.o $(OUT)/twai_fake_cpp.o $(OUT)/test_cpp_wrapper
 
-.PHONY: all run t12-standins switch-standins switch-knobs t22-standins standby-standins t23-standins mutants mutate-test cxx cxx-test clean host-switch-refused switch-rows
+.PHONY: all run t12-standins t8-standins switch-standins switch-knobs t22-standins standby-standins t23-standins mutants mutate-test cxx cxx-test clean host-switch-refused switch-rows

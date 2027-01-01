@@ -522,6 +522,282 @@ static void case_t17_s3_unacked_passive(void)
     s3_unacked(128);
 }
 
+/* ---- T17 with T8's "empty" (user, 2026-12-31, Q201): TBS = 1 with TS = 1 -- */
+
+/* One tagged frame of `air` us, 3 us on the wire, and an abort in its first
+ * 5 us frees the buffer with the frame still going out. The caller sets what
+ * becomes of the frame, then switches. */
+static can_port_status_t head_just_started(twai_port_config_t *cfg, uint32_t tag, int64_t air)
+{
+    twai_message_t f = msg(0x100);
+    up(cfg, CAN_PORT_MODE_NORMAL);
+    twai_fake_set_air_time_us(air);
+    twai_fake_set_early_free(5);
+    CHECK(twai_port_send_tagged(&f, 0, tag) == ESP_OK);
+    twai_fake_advance(3);
+    (void)twai_port_poll_alerts();
+    return st();
+}
+
+/* To listen-only with the buffer freed early and `left` us of the frame to go:
+ * it waited for the frame's end, inside the 1 ms, with no second abort (the
+ * driver held no frame after the first), cut nothing and did not fall back. */
+static void switch_waits_for_end(int64_t left)
+{
+    const int64_t t0 = twai_fake_now();
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(twai_fake_early_frees() == 1);            /* the premise: TBS 1 with TS 1 */
+    CHECK(twai_fake_now() - t0 >= left && twai_fake_now() - t0 <= left + 20);
+    CHECK(twai_fake_tx_cut_by_reset() == 0 && twai_fake_tx_cut_by_stop() == 0 && twai_fake_tx_spoilt() == 0);
+    CHECK(twai_fake_ll_aborts() == 1);
+    CHECK(!rep().abort_timed_out && !rep().reinstalled);
+    CHECK(rep().buf_at_reset == TWAI_PORT_BUF_EMPTY);
+    CHECK(twai_fake_install_count() == 1 && st().switch_fallbacks == 0);
+    CHECK(twai_fake_hw_mode() == TWAI_MODE_LISTEN_ONLY);
+}
+
+/* The head was removed: handed to the hook once with its tag, counted once. */
+static void head_removed(const can_port_status_t *before, uint32_t tag)
+{
+    const twai_port_switch_report_t r = rep();
+    CHECK(twai_fake_wire_count() == 0);
+    CHECK(g_n_held == 1);
+    CHECK(g_n_held >= 1 && g_held[0].m.identifier == 0x100 && g_held[0].tag == tag);
+    CHECK(r.held == 1 && r.head_aborted && !r.head_sent);
+    CHECK(st().tx_discarded_switch == before->tx_discarded_switch + 1);
+    CHECK(st().tx_failed == before->tx_failed);
+    CHECK(st().tx_discarded_teardown == before->tx_discarded_teardown);
+}
+
+static void case_t17_early_sent(void)
+{
+    twai_port_config_t cfg;
+    twai_port_switch_report_t r;
+    can_port_status_t s;
+    g_case = "T17 (Q201): the abort frees the buffer as the head starts; the switch waits for TS = 0: the head is on "
+             "the wire whole and counts as sent";
+    s = head_just_started(&cfg, 41, 222);
+    switch_waits_for_end(219);
+    CHECK(twai_fake_wire_count() == 1 && twai_fake_wire(0)->id == 0x100);
+    r = rep();
+    CHECK(g_n_held == 0 && r.held == 0 && r.head_sent && !r.head_aborted);
+    CHECK(st().tx_discarded_switch == s.tx_discarded_switch);
+    CHECK(st().tx_failed == s.tx_failed);
+    clean_registers();
+}
+
+static void early_unacked(uint32_t tec0)
+{
+    twai_port_config_t cfg;
+    can_port_status_t s = head_just_started(&cfg, 42, 222);
+    twai_fake_set_acked(false);
+    twai_fake_set_ack_errors(true);
+    twai_fake_set_abort_hides_bus_error(true);      /* as T19 measured it: TEC alone can tell */
+    twai_fake_set_tec_model(true);
+    if (tec0) { twai_fake_set_error_counters(tec0, 0); }
+    switch_waits_for_end(219);
+    CHECK(twai_fake_aborted_attempts() == 1);       /* the premise: its one attempt ended */
+    head_removed(&s, 42);
+    clean_registers();
+}
+
+static void case_t17_early_unacked(void)
+{
+    g_case = "T17 (Q201): the same, and nobody acknowledges the head, error-active: removed, to the hook once, "
+             "never counted as sent";
+    early_unacked(0);
+}
+
+static void case_t17_early_unacked_passive(void)
+{
+    g_case = "T17 (Q201): the same, and nobody acknowledges the head, error-passive (TEC unchanged): removed, to the "
+             "hook once, never counted as sent";
+    early_unacked(128);
+}
+
+static void case_t17_early_arb_lost(void)
+{
+    twai_port_config_t cfg;
+    can_port_status_t s;
+    g_case = "T17 (Q201): the same, and the head loses arbitration after the buffer is free: removed, to the hook "
+             "once, never counted as sent";
+    s = head_just_started(&cfg, 43, 222);
+    twai_fake_set_arb_loss(TWAI_FAKE_ARB_LOSS_ABORTED);
+    switch_waits_for_end(219);
+    head_removed(&s, 43);
+    clean_registers();
+}
+
+static void case_t17_early_queue(void)
+{
+    twai_port_config_t cfg;
+    twai_port_switch_report_t r;
+    can_port_status_t s;
+    g_case = "T17 (Q201): the same with two frames queued behind the head: neither goes out under it; the head "
+             "counts as sent, and the two are removed in order";
+    up(&cfg, CAN_PORT_MODE_NORMAL);
+    twai_fake_set_air_time_us(222);
+    twai_fake_set_early_free(5);
+    for (uint32_t i = 0; i < 3; i++)
+    {
+        twai_message_t f = msg(0x100 + i);
+        CHECK(twai_port_send_tagged(&f, 0, 51 + i) == ESP_OK);
+    }
+    twai_fake_advance(3);
+    (void)twai_port_poll_alerts();
+    s = st();
+    switch_waits_for_end(219);
+    CHECK(twai_fake_wire_count() == 1 && twai_fake_wire(0)->id == 0x100);
+    r = rep();
+    CHECK(r.held == 2 && g_n_held == 2 && r.head_sent);
+    for (int i = 0; i < 2 && i < g_n_held; i++)
+    {
+        CHECK(g_held[i].m.identifier == 0x101u + (uint32_t)i && g_held[i].tag == 52u + (uint32_t)i);
+    }
+    CHECK(st().tx_discarded_switch == s.tx_discarded_switch + 2);
+    CHECK(twai_fake_tx_pending() == 0);
+    clean_registers();
+}
+
+/* A switch whose wait runs out, with `counted` frames removed: it waited its
+ * 1 ms and no longer, then T14's fallback: one teardown and one install in
+ * normal mode, and listen-only reached by the registers. */
+static void switch_falls_back(const can_port_status_t *before, uint32_t counted)
+{
+    const int64_t t0 = twai_fake_now();
+    twai_port_switch_report_t r;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(twai_fake_early_frees() == 1);            /* the premise: TBS 1 with TS 1 */
+    CHECK(twai_fake_ll_aborts() == 1);
+    CHECK(twai_fake_install_count() == 2);
+    CHECK(twai_fake_install_log_mode(1) == TWAI_MODE_NORMAL);
+    CHECK(twai_fake_install_log_time(1) - t0 >= 990 && twai_fake_install_log_time(1) - t0 <= 1020);
+    CHECK(twai_port_mode() == CAN_PORT_MODE_LISTEN_ONLY && twai_fake_hw_mode() == TWAI_MODE_LISTEN_ONLY);
+    CHECK(twai_fake_rec() == 128);
+    r = rep();
+    CHECK(r.result == ESP_OK && r.abort_timed_out && r.reinstalled);
+    CHECK(r.held == counted && !r.head_sent && g_n_held == (int)counted);
+    CHECK(st().switch_fallbacks == before->switch_fallbacks + 1);
+    CHECK(st().tx_discarded_switch == before->tx_discarded_switch + counted);
+    CHECK(st().tx_discarded_teardown == before->tx_discarded_teardown);
+    CHECK(st().tx_failed == before->tx_failed);
+    clean_registers();
+}
+
+static void case_t17_early_ran_out(void)
+{
+    twai_port_config_t cfg;
+    can_port_status_t s;
+    g_case = "T17/T14 (Q201): the buffer free, the head still going out when the 1 ms ends: the fallback, and the "
+             "head counts as removed at the switch, not at the teardown";
+    s = head_just_started(&cfg, 44, 1500);
+    switch_falls_back(&s, 1);
+    CHECK(g_n_held >= 1 && g_held[0].m.identifier == 0x100 && g_held[0].tag == 44);
+}
+
+/* The project's own abort (T8) frees the buffer as its frame starts: the
+ * driver holds no frame, and the state is "transmitting" for `air` us. */
+static can_port_status_t aborted_at_entry(twai_port_config_t *cfg, int64_t air)
+{
+    twai_message_t f = msg(0x100);
+    twai_status_info_t d;
+    up(cfg, CAN_PORT_MODE_NORMAL);
+    twai_fake_set_air_time_us(air);
+    twai_fake_set_early_free(0);
+    twai_fake_stall_next(1);
+    CHECK(twai_port_send_tagged(&f, 0, 61) == ESP_OK);
+    twai_fake_advance(100);
+    twai_fake_race_next_abort(0);
+    twai_ll_set_cmd_abort_tx(TWAI_LL_GET_HW(0));    /* what T8's abort-if-awaiting issues */
+    twai_fake_driver_status(&d);
+    CHECK(d.msgs_to_tx == 0 && twai_fake_early_frees() == 1);
+    (void)twai_port_poll_alerts();
+    return st();
+}
+
+/* No frame is the switch's: none to the hook, none counted, none reported. */
+static void nothing_counted(const can_port_status_t *before)
+{
+    const twai_port_switch_report_t r = rep();
+    CHECK(g_n_held == 0 && r.held == 0 && !r.head_sent && !r.head_aborted);
+    CHECK(st().tx_discarded_switch == before->tx_discarded_switch);
+    CHECK(st().tx_discarded_teardown == before->tx_discarded_teardown);
+    CHECK(st().tx_failed == before->tx_failed);
+}
+
+static void case_t17_none_held_waits(void)
+{
+    twai_port_config_t cfg;
+    can_port_status_t s;
+    g_case = "T17 (Q201): the driver holds no frame, and the one that the project aborted is still going out: the "
+             "switch waits for TS = 0 with no abort, and counts no frame";
+    s = aborted_at_entry(&cfg, 222);
+    switch_waits_for_end(222);
+    CHECK(twai_fake_wire_count() == 1 && twai_fake_wire(0)->id == 0x100);
+    nothing_counted(&s);
+    clean_registers();
+}
+
+static void case_t17_none_held_bound(void)
+{
+    twai_port_config_t cfg;
+    can_port_status_t s;
+    g_case = "T17 (Q201): a frame that ends 50 us before the 1 ms does is waited for";
+    s = aborted_at_entry(&cfg, 950);
+    switch_waits_for_end(950);
+    CHECK(twai_fake_wire_count() == 1);
+    nothing_counted(&s);
+    clean_registers();
+}
+
+static void case_t17_none_held_ran_out(void)
+{
+    twai_port_config_t cfg;
+    can_port_status_t s;
+    g_case = "T17/T14 (Q201): one that ends 50 us after it: the wait runs out and the switch falls back, once, also "
+             "with TS = 1 just after the fallback's start; no frame is counted";
+    s = aborted_at_entry(&cfg, 1050);
+    twai_fake_set_start_wait(5000);
+    switch_falls_back(&s, 0);
+    nothing_counted(&s);
+}
+
+static void case_t17_no_frame_sent(void)
+{
+    twai_port_config_t cfg;
+    twai_message_t m = msg(0x100);
+    can_port_status_t s;
+    int64_t t0;
+    g_case = "T17 (Q201): TS = 1 just after the start and no frame sent since the install: the switch does not wait "
+             "and does not fall back";
+    up(&cfg, CAN_PORT_MODE_NORMAL);
+    twai_fake_set_start_wait(5000);
+    CHECK(twai_port_teardown() == ESP_OK && twai_port_install() == ESP_OK);
+    s = st();
+    t0 = twai_fake_now();
+    CHECK(twai_ll_get_status(TWAI_LL_GET_HW(0)) & TWAI_LL_STATUS_TS);       /* the premise */
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(twai_fake_now() == t0);
+    CHECK(twai_fake_ll_aborts() == 0 && twai_fake_install_count() == 2);
+    CHECK(!rep().abort_timed_out && !rep().reinstalled && st().switch_fallbacks == 0);
+    CHECK(twai_fake_hw_mode() == TWAI_MODE_LISTEN_ONLY);
+    nothing_counted(&s);
+
+    g_case = "T17 (Q201): nor does a frame sent before the install count";
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
+    twai_fake_set_start_wait(0);
+    CHECK(twai_port_teardown() == ESP_OK && twai_port_install() == ESP_OK);
+    CHECK(twai_port_send(&m, 0) == ESP_OK);
+    twai_fake_advance(1000);
+    CHECK(twai_fake_wire_count() == 1);
+    twai_fake_set_start_wait(5000);
+    CHECK(twai_port_teardown() == ESP_OK && twai_port_install() == ESP_OK);
+    t0 = twai_fake_now();
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(twai_fake_now() == t0 && twai_fake_install_count() == 4 && st().switch_fallbacks == 0);
+    clean_registers();
+}
+
 static void case_t18_bus_errors(void)
 {
     twai_port_config_t cfg;
@@ -568,6 +844,16 @@ static const struct { const char *name; void (*fn)(void); } CASES[] = {
     {"t17_reabort", case_t17_reabort},
     {"t17_s3_unacked_active", case_t17_s3_unacked_active},
     {"t17_s3_unacked_passive", case_t17_s3_unacked_passive},
+    {"t17_early_sent", case_t17_early_sent},
+    {"t17_early_unacked", case_t17_early_unacked},
+    {"t17_early_unacked_passive", case_t17_early_unacked_passive},
+    {"t17_early_arb_lost", case_t17_early_arb_lost},
+    {"t17_early_queue", case_t17_early_queue},
+    {"t17_early_ran_out", case_t17_early_ran_out},
+    {"t17_none_held_waits", case_t17_none_held_waits},
+    {"t17_none_held_bound", case_t17_none_held_bound},
+    {"t17_none_held_ran_out", case_t17_none_held_ran_out},
+    {"t17_no_frame_sent", case_t17_no_frame_sent},
     {"t18_bus_errors", case_t18_bus_errors},
 };
 #define NCASES ((int)(sizeof(CASES) / sizeof(CASES[0])))
