@@ -52,8 +52,8 @@ them.
 | charger | the Bel charger, `0x18FFD4C0` to `0x18FFD9C0` | `shared/models/charger/charger.md` |
 
 **The harness runs the models from a pinned tag,** the `shared/models` entry
-in `firmware/shared_pins.json`. It is 2026.12.29 (since `990744cc`,
-2026-12-29). `vehicle_sim.py` and `charger_sim.py` are the processes around
+in `firmware/shared_pins.json`. It is 2026.12.31.2 (since `7e6fca77`,
+2026-12-31). `vehicle_sim.py` and `charger_sim.py` are the processes around
 the models. This folder holds no model code. Read a model's doc at the
 pinned tag: the one on `shared/main` can be newer.
 
@@ -61,11 +61,12 @@ pinned tag: the one on `shared/main` can be newer.
 
 Each model's doc has its full list, with sources. These are the ones that
 bear on what the interposer decides, in the models at the pinned tag,
-2026.12.29:
+2026.12.31.2:
 
 | Gap | What it means for a scenario |
 |---|---|
-| **The contactors at a wake.** The simulated BMS has them closed from its first frame. The truck's are open then. At a plug-in they close 5.96 to 6.25 s after its first `0x410` (47 recorded starts; reverse-it, `interposer-firmware/bms_closing_records.json`). The next tag is to fix this. | No scenario shows the interposer a start with the contactors still open. The simulated pack can take current about 6 s too early. |
+| **Why the contactors close.** The simulated BMS closes them by itself, 6.1 s after its first `0x410`, as at the truck's plug-ins (5.96 to 6.25 s). That it needs no command is an assumption. No command comes before it on CAN, but a wired signal is possible (user, 2026-12-31). | No scenario shows a plug-in where the contactors stay open because such a signal is missing. |
+| **The start after a replug.** The simulated VCM starts the new session 9.1 s after the first `0x410` of the BMS's new wake, as at a plug-in. That is an assumption: no capture shows a replug in one recording. | In `restart-after-standby` and `restart-no-standby`, the time from the replug to the second session is not measured on the truck. |
 | **The end of a full charge.** The simulated VCM follows `bcm_chg_max` down and enters its hold with the highest cell at about 3.457 V. The truck's enters it at 3.590 to 3.595 V. | In `normal-full`, `imbalanced-full` and `balance-hold`, the margin to the 3.610 V trip is about 150 mV. On the truck it is 10 to 15 mV. |
 | **A start above 80 % with an evap purge pending.** The simulated VCM commands 0 A, as the truck's did. The simulated pack loses 1.6 A with that truck's loads, where the truck's lost 2.9 A. The one capture ends 45.5 s into the hold. That the VCM stays at 0 A after that is an assumption. | In `evap-override-above-ceiling`, the pack drains too slowly before the override. The override comes 75 s in, later than the capture shows. |
 | **The charger's current limit.** It does not depend on the line voltage, and the charger reaches it. | The simulated charge is about 10 % too fast at 32 A / 240 V. Events at a fixed time come at a higher SoC than on the truck. |
@@ -100,8 +101,9 @@ How close the models must be is spec 9 and 9.1.
   `bus.assert_segments_isolated()` refuses such a run.
 - **The state machine runs on simulated time.** Its delays are vehicle time.
   Wall time divides each of them by `--time-scale`.
-- **`bcm_mainc_stat` reads 12 while charging, and 11 while driving.** The BMS
-  model sends 11.
+- **`bcm_mainc_stat` in `0x440` reads 12 while charging, and 11 while driving.**
+  The BMS model sends 12 in a charge. It does not model a key-on. `0x410` has a
+  signal of the same name, which stays 0 in a charge.
 - **`bcm_alarm` TYPE2 is not a fault.** This pack has it set all the time
   (spec 6).
 - **The charger leaves state 12 for a moment in a normal charge.** A real
