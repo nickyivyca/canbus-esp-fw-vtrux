@@ -99,23 +99,25 @@ def checks(helper_dir, script_dir):
             check("refused: %s" % label, rc == 1 and out.endswith("NO-SINGLE-IMAGE") and "img_in: " in err,
                   (rc, out, err))
         # the board (GI_WICAN_BOARD, 2026-12-29): its own names, and its own variant's folder
-        mix = folder(t, "mix", ["wican-fw_obd_man.bin", "wican-fw_pro_man.bin", "wican-fw_pro_man_uni.bin"])
-        for board, want in (("wican_v3", "wican-fw_obd_man.bin"), ("wican_pro", "wican-fw_pro_man.bin")):
-            rc, out, err = img_in(helper_dir, mix, "", board=board)
-            check("%s: its own image, with both boards' in the folder" % board,
+        mix = folder(t, "mix", ["wican-fw_obd_man.bin", "wican-fw_pro_man_em.bin", "wican-fw_pro_man_em_uni.bin", "wican-fw_pro_man_em_rt.bin",
+                                "wican-fw_pro_man.bin", "wican-fw_pro_man_rt.bin", "wican-fw_obd_man_rt.bin"])
+        for board, sfx, want in (("wican_v3", "", "wican-fw_obd_man.bin"), ("wican_pro", "", "wican-fw_pro_man_em.bin"),
+                                 ("wican_v3", "_rt", "wican-fw_obd_man_rt.bin"), ("wican_pro", "_rt", "wican-fw_pro_man_em_rt.bin")):
+            rc, out, err = img_in(helper_dir, mix, sfx, board=board)
+            check("%s, suffix %r: its own image, on the Pro the one with the engine monitor" % (board, sfx),
                   rc == 0 and out == fw(os.path.join(mix, want)), (rc, out, err))
         rc, out, err = img_in(helper_dir, new, board="wican_pro")
         check("the Pro: the OBD's image is not taken", rc == 1 and out.endswith("NO-SINGLE-IMAGE")
               and "wican-fw_pro_man" in err, (rc, out, err))
-        auto = folder(t, "auto", ["wican-fw_obd_auto.bin", "wican-fw_pro_auto.bin", "wican-fw_pro_man.bin"])
-        for board, want in (("wican_v3", "wican-fw_obd_auto.bin"), ("wican_pro", "wican-fw_pro_auto.bin")):
+        auto = folder(t, "auto", ["wican-fw_obd_auto.bin", "wican-fw_pro_auto_em.bin", "wican-fw_pro_man_em.bin"])
+        for board, want in (("wican_v3", "wican-fw_obd_auto.bin"), ("wican_pro", "wican-fw_pro_auto_em.bin")):
             rc, out, err = call(helper_dir, "img_auto", fw(auto), board=board)
             check("%s: its own auto-arm image" % board, rc == 0 and out == fw(os.path.join(auto, want)), (rc, out, err))
         rc, out, err = call(helper_dir, "img_auto", fw(mix))
         check("img_auto: no auto-arm image is refused", rc == 1 and out.endswith("NO-SINGLE-IMAGE")
               and "img_auto: " in err, (rc, out, err))
-        for board, img, want in (("wican_v3", "man", "man"), ("wican_pro", "man", "pro_man"),
-                                 ("wican_pro", "txabort", "pro_uni_txabort")):
+        for board, img, want in (("wican_v3", "man", "man"), ("wican_pro", "man", "pro_engmon"),
+                                 ("wican_pro", "txabort", "pro_engmon_uni_txabort")):
             rc, out, err = call(helper_dir, "img_dir", img, board=board, w=t)
             check("img_dir %s on %s: build/%s of the tree" % (img, board, want),
                   rc == 0 and out == fw(os.path.join(t, "build", want)), (rc, out, err))
@@ -166,6 +168,7 @@ MUTANTS = [   # (file, label, old, new)
      'image_prefix || echo wican-fw_obd_'),
     (HELPER, "the folder is always the OBD's variant's", 'echo "$W/build/$v"', 'echo "$W/build/$1"'),
     (HELPER, "with no board, the OBD's variant", '|| { echo "$W/build/NO-VARIANT"; return 1; }', '|| v=$1'),
+    (HELPER, "the Pro's image without the engine monitor is taken", "    sfx=$mark$sfx\n", ""),
     (HELPER, "img_auto takes the plain image too", '"$d/$pre"*auto*.bin', '"$d/$pre"*.bin'),
     ("baseline_b_otagroup.sh", "the OTA group takes the OBD's folders", 'img() { img_in "$(img_dir "$1")"; }',
      'img() { img_in "$W/build/$1"; }'),

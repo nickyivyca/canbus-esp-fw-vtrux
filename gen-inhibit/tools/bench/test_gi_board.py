@@ -113,7 +113,8 @@ def main():
     switch = {"man": {}, "rt": {"RESTART_GUARD_TEST": "1"}, "txabort": {"TWAI_PORT_TXABORT_PROBE": "1"},
               "abortwin": {"GI_INSTRUMENT_ABORTWIN": "1"}, "rxq": {"GI_INSTRUMENT_RXQ": "1"},
               "forceinh": {"GI_FORCE_INHIBIT": "1"}, "autoarm": {"GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_INHIBIT"}}
-    for name, own in (("wican_v3", {}), ("wican_pro", {"GI_BOARD": "wican_pro"})):
+    # the Pro's have both modules (SPEC 12.4 "Per board"; the gen-inhibit reviewer, 2026-12-31)
+    for name, own in (("wican_v3", {}), ("wican_pro", {"GI_BOARD": "wican_pro", "GI_ENGINE_MONITOR": "1"})):
         b = GB.named(name)
         check("%s: builds has the suite's seven images, in its order" % name, list(b["builds"]) == list(switch),
               b["builds"])
@@ -170,8 +171,9 @@ def main():
     check("command line: the board's facts as JSON", p.returncode == 0
           and json.loads(p.stdout)["board"] == "wican_pro", (p.returncode, p.stdout, p.stderr))
     for board, args, want in (("wican_v3", ["image_prefix"], "wican-fw_obd_"), ("wican_pro", ["image_prefix"], "wican-fw_pro_"),
+                              ("wican_v3", ["image_mark"], ""), ("wican_pro", ["image_mark"], "_em"),
                               ("wican_v3", ["build", "txabort"], "txabort"),
-                              ("wican_pro", ["build", "txabort"], "pro_uni_txabort")):
+                              ("wican_pro", ["build", "txabort"], "pro_engmon_uni_txabort")):
         p = subprocess.run(tool + args, capture_output=True, text=True, env=dict(env, GI_WICAN_BOARD=board))
         check("command line, %s: %s" % (board, " ".join(args)), p.returncode == 0 and p.stdout == want + "\n",
               (p.returncode, p.stdout, p.stderr))
@@ -206,10 +208,15 @@ MUTANTS = [
     ("the caller gets the table's own slots", 'slots=dict(BOARDS[name]["slots"])', 'slots=BOARDS[name]["slots"]'),
     ("settings: an empty name is no board", "    if name is None:\n", "    if not name:\n"),
     ("settings: the board is not checked", 'named(name, "settings.%s" % ".".join(SETTING))["board"]', "name"),
-    ("the Pro's plain image is the OBD's", '"man": "pro_man"', '"man": "man"'),
-    ("the Pro's abort probe is a two-core name", '"txabort": "pro_uni_txabort"', '"txabort": "pro_txabort"'),
-    ("the Pro's rxq is its one-core build", '"rxq": "pro_rxq"', '"rxq": "pro_uni_rxq"'),
-    ("the Pro has no force-inhibit image", ' "forceinh": "pro_forceinh",', ""),
+    ("the Pro's plain image is the OBD's", '"man": "pro_engmon"', '"man": "man"'),
+    ("the Pro's plain image has no engine monitor", '"man": "pro_engmon"', '"man": "pro_man"'),
+    ("the Pro's abort probe is a two-core name", '"txabort": "pro_engmon_uni_txabort"', '"txabort": "pro_engmon_txabort"'),
+    ("the Pro's rxq is its one-core build", '"rxq": "pro_engmon_rxq"', '"rxq": "pro_engmon_uni_rxq"'),
+    ("the Pro's rt has no engine monitor", '"rt": "pro_engmon_rt"', '"rt": "pro_rt"'),
+    ("the Pro has no force-inhibit image", '"forceinh": "pro_engmon_forceinh", ', ""),
+    ("the Pro's names have no mark", '"image_mark": "_em"', '"image_mark": ""'),
+    ("the OBD's names have the Pro's mark", '"image_mark": ""', '"image_mark": "_em"'),
+    ("command line: the mark is the prefix", "            text = got[argv[0]]\n", '            text = got["image_prefix"]\n'),
     ("the Pro's images are looked up by the OBD's name", '"image_prefix": "wican-fw_pro_"', '"image_prefix": "wican-fw_obd_"'),
     ("the Pro's prefix takes a prod name too", '"image_prefix": "wican-fw_pro_"', '"image_prefix": "wican-fw_pro"'),
     ("the caller gets the table's own builds", 'builds=dict(BOARDS[name]["builds"])', 'builds=BOARDS[name]["builds"]'),

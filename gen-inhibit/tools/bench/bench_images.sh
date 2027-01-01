@@ -6,7 +6,8 @@
 # after it: wican-fw_obd_<C>_man[_rt|...].bin before, wican-fw_obd_man[_rt|...].bin from 0c
 # on. The scripts named the first form, so they found nothing for a commit after 0c. A
 # folder keeps old images too, so exactly one of the two forms must be there. The Pro's are
-# wican-fw_pro_man[_rt|...].bin.
+# wican-fw_pro_man_em[_rt|...].bin: its bench images have the engine monitor too, and gi_board.py's
+# image_mark is that _em (2026-12-31). A <suffix> below is the variant's own, without it.
 #
 #   img_dir <image>              prints $W/build/<variant>, the board's build of one of the bench
 #                                suite's images (man, rt, rxq, ...; gi_board.py's builds). With no
@@ -37,9 +38,11 @@ img_prefix() {   # the board's image names' start; with no board, <folder>/NO-SI
   $PY -B "$A/gi_board.py" image_prefix || { echo "$1/NO-SINGLE-IMAGE"; return 1; }
 }
 img_in() {
-  local d=$1 sfx=${2-*} pre
+  local d=$1 sfx=${2-*} pre mark
   pre=$(img_prefix "$d") || { echo "$pre"; return 1; }
   if [ $# -ge 2 ]; then
+    mark=$($PY -B "$A/gi_board.py" image_mark) || { echo "$d/NO-SINGLE-IMAGE"; return 1; }
+    sfx=$mark$sfx
     set -- "$d/$pre${C}_man$sfx.bin" "$d/${pre}man$sfx.bin"
   else
     set -- "$d/$pre${C}"_man*.bin "$d/$pre"man*.bin

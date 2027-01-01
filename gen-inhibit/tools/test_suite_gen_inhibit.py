@@ -1841,9 +1841,9 @@ def test_pro_board(settings, bench):
     each WiCAN image the Pro's own variant and file, though the OBD's builds are in the same tree; the
     boot check's reference is the Pro's man build; settings with no board, or another name, are
     refused before the take."""
-    pro = {"wican_man": "pro_man", "wican_rt": "pro_rt", "wican_txabort": "pro_uni_txabort",
-           "wican_abortwin": "pro_abortwin", "wican_rxq": "pro_rxq", "wican_forceinh": "pro_forceinh",
-           "wican_autoarm": "pro_autoarm"}
+    pro = {"wican_man": "pro_engmon", "wican_rt": "pro_engmon_rt", "wican_txabort": "pro_engmon_uni_txabort",
+           "wican_abortwin": "pro_engmon_abortwin", "wican_rxq": "pro_engmon_rxq", "wican_forceinh": "pro_engmon_forceinh",
+           "wican_autoarm": "pro_engmon_autoarm"}
     ps = dict(settings, wican=dict(settings["wican"], board="wican_pro"), gi_prod_dir=None)
     check("Pro: the suite's images are the Pro's variants", SG.wican_builds(ps) == pro, SG.wican_builds(ps))
     e = raises(lambda: SG.bench(ps), ValueError)
@@ -1873,12 +1873,12 @@ def test_pro_board(settings, bench):
               and [f for f in b12["obd"][0] if "crash" in f] == ["B12_%d_live_crash.txt" % k for k in (2, 3, 6)]
               and all("B12_core_refused.txt" in b12[n][0] and "B12_7_off_reboot.txt" in b12[n][0] for n in b12), b12)
         b21 = [c for c in cs if c.id == "B21"]
-        check("Pro: B21's image is {gi_images}/build/pro_man/<its file>",
-              b21 and b21[0].argv[2] == "{gi_images}/build/pro_man/wican-fw_pro_t.bin", b21 and b21[0].argv)
+        check("Pro: B21's image is {gi_images}/build/pro_engmon/<its file>",
+              b21 and b21[0].argv[2] == "{gi_images}/build/pro_engmon/wican-fw_pro_t.bin", b21 and b21[0].argv)
         path, rec = SG.boot_reference(ps)
-        check("Pro: the boot check's reference is the pro_man dev build's bootloader",
-              path == os.path.join(settings["gi_images"], "build", "pro_man", "bootloader", "bootloader.bin")
-              and rec["build"].startswith("dev build pro_man of e3d9437"), (path, rec))
+        check("Pro: the boot check's reference is the pro_engmon dev build's bootloader",
+              path == os.path.join(settings["gi_images"], "build", "pro_engmon", "bootloader", "bootloader.bin")
+              and rec["build"].startswith("dev build pro_engmon of e3d9437"), (path, rec))
         e = raises(lambda: SG.bench(dict(ps, gi_prod_dir=settings["gi_prod_dir"])), ValueError)
         check("Pro: the OBD's prod image refuses the suite", e is not None and "wican_pro" in str(e), e)
     finally:

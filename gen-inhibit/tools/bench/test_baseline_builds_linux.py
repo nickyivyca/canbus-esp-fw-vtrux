@@ -65,7 +65,8 @@ SETTINGS_EXAMPLE = os.path.join(os.path.dirname(HERE), "suite_gen_inhibit.settin
 RESULTS = []
 # each board's bench images' variants, in the suite's order
 BENCH = {"wican_v3": ["man", "rt", "txabort", "abortwin", "rxq", "forceinh", "autoarm"],
-         "wican_pro": ["pro_man", "pro_rt", "pro_uni_txabort", "pro_abortwin", "pro_rxq", "pro_forceinh", "pro_autoarm"]}
+         "wican_pro": ["pro_engmon", "pro_engmon_rt", "pro_engmon_uni_txabort", "pro_engmon_abortwin", "pro_engmon_rxq",
+                       "pro_engmon_forceinh", "pro_engmon_autoarm"]}
 # the fake tree's variants: the bench images' of both boards, fall, and one name no real file has
 FAKE_VARIANTS = {**{n: {"GI_BOARD": "wican_pro"} for n in BENCH["wican_pro"]},
                  "man": {}, "rt": {"RESTART_GUARD_TEST": "1"}, "txabort": {"TWAI_PORT_TXABORT_PROBE": "1"},
@@ -197,9 +198,11 @@ def cases(d):
     # 7efe7e02 and b6a2dbac, 2026-12-29); 37 since abortarb and pro_abortarb (spec 12.4's abort in the arbitration
     # field, Q199; gen-inhibit/implementor 3afc2dd7, 2026-12-30); 38 since pro_engmon (the engine monitor
     # module, Q188; gen-inhibit/implementor fbf35787, 2026-12-30); 39 since pro_engmon23 (the module with the
-    # other zero point of its cap, engine-monitor SPEC M6.3; gen-inhibit/implementor d7310aa1, 2026-12-31)
-    check("names: the real vtrux_build.json was read (23 variants of the OBD, 16 of the Pro)",
-          (len([n for n in real if not n.startswith("pro_")]), len([n for n in real if n.startswith("pro_")])) == (23, 16),
+    # other zero point of its cap, engine-monitor SPEC M6.3; gen-inhibit/implementor d7310aa1, 2026-12-31);
+    # 50 since the eleven pro_engmon_* (the Pro's test images with both modules, spec 12.4 "Per board";
+    # gen-inhibit/implementor 091494db, 2026-12-31)
+    check("names: the real vtrux_build.json was read (23 variants of the OBD, 27 of the Pro)",
+          (len([n for n in real if not n.startswith("pro_")]), len([n for n in real if n.startswith("pro_")])) == (23, 27),
           real)
     with open(SETTINGS_EXAMPLE, encoding="utf-8") as f:
         gi_images = json.load(f).get("gi_images", "")

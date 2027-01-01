@@ -86,8 +86,8 @@ Settings this suite reads, besides the core's (shared/bench/README.md):
     wican.board      which WiCAN is on the bench (2026-12-29), by its shared/boards name:
                      "wican_v3" (the OBD) or "wican_pro". The tools get it as GI_WICAN_BOARD
                      (bench/gi_board.py), and the WiCAN images are that board's: its variants
-                     (gi_board.py's builds: man is build/man on the OBD, build/pro_man on the
-                     Pro) and its image files' names. The bench suite refuses settings without
+                     (gi_board.py's builds: man is build/man on the OBD, build/pro_engmon on the
+                     Pro, whose images have both modules) and its image files' names. The bench suite refuses settings without
                      it, or with another name
     gi_commit       the short commit the images were built from
     gi_images        the WiCAN tree holding build/<variant>/ (part C's builds): a
