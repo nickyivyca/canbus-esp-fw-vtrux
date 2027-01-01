@@ -21,8 +21,8 @@
  *            wins during an abort (item 6; user, 2026-12-31, Q202). One abort is
  *            raced here, so the limit is one repeat, and a repeat is counted.
  *   5.2 item 6: an aborted and requeued page counts in `aborted` and `requeued`.
- *   5.2 item 4: the loop frees the buffer within 1 ms of its first abort, also
- *   when that abort has no effect.
+ *   5.2 item 4: the loop frees the buffer within 1.5 ms of its first abort, also
+ *   when that abort has no effect (1 ms until 2026-12-31, user, Q201).
  *   Goal: the answer to the VCM's 0x051 is not held up by a lower frame of ours,
  *   so in each case it goes out, once, and is not a skip (5.2 item 5).
  *
@@ -51,7 +51,7 @@
 #define MS          1000LL
 #define GO_LIVE_US  (2500 * MS)
 #define LOSE_US     30
-#define LOOP_US     1000           /* 5.2 item 4: free within 1 ms of the first abort */
+#define LOOP_US     1500           /* 5.2 item 4: free within 1.5 ms of the first abort */
 #define FINE_US     2              /* the test's turn: a busy wait of the device's lasts to its end */
 #define BUSY_US     250            /* a frame of another node each 250 us: the bus is full (DLC 8, 500 kbit/s) */
 
@@ -228,7 +228,7 @@ static void raced_case(const char *cs, twai_fake_arb_loss_t loss)
     }
     snprintf(d, sizeof d, "%d abort command(s), the first at TS = 1; the buffer free %lld us after it (want at most %d)",
              aborts, (long long)(t_free < 0 ? -1 : t_free - t_abort), LOOP_US);
-    if (loss != TWAI_FAKE_ARB_LOSS_NONE) { judge(cs, "free_in_1ms", t_free >= 0 && t_free - t_abort <= LOOP_US, d); }
+    if (loss != TWAI_FAKE_ARB_LOSS_NONE) { judge(cs, "free_in_time", t_free >= 0 && t_free - t_abort <= LOOP_US, d); }
     if (loss == TWAI_FAKE_ARB_LOSS_KEPT)
     {
         snprintf(d, sizeof d, "the first abort had no effect: %d command(s) in all (want 2 or more)", aborts);

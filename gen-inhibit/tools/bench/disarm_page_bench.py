@@ -166,7 +166,8 @@ def pairs(frames, t0, t1):
 
 
 def events_seen(frames):
-    """{an event's number, 16 bits: [(its first VCM frame's time, its second's, whether a page came straight after the filler behind that)]}"""
+    """{an event's number, 16 bits: [(its first VCM frame's time, its second's, whether a page came straight after the filler behind that)]}
+    `frames` is in the order of its times. Each event looks back only as far as its own first VCM frame."""
     out, at = {}, [k for k, f in enumerate(frames) if f[1] == AB.VCM]
     for k, f in enumerate(frames):
         r = AB.role_of(f)
@@ -176,9 +177,16 @@ def events_seen(frames):
         if m < 2 or f[0] - frames[at[m - 1]][0] > 0.004:
             continue
         second = frames[at[m - 1]][0]
-        first = next((frames[x][0] for x in reversed(at[:m - 1]) if second - frames[x][0] > 0.0055), None)
-        # the VCM's own first frame, not the board's answer to it: go back over a pair
-        prev = next((frames[x][0] for x in reversed(at[:m - 1]) if first is not None and frames[x][0] < first and first - frames[x][0] < NEAR_S), None)
+        first = prev = None
+        for x in range(m - 2, -1, -1):
+            t = frames[at[x]][0]
+            if first is None:
+                first = t if second - t > 0.0055 else None
+            elif first - t >= NEAR_S:
+                break
+            elif t < first:         # the VCM's own first frame, not the board's answer to it: go back over a pair
+                prev = t
+                break
         page = k + 1 < len(frames) and frames[k + 1][1] in AB.PAGES
         if first is not None:
             out.setdefault(r[1], []).append((prev if prev is not None else first, second, page))
