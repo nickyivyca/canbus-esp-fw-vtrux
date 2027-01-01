@@ -34,8 +34,10 @@ static int64_t s_from;
 static twai_port_buf_t state(void)
 {
     const uint32_t st = twai_ll_get_status(TWAI_LL_GET_HW(0));
-    if (st & TWAI_LL_STATUS_TBS) { return TWAI_PORT_BUF_EMPTY; }
-    return (st & TWAI_LL_STATUS_TS) ? TWAI_PORT_BUF_TRANSMITTING : TWAI_PORT_BUF_AWAITING;
+    /* T8's "empty" needs TS = 0 too (Q201, 2026-12-31). */
+    if ((st & TWAI_LL_STATUS_TBS) && broken("empty at TBS 1")) { return TWAI_PORT_BUF_EMPTY; }
+    if (st & TWAI_LL_STATUS_TS) { return TWAI_PORT_BUF_TRANSMITTING; }
+    return (st & TWAI_LL_STATUS_TBS) ? TWAI_PORT_BUF_EMPTY : TWAI_PORT_BUF_AWAITING;
 }
 
 static void end_time(void)
